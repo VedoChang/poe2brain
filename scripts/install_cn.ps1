@@ -8,7 +8,7 @@
 
 param(
     [string]$InstallDir = "C:\dev\poe2brain",
-    [string]$CnGitRepoUrl = "https://gitcode.com/lifan-builds/poe2brain.git",
+    [string]$CnGitRepoUrl,
     [string]$GitRepoUrl = "https://github.com/lifan-builds/poe2brain.git",
     [string]$GitHubMirror = "https://ghfast.top/",
     [string]$PyPiMirror = "https://mirrors.aliyun.com/pypi/simple/",
@@ -127,13 +127,16 @@ if (Test-Path (Join-Path (Get-Location) "pyproject.toml")) {
 } elseif (Test-Path (Join-Path $InstallDir "pyproject.toml")) {
     Write-Host "检测到已有目录：$InstallDir" -ForegroundColor Green
 } else {
+    if ((Test-Path -LiteralPath $InstallDir) -and (Get-ChildItem -LiteralPath $InstallDir -Force)) {
+        throw "安装目录里已有文件：$InstallDir。请用 -InstallDir 指定一个空目录。"
+    }
     $parent = Split-Path -Parent $InstallDir
     if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
 
     $fetched = $false
     if (Get-Command git -ErrorAction SilentlyContinue) {
         $mirrorGit = "$($GitHubMirror.TrimEnd('/'))/$GitRepoUrl"
-        foreach ($repo in @($CnGitRepoUrl, $mirrorGit, $GitRepoUrl)) {
+        foreach ($repo in (@($CnGitRepoUrl, $mirrorGit, $GitRepoUrl) | Where-Object { $_ })) {
             Write-Host "尝试 git clone：$repo" -ForegroundColor Gray
             & git clone --depth 1 $repo $InstallDir
             if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $InstallDir "pyproject.toml"))) {
@@ -169,7 +172,7 @@ if (Test-Path (Join-Path (Get-Location) "pyproject.toml")) {
     }
 
     if (-not $fetched) {
-        throw "未能下载 poe2brain 仓库，请检查网络或手动从 GitCode/GitHub 下载后重跑本脚本。"
+        throw "未能下载 poe2brain 仓库，请检查网络或从 GitHub 下载源码 ZIP，解压后在项目目录重跑本脚本。"
     }
 }
 

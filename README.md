@@ -191,7 +191,7 @@ uv run poe2 version --json
 
 > **Windows 中文用户？** 请直接查看保姆级图文命令指南：[docs/zh/QUICKSTART_WINDOWS.md](docs/zh/QUICKSTART_WINDOWS.md)
 >
-> Try the [web playground](https://poe2brain.clifan.com/) or its [China mirror](https://cn.poe2brain.clifan.com/). For local setup in China, see the [GitCode source mirror](https://gitcode.com/lifan-builds/poe2brain) and [Chinese setup guide](docs/zh/CN_FREE_SETUP.md).
+> Try the [web playground](https://poe2brain.clifan.com/) or its [China mirror](https://cn.poe2brain.clifan.com/). For local setup in China, the Windows installer tries a mirror of the GitHub repository first. See the [Chinese setup guide](docs/zh/CN_FREE_SETUP.md).
 
 ### Importing Your Character (Day-1 Friendly, Zero `POESESSID`)
 
