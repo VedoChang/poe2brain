@@ -2,9 +2,11 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
+import zlib
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from poe2brain.http import GGGRateLimiter, Poe2HttpClient
 from poe2brain.models.common import SaleType
 from poe2brain.pob import BuildService, Pob2Bridge, Pob2SocketDaemon
 from poe2brain.pob.bridge import _close_live_bridges
+from poe2brain.trade.economy import EconomyService
 
 BASELINE_WAND = """Rarity: RARE
 Storm Spire
@@ -98,6 +101,26 @@ def build_service() -> Iterator[BuildService]:
         yield svc
     finally:
         svc.close()
+
+
+def test_compact_code_and_failed_import_preserve_slot() -> None:
+    with BuildService(bridge=Pob2Bridge(use_daemon=False), owns_bridge=True) as build_service:
+        notes = "".join(f"Target {n}\n" for n in range(45))
+        xml = (
+            '<PathOfBuilding2><Build level="88" targetVersion="0_1" mainSocketGroup="1"/>'
+            '<Tree activeSpec="1"><Spec treeVersion="0_5" classInternalId="2" '
+            'ascendancyInternalId="Ranger1" nodes=""/></Tree>'
+            f"<Notes>{notes}</Notes></PathOfBuilding2>"
+        )
+        code = base64.urlsafe_b64encode(zlib.compress(xml.encode())).decode()
+        assert 255 < len(code) < 512
+        before = build_service.load_build(code, slot="复核")
+        assert before.level == 88
+        with pytest.raises(RuntimeError, match="Could not load PoB2 build"):
+            build_service.load_build(
+                '<PathOfBuilding2><Build level="99"/></PathOfBuilding2>', slot="复核"
+            )
+        assert build_service.get_stats(slot="复核") == before
 
 
 def test_bridge_lifecycle_and_crash_recovery() -> None:
@@ -495,13 +518,15 @@ def test_slot_stat_weights_occupied_and_empty(build_service: BuildService) -> No
         top_n=15,
     )
     assert len(ring_w.weights) >= 5
-    assert ring_w.weights[0].dps_per_unit > 0
-    assert ring_w.weights[0].ehp_per_unit > 0
+    assert any(w.dps_per_unit > 0 and w.ehp_per_unit == 0 for w in ring_w.weights)
+    assert any(w.ehp_per_unit > 0 and w.dps_per_unit == 0 for w in ring_w.weights)
     rq = ring_w.trade2_weighted_filter["query"]
     assert rq["filters"]["equipment_filters"]["filters"]["rune_sockets"]["min"] == 1
 
 
-def test_find_live_slot_upgrades_mocked_closed_loop(build_service: BuildService) -> None:
+def test_find_live_slot_upgrades_mocked_closed_loop(
+    build_service: BuildService, tmp_path: Path
+) -> None:
     fetch_items = [
         {
             "id": "listing_steal_securable",
@@ -549,6 +574,7 @@ def test_find_live_slot_upgrades_mocked_closed_loop(build_service: BuildService)
                 "ilvl": 82,
                 "explicitMods": [
                     {"description": "110% increased Spell Damage", "domain": "explicit"},
+                    {"description": "25% increased Cast Speed", "domain": "explicit"},
                     {
                         "description": "+5 to Level of all Lightning Spell Skills",
                         "domain": "explicit",
@@ -587,8 +613,9 @@ def test_find_live_slot_upgrades_mocked_closed_loop(build_service: BuildService)
         url = str(request.url)
         if "/api/trade2/search/poe2/" in url:
             body = json.loads(request.content.decode("utf-8"))
-            assert body["query"]["stats"][0]["type"] == "count"
-            assert len(body["query"]["stats"][0]["filters"]) >= 4
+            if body["sort"] == {"price": "desc"}:
+                assert body["query"]["stats"][0]["type"] == "count"
+                assert len(body["query"]["stats"][0]["filters"]) >= 4
             return httpx.Response(
                 200,
                 json={
@@ -599,15 +626,20 @@ def test_find_live_slot_upgrades_mocked_closed_loop(build_service: BuildService)
             )
         if "/api/trade2/fetch/" in url:
             return httpx.Response(200, json={"result": fetch_items})
-        if "/ReferenceCurrencies" in url or "/Items" in url or "/exchange/" in url:
-            return httpx.Response(404, json={"error": "offline mock"})
+        if "/ReferenceCurrencies" in url:
+            return httpx.Response(200, json=[{"ApiId": "divine", "RelativePrice": 480.0}])
+        if "/Items" in url:
+            return httpx.Response(200, json=[])
         raise AssertionError(f"Unexpected URL in mock test: {url}")
 
     limiter = GGGRateLimiter(sleep_sync=lambda _: None)
     mock_http = Poe2HttpClient(
         rate_limiter=limiter, sync_transport=httpx.MockTransport(mock_handler)
     )
-    closed_loop_svc = BuildService(bridge=build_service.bridge, http_client=mock_http)
+    econ = EconomyService(http_client=mock_http, cache_dir=tmp_path, ninja_exchange_types=())
+    closed_loop_svc = BuildService(
+        bridge=build_service.bridge, http_client=mock_http, economy_service=econ
+    )
     try:
         # 1. Ranked by raw FullDPS gain
         report = closed_loop_svc.find_live_slot_upgrades(
@@ -617,16 +649,24 @@ def test_find_live_slot_upgrades_mocked_closed_loop(build_service: BuildService)
             league="Forbidden Rites",
             max_price_exalted=500.0,
             candidate_limit=5,
+            securable_only=False,
+            stat_filters=["cast speed >= 25"],
         )
+        requested = report.slot_weights.trade2_weighted_filter["query"]["stats"][-1]
+        assert requested["type"] == "and"
+        assert requested["filters"][0]["value"] == {"min": 25}
         assert report.query_id == "q_mock_storm"
         assert (
             report.trade_url
             == "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/q_mock_storm"
         )
-        # Duplicate HonestCaster listing deduplicated -> 2 unique sellers evaluated!
-        assert len(report.candidates) == 2
+        assert len(report.candidates) == 3
+        assert report.candidates[2].listing.item_name == "Clone Horn"
         assert report.candidates[0].listing.item_name == "Apocalypse Spire"
         assert report.candidates[0].listing.sale_type == SaleType.WHISPER
+        assert report.candidates[0].listing.price_exalted == 480.0
+        assert any("No market quote" in warning for warning in report.candidates[0].warnings)
+        assert report.candidates[0].effective_total_cost_exalted == 480.0
         assert report.candidates[1].listing.item_name == "Tempest Horn"
         assert report.candidates[1].listing.sale_type == SaleType.SECURABLE
         assert report.candidates[1].listing.is_instant_buyout is True
@@ -644,15 +684,24 @@ def test_find_live_slot_upgrades_mocked_closed_loop(build_service: BuildService)
             league="Forbidden Rites",
             max_price_exalted=500.0,
             candidate_limit=5,
+            securable_only=False,
             sort_by_value=True,
         )
         assert value_report.candidates[0].listing.item_name == "Tempest Horn"
+        whisper = next(
+            c for c in value_report.candidates if c.listing.sale_type == SaleType.WHISPER
+        )
         assert (
             value_report.candidates[0].dps_gain_per_exalted is not None
-            and value_report.candidates[1].dps_gain_per_exalted is not None
-            and value_report.candidates[0].dps_gain_per_exalted
-            > value_report.candidates[1].dps_gain_per_exalted * 10
+            and whisper.dps_gain_per_exalted is not None
+            and value_report.candidates[0].dps_gain_per_exalted > whisper.dps_gain_per_exalted * 10
         )
+        buyouts = closed_loop_svc.find_live_slot_upgrades("Weapon 1", max_price_exalted=500)
+        assert [c.listing.item_name for c in buyouts.candidates] == ["Tempest Horn", "Clone Horn"]
+        capped = closed_loop_svc.find_live_slot_upgrades(
+            "Weapon 1", max_price_exalted=25, securable_only=False
+        )
+        assert [c.listing.item_name for c in capped.candidates] == ["Tempest Horn", "Clone Horn"]
     finally:
         mock_http.close()
 
@@ -887,12 +936,13 @@ Implicits: 0
 
 def test_find_live_slot_upgrades_craft_topoff_beats_prefinished_corrupted(
     build_service: BuildService,
+    tmp_path: Path,
 ) -> None:
     fetch_items = [
         {
             "id": "corrupt_prefinished",
             "listing": {
-                "saleType": "securable",
+                "fee": 2500,
                 "account": {"name": "CorruptSeller"},
                 "price": {"type": "~price", "amount": 40, "currency": "exalted"},
             },
@@ -920,7 +970,7 @@ def test_find_live_slot_upgrades_craft_topoff_beats_prefinished_corrupted(
         {
             "id": "clean_unfinished",
             "listing": {
-                "saleType": "securable",
+                "fee": 2500,
                 "account": {"name": "RawCraftSeller"},
                 "price": {"type": "~price", "amount": 35, "currency": "exalted"},
             },
@@ -954,13 +1004,24 @@ def test_find_live_slot_upgrades_craft_topoff_beats_prefinished_corrupted(
             )
         if "/api/trade2/fetch/" in url:
             return httpx.Response(200, json={"result": fetch_items})
-        return httpx.Response(404, json={"error": "offline"})
+        if "/ReferenceCurrencies" in url:
+            return httpx.Response(
+                200,
+                json=[
+                    {"ApiId": "artificers-orb", "RelativePrice": 2.0},
+                    {"ApiId": "greater-iron-rune", "RelativePrice": 3.0},
+                ],
+            )
+        if "/Items" in url:
+            return httpx.Response(200, json=[])
+        raise AssertionError(f"Unexpected URL: {url}")
 
     limiter = GGGRateLimiter(sleep_sync=lambda _: None)
     mock_http = Poe2HttpClient(
         rate_limiter=limiter, sync_transport=httpx.MockTransport(mock_handler)
     )
-    svc = BuildService(bridge=build_service.bridge, http_client=mock_http)
+    econ = EconomyService(http_client=mock_http, cache_dir=tmp_path, ninja_exchange_types=())
+    svc = BuildService(bridge=build_service.bridge, http_client=mock_http, economy_service=econ)
     try:
         raw_only = svc.find_live_slot_upgrades(
             "Weapon 1",
@@ -981,8 +1042,31 @@ def test_find_live_slot_upgrades_craft_topoff_beats_prefinished_corrupted(
         corrupt_cand = next(c for c in topped.candidates if c.listing.item_name == "Vaal Rod")
         assert corrupt_cand.top_off_applied == []
         assert len(clean_cand.top_off_applied) >= 1
+        assert clean_cand.top_off_cost_exalted == 5.0
+        assert clean_cand.effective_total_cost_exalted == 40.0
+        capped = svc.find_live_slot_upgrades("Weapon 1", max_price_exalted=36)
+        assert len(capped.candidates) == 1
+        assert capped.candidates[0].top_off_applied == []
+        assert capped.candidates[0].effective_total_cost_exalted == 35.0
         assert clean_cand.raw_full_dps_delta is not None
         assert clean_cand.upgrade_diff.full_dps_delta > clean_cand.raw_full_dps_delta
         assert topped.candidates[0].listing.item_name == "Clean Spire"
     finally:
         mock_http.close()
+
+
+def test_average_hit_skill_uses_hit_rate_in_upgrade_ranking(build_service: BuildService) -> None:
+    slot = "grim-pillars"
+    build_service.create_character("Druid", "Oracle", level=87, slot=slot)
+    baseline = build_service.set_gem_links(
+        ["Grim Pillars 15/0"], slot=slot, include_in_full_dps=False
+    )
+    assert baseline.effective_dps == baseline.total_dps > baseline.combined_dps
+    ring = "Rarity: RARE\nStorm Loop\nGold Ring\nImplicits: 0\n20% increased Cast Speed"
+    forecast = build_service.diff_item(ring, target_slot="Ring 1", slot=slot)
+    equipped = build_service.equip_item(ring, target_slot="Ring 1", slot=slot)
+    assert equipped.combined_dps == pytest.approx(baseline.combined_dps)
+    assert equipped.effective_dps > baseline.effective_dps
+    assert forecast.full_dps_delta == pytest.approx(
+        equipped.effective_dps - baseline.effective_dps, abs=0.01
+    )

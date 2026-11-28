@@ -34,6 +34,7 @@ from poe2brain.config import (
     get_game_realm,
     get_gamedata_db_path,
     get_pob2_paths,
+    get_pob_slot_snapshot_path,
     get_pob_slots_dir,
     require_international,
     set_game_realm,
@@ -87,6 +88,8 @@ from poe2brain.pob import (
     close_default_pob2_bridge,
     get_default_pob2_bridge,
 )
+from poe2brain.pob.budget import BudgetObjective, BudgetOffer, plan_budget_upgrades
+from poe2brain.pob.local_sync import build_input_file
 from poe2brain.pob.service import _close_default_build_service
 from poe2brain.trade import (
     ArbitrageScanner,
@@ -97,6 +100,7 @@ from poe2brain.trade import (
     parsed_item_to_pob2_text,
     split_multi_item_clipboard_dump,
 )
+from poe2brain.trade.budget_offers import CN_PLAN_HINT, discover_budget_offers
 
 _MCP_TOOL_REGISTRY: list[Callable[..., Any]] = []
 _MCP_SERVERS: dict[str, Any] = {}
@@ -153,8 +157,6 @@ def __getattr__(name: str) -> Any:
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-_SAFE_SLOT_RE = re.compile(r"[^a-zA-Z0-9._-]+")
-
 _KNOWLEDGE_SVC: KnowledgeService | None = None
 _META_SVC: MetaService | None = None
 _ECONOMY_SVC: EconomyService | None = None
@@ -167,7 +169,7 @@ _BUILD_SVC: BuildService | None = None
 _NINJA_SVC: NinjaBuildsService | None = None
 _FILTER_GEN: FilterGenerator | None = None
 _NEVERSINK_ADAPTER: NeverSinkAdapter | None = None
-_HYDRATED_SLOTS: dict[tuple[int, int, str], set[str]] = {}
+_HYDRATED_SLOTS: dict[tuple[int, int, str], dict[str, str]] = {}
 
 
 def get_knowledge_service() -> KnowledgeService:
@@ -302,16 +304,11 @@ def get_arbitrage_scanner() -> ArbitrageScanner:
     return _ARBITRAGE_SCANNER
 
 
-def get_pob_slot_snapshot_path(slot: str = "main") -> Path:
-    safe = _SAFE_SLOT_RE.sub("_", slot.strip()) or "main"
-    return get_pob_slots_dir() / f"{safe}.xml"
-
-
-def _slot_hydration_bucket(svc: BuildService) -> set[str]:
+def _slot_hydration_bucket(svc: BuildService) -> dict[str, str]:
     key = (id(svc.bridge), svc.bridge.state_epoch, str(get_pob_slots_dir()))
     if key not in _HYDRATED_SLOTS:
         _HYDRATED_SLOTS.clear()
-    return _HYDRATED_SLOTS.setdefault(key, set())
+    return _HYDRATED_SLOTS.setdefault(key, {})
 
 
 def _write_pob_slot_xml_atomic(xml_text: str, slot: str = "main") -> Path:
@@ -332,7 +329,7 @@ def _write_pob_slot_xml_atomic(xml_text: str, slot: str = "main") -> Path:
 def save_pob_slot_snapshot(svc: BuildService, slot: str = "main") -> Path:
     xml_text = svc.export_build(slot=slot, fmt="xml")
     snap_path = _write_pob_slot_xml_atomic(xml_text, slot=slot)
-    _slot_hydration_bucket(svc).add(slot)
+    _slot_hydration_bucket(svc)[slot] = xml_text
     return snap_path
 
 
@@ -341,7 +338,7 @@ def delete_pob_slot_snapshot(svc: BuildService | None, slot: str) -> None:
     if snap_path.is_file():
         snap_path.unlink()
     for bucket in _HYDRATED_SLOTS.values():
-        bucket.discard(slot)
+        bucket.pop(slot, None)
 
 
 def ensure_pob_slot_loaded(
@@ -351,13 +348,13 @@ def ensure_pob_slot_loaded(
     require_existing: bool = True,
 ) -> bool:
     hydrated = _slot_hydration_bucket(svc)
-    if slot in hydrated:
-        return True
-
     snap_path = get_pob_slot_snapshot_path(slot)
     if snap_path.is_file():
-        svc.load_build(snap_path, slot=slot)
-        hydrated.add(slot)
+        xml_text = snap_path.read_text(encoding="utf-8")
+        # Another client of the shared daemon can replace a live slot without changing this file.
+        if hydrated.get(slot) != xml_text or svc.bridge.socket_path is not None:
+            svc.load_build(xml_text, slot=slot, name=slot)
+            hydrated[slot] = xml_text
         return True
 
     if require_existing:
@@ -383,7 +380,7 @@ def normalize_pob_objective(objective: str) -> Literal["FullDPS", "TotalEHP", "b
 
 
 def normalize_item_text_for_pob2(raw_text: str) -> str:
-    stripped = raw_text.strip()
+    stripped = raw_text.strip().replace("\r\n", "\n")
     if not stripped:
         raise ValueError("Item text cannot be empty.")
     if "\n--------\n" in stripped or stripped.startswith("Item Class:"):
@@ -848,7 +845,7 @@ def execute_find_upgrades(
 
     has_build = (not no_pob) and ensure_pob_slot_loaded(svc, slot=slot, require_existing=False)
 
-    if has_build and not stat_filters:
+    if has_build:
         metric = normalize_pob_objective(objective)
         report: LiveSlotUpgradeReport = svc.find_live_slot_upgrades(
             equip_slot,
@@ -857,6 +854,7 @@ def execute_find_upgrades(
             league=league,
             max_price_exalted=max_exalted,
             min_spirit=min_spirit,
+            stat_filters=stat_filters,
             securable_only=securable_only,
             candidate_limit=limit,
             normalize_craft_topoff=normalize_craft_topoff,
@@ -877,6 +875,45 @@ def execute_find_upgrades(
     out["mode"] = "trade_only"
     out["equipment_slot"] = equip_slot
     return out
+
+
+def execute_plan_upgrades(
+    *,
+    budgets: list[float],
+    offers: list[BudgetOffer] | None = None,
+    equip_slots: list[str] | None = None,
+    slot: str = "main",
+    objective: BudgetObjective = "dps",
+    league: str = DEFAULT_LEAGUE,
+) -> dict[str, Any]:
+    if offers is None:
+        if not equip_slots:
+            raise ValueError("Supply an offers array or equipment slots for a live search.")
+        require_international("Live budget upgrade listings", CN_PLAN_HINT)
+    elif equip_slots:
+        raise ValueError("Choose one candidate source: offers or equip_slots.")
+    svc = get_build_service()
+    ensure_pob_slot_loaded(svc, slot=slot)
+    if offers is None:
+        offers, source = discover_budget_offers(
+            svc,
+            get_trade2_client(),
+            slot=slot,
+            equip_slots=equip_slots or [],
+            budgets=budgets,
+            objective=objective,
+            league=league,
+        )
+    else:
+        offers = [
+            offer.model_copy(update={"item_text": normalize_item_text_for_pob2(offer.item_text)})
+            for offer in offers
+        ]
+        source = {"kind": "supplied"}
+    report = plan_budget_upgrades(
+        svc, slot=slot, offers=offers, budgets=budgets, objective=objective
+    )
+    return {**report.model_dump(mode="json"), "offer_source": source}
 
 
 # ---------------------------------------------------------------------------
@@ -1784,7 +1821,8 @@ def poe2_pob_import_character(
     )
 
 
-def export_pob_slot(
+@_mcp_tool
+def poe2_pob_export(
     slot: str = "main",
     fmt: Literal["code", "xml", "ggg_json"] = "code",
 ) -> dict[str, Any]:
@@ -2142,6 +2180,28 @@ def poe2_find_upgrades(
             no_pob=no_pob,
             normalize_craft_topoff=normalize_craft_topoff,
             limit=limit,
+            league=league,
+        )
+    )
+
+
+@_mcp_tool
+def poe2_plan_upgrades(
+    budgets: list[float],
+    offers: list[BudgetOffer] | None = None,
+    equip_slots: list[str] | None = None,
+    slot: str = "main",
+    objective: BudgetObjective = "dps",
+    league: str = DEFAULT_LEAGUE,
+) -> dict[str, Any]:
+    """Plan gear in PoB2 per Exalted budget using supplied offers or live international buyouts."""
+    return _safe_tool_call(
+        lambda: execute_plan_upgrades(
+            budgets=budgets,
+            offers=offers,
+            equip_slots=equip_slots,
+            slot=slot,
+            objective=objective,
             league=league,
         )
     )
@@ -2529,13 +2589,8 @@ def _try_decode_pob_source_to_xml_fast(raw_source: str) -> str | None:
     trimmed = raw_source.strip()
     if not trimmed or trimmed.startswith("{"):
         return None
-    if (
-        len(trimmed) < 512
-        and "\n" not in trimmed
-        and not trimmed.startswith(("<", "http://", "https://"))
-        and Path(trimmed).expanduser().is_file()
-    ):
-        trimmed = Path(trimmed).expanduser().read_text(encoding="utf-8").strip()
+    if (path := build_input_file(trimmed)) is not None:
+        trimmed = path.read_text(encoding="utf-8").strip()
         if trimmed.startswith("{"):
             return None
     if trimmed.lower().startswith(("http://", "https://")):
@@ -2591,7 +2646,7 @@ def _resolve_build_filter_context(
         if fast_xml is not None and "<PlayerStat" in fast_xml:
             _write_pob_slot_xml_atomic(fast_xml, slot=target_slot)
             for bucket in _HYDRATED_SLOTS.values():
-                bucket.discard(target_slot)
+                bucket.pop(target_slot, None)
             contexts.append(extract_build_filter_context_from_xml(fast_xml))
         else:
             b_svc = get_build_service()
@@ -3452,7 +3507,7 @@ def main(argv: list[str] | None = None) -> None:
         choices=("full", "core"),
         default=os.environ.get("POE2BRAIN_MCP_PROFILE", "full").strip().lower() or "full",
         help=(
-            "MCP tool profile: 'full' (all 46 tools) or 'core' "
+            "MCP tool profile: 'full' (all 48 tools) or 'core' "
             "(a smaller tool set for DeepSeek/Qwen/small models)."
         ),
     )

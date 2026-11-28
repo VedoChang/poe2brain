@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from poe2brain.models.builds import SlotStatWeights, StatWeightEntry
 from poe2brain.models.common import AffixSide, SaleType
 from poe2brain.models.items import ItemRarity, ModDomain
@@ -915,3 +917,17 @@ def test_hash_placeholder_constraints_and_chest_spirit_routing() -> None:
     amulet_item = parse_clipboard_item(FIXTURE_04_AMULET_CATALYST_ANOINT, bundle)
     amulet_priced_q = build_item_trade_query(amulet_item, max_price_exalted=5000, bundle=bundle)
     assert amulet_priced_q["query"]["filters"]["trade_filters"]["filters"]["price"] == {"max": 5000}
+
+
+def test_shopping_stat_thresholds_and_panel_defences() -> None:
+    query = build_natural_trade_query(
+        category="Boots",
+        stat_constraints=["movement speed >= 25", "+80 to maximum Life", "total evasion <= 600"],
+    )["query"]
+    assert query["stats"][0]["filters"] == [
+        {"id": "explicit.stat_2250533757", "value": {"min": 25}},
+        {"id": "explicit.stat_3299347043", "value": {"min": 80}},
+    ]
+    assert query["filters"]["equipment_filters"]["filters"] == {"ev": {"max": 600}}
+    with pytest.raises(ValueError, match="positive"):
+        build_natural_trade_query(category="Boots", max_price_exalted=0)

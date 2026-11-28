@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from poe2brain.config import DEFAULT_LEAGUE, POE2_PATCH, get_gamedata_db_path, get_pob_slots_dir
+from poe2brain.config import (
+    DEFAULT_LEAGUE,
+    POE2_PATCH,
+    get_gamedata_db_path,
+    get_pob_slot_snapshot_path,
+)
 from poe2brain.filters.grammar import (
     FilterGamedataIndex,
     get_filter_gamedata_index,
@@ -27,6 +31,7 @@ from poe2brain.models.filters import (
     VisualThemeSpec,
 )
 from poe2brain.ninja.xml_inspector import decode_pob2_code_to_xml, inspect_pob2_xml_or_code
+from poe2brain.pob.local_sync import build_input_file
 
 if TYPE_CHECKING:
     from poe2brain.pob.service import BuildService
@@ -443,9 +448,6 @@ def _infer_class_armour_tags(hint: str) -> list[str]:
     return ["int_armour", "dex_armour", "str_armour"]
 
 
-_SAFE_SLOT_FILENAME_RE = re.compile(r"[^a-zA-Z0-9._-]+")
-
-
 def _build_filter_context_from_parts(
     *,
     class_name: str | None,
@@ -616,14 +618,8 @@ def extract_build_filter_context(
             if isinstance(pob_code, Path)
             else str(pob_code).strip()
         )
-        if (
-            not isinstance(pob_code, Path)
-            and len(raw_pob) < 512
-            and "\n" not in raw_pob
-            and not raw_pob.startswith(("<", "{", "http://", "https://"))
-            and Path(raw_pob).expanduser().is_file()
-        ):
-            raw_pob = Path(raw_pob).expanduser().read_text(encoding="utf-8")
+        if not isinstance(pob_code, Path) and (path := build_input_file(raw_pob)) is not None:
+            raw_pob = path.read_text(encoding="utf-8")
 
         if not raw_pob.startswith(("{", "http://", "https://")):
             try:
@@ -637,8 +633,7 @@ def extract_build_filter_context(
             raise ValueError("build_service is required to evaluate non-XML or remote PoB2 inputs.")
         build_service.load_build(pob_code, slot=slot)
     elif bridge_idle:
-        safe_slot = _SAFE_SLOT_FILENAME_RE.sub("_", slot.strip()) or "main"
-        snap_path = get_pob_slots_dir() / f"{safe_slot}.xml"
+        snap_path = get_pob_slot_snapshot_path(slot)
         if snap_path.is_file():
             snap_xml = snap_path.read_text(encoding="utf-8")
             if build_service is None or "<PlayerStat" in snap_xml:

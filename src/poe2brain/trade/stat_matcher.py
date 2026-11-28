@@ -537,19 +537,31 @@ def resolve_natural_stat(
     seen_key: set[tuple[str, tuple[str, ...]]] = set()
 
     trade_cat = resolve_slot_or_category(category)
-    is_spirit_base = trade_cat == "weapon.sceptre"
-    if q_norm == "spirit" and is_spirit_base:
-        results.append(
+    equipment_props = {
+        "total energy shield": "es",
+        "total armour": "ar",
+        "total evasion": "ev",
+        "total evasion rating": "ev",
+        "physical dps": "pdps",
+        "total dps": "dps",
+    }
+    prop = (
+        "spirit"
+        if q_norm == "spirit" and trade_cat == "weapon.sceptre"
+        else equipment_props.get(q_norm)
+    )
+    if prop:
+        return [
             NaturalStatCandidate(
                 query=query,
-                ref="Equipment Spirit Property",
+                ref=q_clean,
                 domain="property",
-                trade_ids=["equipment_filters.filters.spirit"],
+                trade_ids=[f"equipment_filters.filters.{prop}"],
                 score=110.0,
-                equipment_filter_key="spirit",
+                equipment_filter_key=prop,
             )
-        )
-    elif q_norm == "spirit" and trade_cat is not None:
+        ]
+    if q_norm == "spirit" and trade_cat is not None:
         sp_obj = bundle.stat_by_ref.get("# to Spirit")
         sp_ids_map = (sp_obj.get("trade") or {}).get("ids") or {} if sp_obj else {}
         combined_sp_ids: list[str] = []
@@ -1013,8 +1025,29 @@ def _normalize_stat_constraints(
             q = str(item.get("stat") or item.get("id") or item.get("query") or "")
             out.append((q, item.get("min"), item.get("max")))
         elif isinstance(item, str):
-            out.append((item, None, None))
+            match = re.fullmatch(r"(.+?)\s*(>=|<=|=)\s*([+-]?\d+(?:\.\d+)?)%?\s*", item)
+            if match:
+                name, operator, value = match.groups()
+                amount = float(value)
+                out.append(
+                    (
+                        name.strip(),
+                        amount if operator in (">=", "=") else None,
+                        amount if operator in ("<=", "=") else None,
+                    )
+                )
+            elif any(operator in item for operator in "<>="):
+                raise ValueError(
+                    f"Use a numeric stat constraint such as 'movement speed >= 25': {item!r}"
+                )
+            else:
+                out.append((item, None, None))
     return out
+
+
+def validate_trade_budget(max_price_exalted: float | None) -> None:
+    if max_price_exalted is not None and not (0 < max_price_exalted < math.inf):
+        raise ValueError("The trade budget must be a positive, finite amount in Exalted.")
 
 
 def build_natural_trade_query(
@@ -1044,6 +1077,7 @@ def build_natural_trade_query(
     Build a ready-to-POST `/api/trade2/search/poe2/<League>` payload from natural-language
     constraints or PoB2 `SlotStatWeights`. Emits `count min:1` when local/global IDs collide.
     """
+    validate_trade_budget(max_price_exalted)
     if bundle is None:
         bundle = get_default_bundle()
 
@@ -1114,7 +1148,8 @@ def build_natural_trade_query(
             _set_filter("equipment_filters", best.equipment_filter_key, val_range)
             continue
 
-        ms = MatchedStat(
+        matched = match_mod_line(stat_q, domain=best.domain, bundle=bundle)
+        ms = matched or MatchedStat(
             ref=best.ref,
             domain=best.domain,
             trade_ids=best.trade_ids,

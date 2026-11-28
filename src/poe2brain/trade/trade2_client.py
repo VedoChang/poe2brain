@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 from pydantic import Field
 
 from poe2brain.config import (
@@ -28,7 +29,11 @@ from poe2brain.models.common import AffixSide, Poe2Model, SaleType, StatRollRang
 from poe2brain.models.items import ItemRarity, ItemRequirements, ModDomain, ParsedItem, ParsedMod
 from poe2brain.models.trade import PriceCheckResult, PriceDistribution, TradeListing
 from poe2brain.trade.economy import EconomyService
-from poe2brain.trade.item_parser import extract_socketed_rune_names
+from poe2brain.trade.item_parser import (
+    BASE_SKILL_LINES,
+    extract_granted_skill_lines,
+    extract_socketed_rune_names,
+)
 
 DEFAULT_TRADE2_STATIC_TTL_SECONDS: float = 14400.0  # 4 hours
 TRADE2_MAX_FETCH_BATCH: int = 10
@@ -43,39 +48,6 @@ VALID_STATUS_OPTIONS: frozenset[str] = frozenset(
 
 _WIKI_MARKUP_RE = re.compile(r"\[([^\]|]+)\|?([^\]]*)\]")
 _NUMBER_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
-
-_FALLBACK_CURRENCY_RATES_EXALTED: dict[str, float] = {
-    "exalted": 1.0,
-    "ex": 1.0,
-    "divine": 453.0,
-    "chaos": 36.5,
-    "regal": 0.35,
-    "alch": 4.8,
-    "vaal": 2.5,
-    "annul": 35.0,
-    "chance": 4.0,
-    "aug": 0.05,
-    "transmute": 0.03,
-    "wisdom": 0.02,
-    "artificers": 2.0,
-    "gcp": 6.0,
-    "bauble": 3.0,
-    "etcher": 1.5,
-    "whetstone": 0.4,
-    "scrap": 0.4,
-    "greater-exalted-orb": 12.0,
-    "perfect-exalted-orb": 95.0,
-    "greater-chaos-orb": 48.0,
-    "perfect-chaos-orb": 220.0,
-    "greater-regal-orb": 4.0,
-    "perfect-regal-orb": 28.0,
-    "fracturing-orb": 650.0,
-    "lesser-jewellers-orb": 0.5,
-    "greater-jewellers-orb": 22.0,
-    "perfect-jewellers-orb": 620.0,
-    "mirror": 350000.0,
-    "hinekoras-lock": 95000.0,
-}
 
 _JEWELRY_KEYWORDS = ("amulet", "ring", "belt")
 
@@ -299,6 +271,11 @@ def parse_fetch_item(item_obj: Mapping[str, Any]) -> ParsedItem:
     ext = item_obj.get("extended") if isinstance(item_obj.get("extended"), Mapping) else {}
 
     mods = parse_structured_mods(item_obj)
+    skill_lines = extract_granted_skill_lines(item_obj)
+    mods.extend(
+        ParsedMod(raw_text=line, domain=ModDomain.SKILL, affix_side=AffixSide.SKILL)
+        for line in skill_lines
+    )
     rune_sockets = extract_rune_sockets(item_obj)
 
     pdps = _safe_float(ext.get("pdps"))
@@ -334,6 +311,7 @@ def parse_fetch_item(item_obj: Mapping[str, Any]) -> ParsedItem:
         fractured=fractured_flag,
         mirrored=mirrored,
         veiled_desecrated=veiled_flag,
+        granted_skills=[line.partition(":")[2].strip() for line in skill_lines],
         mods=mods,
         note=str(item_obj.get("note")) if item_obj.get("note") else None,
     )
@@ -366,20 +344,17 @@ def format_parsed_item_for_pob2(
     if parsed.item_level is not None:
         lines.append(f"Item Level: {parsed.item_level}")
 
+    implicit_domains = {ModDomain.ENCHANT, ModDomain.RUNE, ModDomain.IMPLICIT, ModDomain.SKILL}
     implicits = [
         m
         for m in parsed.mods
-        if m.domain in (ModDomain.ENCHANT, ModDomain.RUNE, ModDomain.IMPLICIT)
+        if m.domain in implicit_domains and m.raw_text not in BASE_SKILL_LINES
     ]
-    explicits = [
-        m
-        for m in parsed.mods
-        if m.domain not in (ModDomain.ENCHANT, ModDomain.RUNE, ModDomain.IMPLICIT)
-    ]
+    explicits = [m for m in parsed.mods if m.domain not in implicit_domains]
 
     lines.append(f"Implicits: {len(implicits)}")
     for mod in implicits:
-        tag = f"{{{mod.domain.value}}}" if mod.domain != ModDomain.IMPLICIT else ""
+        tag = f"{{{mod.domain.value}}}" if mod.domain in (ModDomain.ENCHANT, ModDomain.RUNE) else ""
         lines.append(f"{tag}{mod.raw_text}")
 
     for mod in explicits:
@@ -449,7 +424,6 @@ def summarize_price_check(
     Gold `fee`) from In-Person (`whisper`) listings, deduplicating same-account walls.
     """
     resolved_url = trade_url or (build_trade_url(league, query_id) if query_id else None)
-    div_rate = divine_exalted if (divine_exalted is not None and divine_exalted > 0) else 453.0
 
     valid_listings = [item for item in listings if item.price_exalted > 0]
     count_total = len(valid_listings)
@@ -512,7 +486,9 @@ def summarize_price_check(
     iqr_ex = _iqr_mean(filtered_for_estimate)
 
     def _to_div(val: float | None) -> float | None:
-        return round(val / div_rate, 4) if val is not None else None
+        if val is None or divine_exalted is None or divine_exalted <= 0:
+            return None
+        return round(val / divine_exalted, 4)
 
     dist = PriceDistribution(
         count_total=count_total,
@@ -577,7 +553,7 @@ class Trade2Client:
         self._owns_client = injected is None
         self.http_client = injected or Poe2HttpClient(rate_limiter=rate_limiter)
         self.rate_limiter = self.http_client.rate_limiter
-        self._economy = economy
+        self._economy = economy or EconomyService(client=self.http_client)
         self.cache_dir = cache_dir
         self.static_ttl_seconds = static_ttl_seconds
         self.base_url = base_url.rstrip("/")
@@ -869,18 +845,12 @@ class Trade2Client:
 
     # --- Listing Parsing & Price-Check Pipeline ---
 
-    def _resolve_currency_rates(self, league: str) -> tuple[dict[str, float], float]:
-        rates = dict(_FALLBACK_CURRENCY_RATES_EXALTED)
-        div_ex = rates["divine"]
-        if self._economy is not None:
-            try:
-                ref = self._economy.get_reference_rates(league)
-                rates.update(ref.rates_in_exalted)
-                if ref.divine_exalted > 0:
-                    div_ex = ref.divine_exalted
-            except Exception:
-                pass
-        return rates, div_ex
+    def _resolve_currency_rates(self, league: str) -> tuple[dict[str, float], float | None]:
+        try:
+            ref = self._economy.get_reference_rates(league)
+        except (httpx.HTTPError, OSError):
+            return {"exalted": 1.0}, None
+        return ref.rates_in_exalted, ref.rates_in_exalted.get("divine")
 
     def parse_listing(
         self,
@@ -908,8 +878,11 @@ class Trade2Client:
             rates_map, _ = self._resolve_currency_rates(league)
 
         unit_ex = rates_map.get(currency)
-        if unit_ex is None and self._economy is not None:
-            unit_ex = self._economy.convert_to_exalted(1.0, currency, league=league)
+        if unit_ex is None and "divine" in rates_map:
+            try:
+                unit_ex = self._economy.convert_to_exalted(1.0, currency, league=league)
+            except (httpx.HTTPError, OSError):
+                return None
         if unit_ex is None or unit_ex <= 0:
             return None
 
@@ -937,6 +910,7 @@ class Trade2Client:
             item_name=parsed_item.name,
             base_type=parsed_item.base_type,
             item_level=parsed_item.item_level,
+            required_level=parsed_item.requirements.level or None,
             corrupted=parsed_item.corrupted,
             price_amount=amount,
             price_currency=currency,
@@ -968,6 +942,35 @@ class Trade2Client:
                 out.append(parsed)
         return out
 
+    def _priced_matches(
+        self,
+        raw_entries: Sequence[Mapping[str, Any]],
+        *,
+        league: str,
+        rates: Mapping[str, float],
+        query: Mapping[str, Any] | None,
+        status_option: str,
+        securable_only: bool,
+    ) -> list[TradeListing]:
+        submitted = self._prepare_search_body(
+            query, status_option=status_option, securable_only=securable_only, sort=None
+        )["query"]
+        buyouts = submitted["status"]["option"] == "securable"
+        price = (
+            submitted.get("filters", {})
+            .get("trade_filters", {})
+            .get("filters", {})
+            .get("price", {})
+        )
+        max_ex = price.get("max") if price.get("option") in (None, "exalted") else None
+        listings = self.parse_listings(raw_entries, league=league, currency_rates=rates)
+        return [
+            listing
+            for listing in listings
+            if (not buyouts or listing.is_instant_buyout)
+            and (max_ex is None or listing.price_exalted <= max_ex)
+        ]
+
     def price_check(
         self,
         query: Mapping[str, Any] | None = None,
@@ -987,7 +990,6 @@ class Trade2Client:
             securable_only=securable_only,
             sort=sort,
         )
-        rates_map, div_ex = self._resolve_currency_rates(league)
         if not search_res.result:
             return summarize_price_check(
                 [],
@@ -995,15 +997,22 @@ class Trade2Client:
                 query_id=search_res.id,
                 trade_url=search_res.trade_url,
                 total_matches=search_res.total,
-                divine_exalted=div_ex,
             )
 
+        rates_map, div_ex = self._resolve_currency_rates(league)
         raw_fetched = self.fetch(
             search_res.result,
             query_id=search_res.id,
             max_items=fetch_cap,
         )
-        listings = self.parse_listings(raw_fetched, league=league, currency_rates=rates_map)
+        listings = self._priced_matches(
+            raw_fetched,
+            league=league,
+            rates=rates_map,
+            query=query,
+            status_option=status_option,
+            securable_only=securable_only,
+        )
         return summarize_price_check(
             listings,
             league=league,
@@ -1032,7 +1041,6 @@ class Trade2Client:
             securable_only=securable_only,
             sort=sort,
         )
-        rates_map, div_ex = self._resolve_currency_rates(league)
         if not search_res.result:
             return summarize_price_check(
                 [],
@@ -1040,15 +1048,22 @@ class Trade2Client:
                 query_id=search_res.id,
                 trade_url=search_res.trade_url,
                 total_matches=search_res.total,
-                divine_exalted=div_ex,
             )
 
+        rates_map, div_ex = self._resolve_currency_rates(league)
         raw_fetched = await self.afetch(
             search_res.result,
             query_id=search_res.id,
             max_items=fetch_cap,
         )
-        listings = self.parse_listings(raw_fetched, league=league, currency_rates=rates_map)
+        listings = self._priced_matches(
+            raw_fetched,
+            league=league,
+            rates=rates_map,
+            query=query,
+            status_option=status_option,
+            securable_only=securable_only,
+        )
         return summarize_price_check(
             listings,
             league=league,

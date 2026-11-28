@@ -23,6 +23,19 @@ class BuildStats(Poe2Model):
     effective_dps: float = Field(
         default=0.0, validation_alias=AliasChoices("effective_dps", "EffectiveDPS")
     )
+    effective_dps_source: Literal["full_dps", "player", "minion", "none"] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("effective_dps_source", "EffectiveDPSSource"),
+        description="PoB2 FullDPS across included skills, or the selected skill's actor output.",
+    )
+    player_skill_dps: float | None = Field(
+        default=None, validation_alias=AliasChoices("player_skill_dps", "PlayerSkillDPS")
+    )
+    minion_skill_dps: float | None = Field(
+        default=None,
+        validation_alias=AliasChoices("minion_skill_dps", "MinionSkillDPS"),
+        description="PoB2's minion DPS for the selected skill, when it has a minion output.",
+    )
     total_ehp: float = Field(default=0.0, validation_alias=AliasChoices("total_ehp", "TotalEHP"))
 
     life: float = Field(default=0.0, validation_alias=AliasChoices("life", "Life"))
@@ -395,6 +408,8 @@ class CharacterTimelineReport(Poe2Model):
 
 
 class ItemUpgradeDiff(Poe2Model):
+    """The full_dps fields use the FullDPS group total or the selected skill's effective DPS."""
+
     equipment_slot: str
     candidate_label: str | None = None
     candidate_item_text: str | None = None
@@ -430,6 +445,8 @@ class StatWeightEntry(Poe2Model):
     stat_id: str
     stat_label: str
     weight: float
+    roll_min: float | None = None
+    roll_max: float | None = None
     dps_per_unit: float = 0.0
     ehp_per_unit: float = 0.0
 
@@ -437,6 +454,7 @@ class StatWeightEntry(Poe2Model):
 class SlotStatWeights(Poe2Model):
     equipment_slot: str
     objective: str = "balanced"
+    equipped_physical_dps: float | None = None
     weights: list[StatWeightEntry] = Field(default_factory=list)
     trade2_weighted_filter: dict[str, Any] = Field(default_factory=dict)
 

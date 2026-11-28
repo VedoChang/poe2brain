@@ -26,6 +26,7 @@ class TradeListing(Poe2Model):
     item_name: str | None = None
     base_type: str
     item_level: int | None = None
+    required_level: int | None = None
     corrupted: bool = False
     price_amount: float
     price_currency: str

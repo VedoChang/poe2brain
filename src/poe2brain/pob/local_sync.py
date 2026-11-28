@@ -9,6 +9,7 @@ waiting for poe.ninja indexing.
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 from datetime import UTC, datetime
@@ -20,6 +21,18 @@ from poe2brain.models.common import Poe2Model
 from poe2brain.ninja.xml_inspector import inspect_pob2_xml_or_code
 
 POB2_BUILDS_DIR_ENV = "POE2BRAIN_POB2_BUILDS_DIR"
+
+
+def build_input_file(source: str) -> Path | None:
+    if "\n" in source or source.startswith(("<", "{", "http://", "https://")):
+        return None
+    path = Path(source).expanduser()
+    try:
+        return path if path.is_file() else None
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            return None
+        raise
 
 
 class LocalPobBuildSummary(Poe2Model):
@@ -98,9 +111,7 @@ def discover_local_pob2_builds(
     limit: int = 30,
 ) -> LocalPobBuildDiscovery:
     searched = (
-        [builds_dir.expanduser()]
-        if builds_dir is not None
-        else candidate_local_pob2_build_dirs()
+        [builds_dir.expanduser()] if builds_dir is not None else candidate_local_pob2_build_dirs()
     )
     existing = [d for d in searched if d.is_dir()]
 

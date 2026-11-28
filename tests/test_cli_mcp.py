@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -77,7 +78,7 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
 
     skill_tools = set(re.findall(r"\|\s*`?(poe2_[a-z0-9_]+)`?\s*\|", skill_text))
     readme_tools = set(re.findall(r"\|\s*`?(poe2_[a-z0-9_]+)`?\s*\|", readme_text))
-    assert len(skill_tools) == 46
+    assert len(skill_tools) == 48
     assert skill_tools == readme_tools
 
     registered_tools = {t.name for t in mcp_mod.mcp._tool_manager.list_tools()}
@@ -108,6 +109,7 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
         ["pob", "radius-jewels", "--help"],
         ["pob", "what-if", "--help"],
         ["trade", "triage", "--help"],
+        ["trade", "plan", "--help"],
         ["ninja", "snapshots", "--help"],
         ["ninja", "search", "--help"],
         ["ninja", "character", "--help"],
@@ -119,6 +121,138 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
     ):
         sub_res = runner.invoke(app, sub_args)
         assert sub_res.exit_code == 0, f"Failed --help for {sub_args}: {sub_res.stdout}"
+
+
+async def test_budget_plan_live_cli_and_supplied_stdio(
+    isolated_cli_env: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from poe2brain.http import Poe2HttpClient
+    from poe2brain.trade import Trade2Client
+
+    svc = mcp_mod.get_build_service()
+    svc.create_character("Sorceress", "Stormweaver", level=80, slot="budget")
+    svc.set_gem_links(["Spark 20/20"], set_main=True, slot="budget")
+    mcp_mod.save_pob_slot_snapshot(svc, "budget")
+    build_xml = mcp_mod.get_pob_slot_snapshot_path("budget").read_text(encoding="utf-8")
+    searches = []
+    fetches = []
+
+    def market(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            body = json.loads(request.content)
+            direction = body["sort"]["price"]
+            stats = body["query"]["stats"]
+            strategy = direction
+            if stats and stats[0]["type"] == "and":
+                strategy = "high" if len(stats[0]["filters"]) == 1 else "paired"
+            searches.append(strategy)
+            assert body["query"]["status"] == {"option": "securable"}
+            assert body["query"]["filters"]["trade_filters"]["filters"]["price"] == {"max": 50}
+            assert body["query"]["filters"]["req_filters"]["filters"]["lvl"] == {"max": 80}
+            ids = list(map(str, range(1, 21) if direction == "asc" else range(50, 30, -1)))
+            if strategy in ("high", "paired"):
+                ids = ["target", "1", "20"]
+            return httpx.Response(200, json={"id": strategy, "result": ids, "total": 1234})
+        ids = request.url.path.split("/")[-1].split(",")
+        fetches.append(ids)
+        rows = []
+        for listing_id in ids:
+            roll = 75 if listing_id == "target" else int(listing_id)
+            price = min(roll, 50)
+            rows.append(
+                {
+                    "id": listing_id,
+                    "listing": {
+                        "price": {"amount": price / 10, "currency": "chaos"},
+                        "fee": price * 100,
+                        "account": {
+                            "name": "two-rings"
+                            if listing_id in ("1", "target")
+                            else f"seller-{listing_id}"
+                        },
+                    },
+                    "item": {
+                        "name": "Storm Circle",
+                        "baseType": "Sapphire Ring",
+                        "rarity": "Rare",
+                        "ilvl": 86,
+                        "requirements": [{"name": "Level", "values": [["65", 0]]}],
+                        "explicitMods": [f"{roll}% increased Lightning Damage"],
+                    },
+                }
+            )
+        return httpx.Response(200, json={"result": rows})
+
+    with closing(Poe2HttpClient(sync_transport=httpx.MockTransport(market))) as http:
+        trade = Trade2Client(http_client=http)
+        monkeypatch.setattr(trade, "_resolve_currency_rates", lambda _: ({"chaos": 10.0}, None))
+        monkeypatch.setattr(mcp_mod, "get_trade2_client", lambda: trade)
+        runner = CliRunner()
+        cmd = ["trade", "plan", "--slot", "budget", "--budget", "50", "--budget", "1", "--json"]
+        live = runner.invoke(app, [*cmd, "--equip-slot", "Ring 1"])
+        assert live.exit_code == 0, live.output
+        report = json.loads(live.stdout)
+        source = report["offer_source"]
+        assert searches == ["asc", "desc", "high", "paired"]
+        assert list(map(len, fetches)) == [10, 1]
+        requested = [listing_id for batch in fetches for listing_id in batch]
+        assert len(set(requested)) == len(requested)
+        assert source["kind"] == "international_trade2"
+        assert source["searches"][0]["market_matches"] == 1234
+        assert len(source["offers"]) == 11
+        expensive, cheap = (plan["picks"][0] for plan in report["plans"])
+        assert (expensive["listing_id"], cheap["listing_id"]) == ("target", "1")
+        assert (expensive["price_amount"], expensive["price_currency"]) == (5.0, "chaos")
+        assert (expensive["price_exalted"], expensive["gold_fee"]) == (50.0, 5000)
+        assert expensive["required_level"] == 65
+        assert expensive["trade_url"].endswith("/paired")
+
+        replay = tmp_path / "offers.json"
+        replay.write_text(json.dumps(source["offers"]), encoding="utf-8")
+        assert runner.invoke(app, ["init", "cn", "--json"]).exit_code == 0
+        blocked = runner.invoke(app, [*cmd, "--equip-slot", "Ring 1"])
+        assert blocked.exit_code != 0 and "--offers" in json.loads(blocked.stdout)["hint"]
+        svc = mcp_mod.get_build_service()
+        svc.load_build(build_xml, slot="budget")
+        mcp_mod.save_pob_slot_snapshot(svc, "budget")
+        saved = runner.invoke(app, [*cmd, "--offers", str(replay)])
+        assert saved.exit_code == 0, saved.output
+        assert json.loads(saved.stdout)["plans"] == report["plans"]
+        assert searches == ["asc", "desc", "high", "paired"]
+
+    target = next(o for o in source["offers"] if o["listing_id"] == "target")
+    target["item_text"] = "\r\n".join(
+        (
+            "物品类别: 戒指",
+            "稀有度: 稀有",
+            "Storm Circle",
+            "Sapphire Ring",
+            "--------",
+            "Requires: Level 65",
+            "--------",
+            "物品等级: 86",
+            "--------",
+            "75% increased Lightning Damage",
+        )
+    )
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "poe2brain.mcp_server"], env=isolated_cli_env
+    )
+    async with stdio_client(params) as streams, ClientSession(*streams) as session:
+        await session.initialize()
+        response = await session.call_tool(
+            "poe2_plan_upgrades",
+            {
+                "slot": "budget",
+                "budgets": [50, 1],
+                "offers": source["offers"],
+            },
+        )
+        result = json.loads(response.content[0].text)
+        assert result["offer_source"]["kind"] == "supplied"
+        assert result["plans"] == report["plans"]
 
 
 def test_mature_filter_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1286,7 +1420,7 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
             await session.initialize()
             tools_resp = await session.list_tools()
             names = {t.name for t in tools_resp.tools}
-            assert len(names) == 46
+            assert len(names) == 48
             assert {
                 "poe2_status",
                 "poe2_farming_strategy",
@@ -1300,6 +1434,7 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
                 "poe2_pob_radius_jewels",
                 "poe2_pob_what_if",
                 "poe2_triage_dump",
+                "poe2_plan_upgrades",
                 "poe2_scan_craft_profit",
                 "poe2_scan_arbitrage",
                 "poe2_craft_plan",
@@ -1433,6 +1568,41 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
             await session.call_tool(
                 "poe2_pob_load", {"source": lich_row["pob_code"], "slot": "mcp_p2"}
             )
+
+            exported = await session.call_tool("poe2_pob_export", {"slot": "mcp_p1"})
+            code = json.loads(exported.content[0].text)["exported"]
+            imported = await session.call_tool("poe2_pob_load", {"source": code, "slot": "复核"})
+            assert json.loads(imported.content[0].text)["ascendancy_name"] == "Martial Artist"
+
+            rejected = await session.call_tool(
+                "poe2_pob_load", {"source": "<PathOfBuilding/>", "slot": "复核"}
+            )
+            assert "Path of Exile 2" in json.loads(rejected.content[0].text)["error"]
+            unchanged = await session.call_tool("poe2_pob_stats", {"slot": "复核"})
+            assert json.loads(unchanged.content[0].text)["ascendancy_name"] == "Martial Artist"
+
+            # A separate CLI process can replace the snapshot while this MCP session stays open.
+            child_env = isolated_cli_env.copy()
+            child_env.pop(POB_SOCKET_ENV_VAR, None)
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "poe2brain.cli",
+                    "pob",
+                    "load",
+                    str(REPO_ROOT / "benchmarks/fixtures/amazon_ice_shot_0_5_5.xml"),
+                    "--slot",
+                    "复核",
+                    "--json",
+                ],
+                cwd=REPO_ROOT,
+                env=child_env,
+                capture_output=True,
+                check=True,
+            )
+            refreshed = await session.call_tool("poe2_pob_stats", {"slot": "复核"})
+            assert json.loads(refreshed.content[0].text)["ascendancy_name"] == "Amazon"
 
             cmp_res = await session.call_tool(
                 "poe2_pob_compare",
@@ -1571,15 +1741,12 @@ def test_direct_cli_pob_exits_without_orphan_luajit(tmp_path: Path) -> None:
     env["POE2BRAIN_POB2_DIR"] = str(real_pob2)
     env.pop(POB_SOCKET_ENV_VAR, None)
 
-    before_pids: set[str] = set()
     if os.name != "nt":
-        before_ps = subprocess.run(
-            ["pgrep", "-f", "pob2_bridge.lua"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        before_pids = {line.strip() for line in before_ps.stdout.splitlines() if line.strip()}
+        runtime = cache_dir / "pob2"
+        runtime.mkdir()
+        for name in ("bin", "PathOfBuilding-PoE2"):
+            (runtime / name).symlink_to(real_pob2 / name, target_is_directory=True)
+        env["POE2BRAIN_POB2_DIR"] = str(runtime)
 
     proc = subprocess.run(
         [
@@ -1608,11 +1775,10 @@ def test_direct_cli_pob_exits_without_orphan_luajit(tmp_path: Path) -> None:
     assert payload["slot"] == "orphan_check"
 
     if os.name != "nt":
-        after_ps = subprocess.run(
-            ["pgrep", "-f", "pob2_bridge.lua"],
+        probe = subprocess.run(
+            ["pgrep", "-f", re.escape(str(runtime / "bin" / "luajit"))],
             capture_output=True,
             text=True,
             check=False,
         )
-        after_pids = {line.strip() for line in after_ps.stdout.splitlines() if line.strip()}
-        assert after_pids - before_pids == set()
+        assert probe.returncode == 1, probe.stdout or probe.stderr

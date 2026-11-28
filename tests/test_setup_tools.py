@@ -30,7 +30,7 @@ def test_core_mcp_profile_tool_subset_is_valid() -> None:
     core_tools = set(core_server._tool_manager._tools.keys())
     assert len(full_tools) >= 44
     assert core_tools == CORE_MCP_TOOL_NAMES
-    assert {"poe2_filter_restyle", "poe2_filter_generate"} <= core_tools
+    assert {"poe2_filter_restyle", "poe2_filter_generate", "poe2_plan_upgrades"} <= core_tools
 
 
 def test_candidate_github_urls_ordering(monkeypatch: pytest.MonkeyPatch) -> None:

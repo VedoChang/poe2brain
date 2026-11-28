@@ -218,27 +218,11 @@ class TradeAdvisor:
             return None
         return self._trade2
 
-    def _convert_price_to_exalted(self, amount: float, currency: str, league: str) -> float:
+    def _convert_price_to_exalted(self, amount: float, currency: str, league: str) -> float | None:
+        if currency == "exalted":
+            return amount
         econ = self._get_economy()
-        if econ is not None and hasattr(econ, "convert_to_exalted"):
-            conv = econ.convert_to_exalted(amount, currency, league=league)
-            if conv is not None:
-                return round(conv, 4)
-        norm = currency.strip().lower()
-        fallback_rates = {
-            "exalted": 1.0,
-            "ex": 1.0,
-            "chaos": 36.0,
-            "divine": 460.0,
-            "div": 460.0,
-            "regal": 0.25,
-            "alch": 5.0,
-            "aug": 0.05,
-            "transmute": 0.02,
-            "vaal": 2.0,
-            "annul": 80.0,
-        }
-        return round(amount * fallback_rates.get(norm, 1.0), 4)
+        return econ.convert_to_exalted(amount, currency, league=league) if econ else None
 
     def _divine_rate_exalted(self, league: str) -> float | None:
         econ = self._get_economy()
@@ -397,6 +381,8 @@ class TradeAdvisor:
                 else (SaleType.WHISPER if whisper else SaleType.UNKNOWN)
             )
             price_ex = self._convert_price_to_exalted(float(amount), str(currency), league)
+            if price_ex is None or price_ex <= 0:
+                continue
 
             mod_lines: list[str] = []
             for key in (

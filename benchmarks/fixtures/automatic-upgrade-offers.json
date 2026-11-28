@@ -1,0 +1,1429 @@
+{
+  "oracle": {
+    "snapshot": "https://poe.ninja/poe2/builds/forbiddenrites/character/0bibea-1410/FR_obi?timemachine=day-2",
+    "offers": [
+      {
+        "slot": "Amulet",
+        "listing_id": "3ccb48593fa823c291a75db8110f946e7707245c2db66e759bf07d70464067b0",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Blood Braid Lapis Amulet",
+        "required_level": 52,
+        "gold_fee": 17683,
+        "item_text": "Rarity: RARE\nBlood Braid\nLapis Amulet\nLevelReq: 52\nItem Level: 79\nImplicits: 1\n+11 to Intelligence\n26% increased Spell Damage\n26% increased maximum Energy Shield\n24% increased Critical Damage Bonus\n28% increased Cast Speed\n12% of Damage taken Recouped as Mana"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "5a2d5a850c103a805c9bb5074ec2c47ce8d18d8cbf368a76a47e0ace26ccd8d0",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Miracle Choker Amber Amulet",
+        "required_level": 36,
+        "gold_fee": 11305,
+        "item_text": "Rarity: RARE\nMiracle Choker\nAmber Amulet\nLevelReq: 36\nItem Level: 82\nImplicits: 1\n+10 to Strength\n21% increased Spell Damage\n+38 to maximum Energy Shield\n16% increased Critical Hit Chance\n15% increased Critical Damage Bonus\n32% increased Mana Regeneration Rate"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "5b552cce30fa3fc9ae18b496b39ff6cde22a360f664c2a1ccfe8144f48420ddf",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Brood Collar Solar Amulet",
+        "required_level": 30,
+        "gold_fee": 11512,
+        "item_text": "Rarity: RARE\nBrood Collar\nSolar Amulet\nLevelReq: 30\nItem Level: 80\nImplicits: 1\n+11 to Spirit\n9% increased Spell Damage\n+14 to Accuracy Rating\n+77 to maximum Life\n9% increased Rarity of Items found\n23% increased Critical Hit Chance\n18% increased Critical Damage Bonus"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "310a024295cc0c8d73b129ff73cb7e70bc6dfa4a23bc3c8c4d7878796d2cefa9",
+        "price_exalted": 2.0,
+        "price_amount": 2.0,
+        "price_currency": "exalted",
+        "label": "Plague Collar Solar Amulet",
+        "required_level": 43,
+        "gold_fee": 11776,
+        "item_text": "Rarity: RARE\nPlague Collar\nSolar Amulet\nLevelReq: 43\nItem Level: 61\nImplicits: 1\n+11 to Spirit\n10% increased Spell Damage\n15% increased Armour\n36% increased Evasion Rating\n24% increased Critical Hit Chance\n20% increased Critical Damage Bonus\n15% of Damage taken Recouped as Mana"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "de5f67a4045e9ba90c01231541a33796636697c38ab6efab97dc96505e13e61b",
+        "price_exalted": 3.7036,
+        "price_amount": 1.0,
+        "price_currency": "regal",
+        "label": "Golem Heart Amber Amulet",
+        "required_level": 60,
+        "gold_fee": 23583,
+        "item_text": "Rarity: RARE\nGolem Heart\nAmber Amulet\nLevelReq: 60\nItem Level: 82\nImplicits: 1\n+15 to Strength\n24% increased Spell Damage\n+165 to maximum Mana\n34% increased Critical Hit Chance\n33% increased Critical Damage Bonus"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "35090779ae1d8ecaf873bf8710105c0c52fe93ef2cc4d3449b1abcbca8a83d11",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Dread Torc Lapis Amulet",
+        "required_level": 61,
+        "gold_fee": 17524,
+        "item_text": "Rarity: RARE\nDread Torc\nLapis Amulet\nLevelReq: 61\nItem Level: 80\nImplicits: 1\n+10 to Intelligence\n47% increased Evasion Rating\n+2 to Level of all Spell Skills\n20% increased Cast Speed\n17% of Damage taken Recouped as Mana"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "357bd7a16280d37f8e5f39f47022d0e69444ed28721e9eec3883533d787e6dcf",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Chimeric Scarab Bloodstone Amulet",
+        "required_level": 59,
+        "gold_fee": 14505,
+        "item_text": "Rarity: RARE\nChimeric Scarab\nBloodstone Amulet\nLevelReq: 59\nItem Level: 81\nImplicits: 1\n+35 to maximum Life\n27% increased Armour\n+2 to Level of all Spell Skills\n19% increased Cast Speed\n+31 to Dexterity"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "50a61b14d360e46af041e878f5b212c1280a5060c44bad29a7e45997d7c9c630",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Eagle Rosary Bloodstone Amulet",
+        "required_level": 61,
+        "gold_fee": 21312,
+        "item_text": "Rarity: RARE\nEagle Rosary\nBloodstone Amulet\nLevelReq: 61\nItem Level: 82\nImplicits: 1\n+39 to maximum Life\n50% increased Armour\n46% increased Evasion Rating\n+2 to Level of all Spell Skills\n22% increased Cast Speed"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "702ed61164f9ecc92373625610dc3775c832216074f422caba3319f6e8d822c6",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Tempest Beads Azure Amulet",
+        "required_level": 52,
+        "gold_fee": 14397,
+        "item_text": "Rarity: RARE\nTempest Beads\nAzure Amulet\nLevelReq: 52\nItem Level: 68\nImplicits: 1\n23% increased Mana Regeneration Rate\n40% increased Armour\n33% increased Evasion Rating\n+2 to Level of all Spell Skills\n23% increased Cast Speed"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "7c83e0f8774cf7e0f9f1202dc7b71f1fbcb8b84b9c36eeef6db3ce98e5b4e427",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Hypnotic Braid Azure Amulet",
+        "required_level": 60,
+        "gold_fee": 26067,
+        "item_text": "Rarity: RARE\nHypnotic Braid\nAzure Amulet\nLevelReq: 60\nItem Level: 82\nImplicits: 1\n23% increased Mana Regeneration Rate\n48% increased Armour\n+40 to maximum Life\n+2 to Level of all Spell Skills\n17% increased Cast Speed\n+33 to Strength\n{desecrated}24% increased Attack Damage while on Low Life"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "80dc11d461611676be076e1172bcaa039767703c5e4707b5c750f92b779cf80d",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Behemoth Scarab Lapis Amulet",
+        "required_level": 56,
+        "gold_fee": 17311,
+        "item_text": "Rarity: RARE\nBehemoth Scarab\nLapis Amulet\nLevelReq: 56\nItem Level: 82\nImplicits: 1\n+10 to Intelligence\n40% increased Evasion Rating\n+25 to maximum Energy Shield\n+2 to Level of all Spell Skills\n17% increased Cast Speed\n+30 to Dexterity"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "cbd950e23c54f85bbc39c76073d92732b4ebd3e690d2448f420e715f0eaeab6a",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Pandemonium Medallion Jade Amulet",
+        "required_level": 52,
+        "gold_fee": 17731,
+        "item_text": "Rarity: RARE\nPandemonium Medallion\nJade Amulet\nLevelReq: 52\nItem Level: 81\nImplicits: 1\n+12 to Dexterity\n+67 to maximum Energy Shield\n+76 to maximum Life\n+28 to maximum Mana\n+2 to Level of all Spell Skills\n22% increased Cast Speed\n+10 to Strength"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "d2069d0f6e9b6800c711509625040383d363ee30dbaf363106adfa2473725e9c",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Brood Clasp Azure Amulet",
+        "required_level": 52,
+        "gold_fee": 16628,
+        "item_text": "Rarity: RARE\nBrood Clasp\nAzure Amulet\nLevelReq: 52\nItem Level: 80\nImplicits: 1\n22% increased Mana Regeneration Rate\n35% increased Evasion Rating\n+27 to maximum Energy Shield\n+49 to maximum Life\n+2 to Level of all Spell Skills\n18% increased Cast Speed\n+28 to Intelligence"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "e9960eedf4229a78a6944421dd3971dc49260c24c4dc5247eed562aa6a322139",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Wrath Rosary Jade Amulet",
+        "required_level": 56,
+        "gold_fee": 19687,
+        "item_text": "Rarity: RARE\nWrath Rosary\nJade Amulet\nLevelReq: 56\nItem Level: 81\nImplicits: 1\n+13 to Dexterity\n+343 to Accuracy Rating\n+72 to maximum Energy Shield\n+21 to maximum Life\n+2 to Level of all Spell Skills\n18% increased Cast Speed\n+22 to Dexterity"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "f022022210fb29a8d16d778de194d751f8cf454004cb71954d4ecb8821293be5",
+        "price_exalted": 63.9833,
+        "price_amount": 2.0,
+        "price_currency": "chaos",
+        "label": "Beast Rosary Crimson Amulet",
+        "required_level": 52,
+        "gold_fee": 20135,
+        "item_text": "Rarity: RARE\nBeast Rosary\nCrimson Amulet\nLevelReq: 52\nItem Level: 81\nImplicits: 1\n3.4 Life Regeneration per second\n+153 to Accuracy Rating\n41% increased Armour\n23% increased Evasion Rating\n+2 to Level of all Spell Skills\n23% increased Cast Speed\n+27% to Lightning Resistance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "e2b4df8b3a4e76f2496447d00cff99a428cfafe13f150f5b22b6d5b2489ccbd3",
+        "price_exalted": 100.0,
+        "price_amount": 100.0,
+        "price_currency": "exalted",
+        "label": "Entropy Noose Stellar Amulet",
+        "required_level": 60,
+        "gold_fee": 30346,
+        "item_text": "Rarity: RARE\nEntropy Noose\nStellar Amulet\nLevelReq: 60\nItem Level: 81\nImplicits: 1\n+5 to all Attributes\n+316 to Accuracy Rating\n34% increased maximum Energy Shield\n+130 to maximum Mana\n+3 to Level of all Spell Skills\n19.3 Life Regeneration per second\n17% of Damage taken Recouped as Life"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "8e63abd1cef677105d1ef8f2178fdc92035b3cb8265f7851bd8207404812c140",
+        "price_exalted": 250.0,
+        "price_amount": 250.0,
+        "price_currency": "exalted",
+        "label": "Eagle Heart Gold Amulet",
+        "required_level": 52,
+        "gold_fee": 19459,
+        "item_text": "Rarity: RARE\nEagle Heart\nGold Amulet\nLevelReq: 52\nItem Level: 81\nImplicits: 1\n12% increased Rarity of Items found\n{desecrated}14% increased Spell Damage\n{desecrated}+116 to maximum Life\n{desecrated}+40 to Spirit\n{desecrated}26% increased Critical Damage Bonus\n{desecrated}25% increased Cast Speed\n{desecrated}+17 to Dexterity\nCorrupted"
+      }
+    ],
+    "expected": [
+      {
+        "budget": 1.0,
+        "picks": [],
+        "spent": 0.0,
+        "dps": 24052.91,
+        "ehp": 8177.66
+      },
+      {
+        "budget": 40.0,
+        "picks": [
+          "Pandemonium Medallion Jade Amulet"
+        ],
+        "spent": 31.9917,
+        "dps": 25230.7,
+        "ehp": 8688.67
+      },
+      {
+        "budget": 100.0,
+        "picks": [
+          "Entropy Noose Stellar Amulet"
+        ],
+        "spent": 100.0,
+        "dps": 26258.92,
+        "ehp": 9083.18
+      },
+      {
+        "budget": 265.0,
+        "picks": [
+          "Entropy Noose Stellar Amulet"
+        ],
+        "spent": 100.0,
+        "dps": 26258.92,
+        "ehp": 9083.18
+      }
+    ]
+  },
+  "deadeye": {
+    "snapshot": "https://poe.ninja/poe2/builds/forbiddenrites/character/1242treasure0826-3306/%E3%82%B5%E3%83%B3%E3%82%B5_%E3%83%9F%E3%83%8B%E3%83%AA%E3%83%BC%E3%82%B0?timemachine=day-2",
+    "offers": [
+      {
+        "slot": "Weapon 1",
+        "listing_id": "00d209f9c8476a2fd252237039d1d365e7a921f6bc396334286e366d4ba53db9",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Adherent Bow",
+        "required_level": 60,
+        "gold_fee": 7982,
+        "item_text": "Rarity: MAGIC\nAdherent Bow\nLevelReq: 60\nItem Level: 75\nImplicits: 0\nAdds 65 to 92 Cold Damage\nGrants 5 Life per Enemy Hit"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "169905b0e4651bd46506277ce7397e0a495144b6af5eea785d40074e9d8efd45",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Golem Blast Adherent Bow",
+        "required_level": 60,
+        "gold_fee": 27477,
+        "item_text": "Rarity: RARE\nGolem Blast\nAdherent Bow\nLevelReq: 60\nItem Level: 76\nImplicits: 0\n35% increased Physical Damage\nAdds 69 to 93 Cold Damage\n+76 to Accuracy Rating\nGain 65 Life per enemy killed\nGain 27 Mana per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "1ffaecf5c1df47377655df2cc360e819b0804fa5b43376c984d2f2f858db08b5",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Entropy Mark Adherent Bow",
+        "required_level": 59,
+        "gold_fee": 24141,
+        "item_text": "Rarity: RARE\nEntropy Mark\nAdherent Bow\nLevelReq: 59\nItem Level: 61\nImplicits: 0\nAdds 14 to 29 Physical Damage\nAdds 29 to 39 Cold Damage\n+218 to Accuracy Rating\n+2.64% to Critical Hit Chance\nLeeches 7.74% of Physical Damage as Life\nGain 34 Life per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "27e9e2b62800d3f87fe21a3e6be2503d0a54d615620c431df015c13df4639535",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Doom Horn Adherent Bow",
+        "required_level": 59,
+        "gold_fee": 21479,
+        "item_text": "Rarity: RARE\nDoom Horn\nAdherent Bow\nLevelReq: 59\nItem Level: 81\nImplicits: 0\n60% increased Physical Damage\nAdds 51 to 66 Cold Damage\n+159 to Accuracy Rating\nGain 21 Life per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "2a47fa79ca5fc5278f2c0efb4ddbc20bdee55121fefcb6d3efbba1e52d540e63",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Torment Mark Adherent Bow",
+        "required_level": 59,
+        "gold_fee": 26424,
+        "item_text": "Rarity: RARE\nTorment Mark\nAdherent Bow\nLevelReq: 59\nItem Level: 69\nImplicits: 0\n59% increased Physical Damage\nAdds 43 to 74 Cold Damage\n+117 to Accuracy Rating\nGain 23 Life per enemy killed\nLeeches 7.42% of Physical Damage as Mana\nGain 4 Mana per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "3f864954ff1ab52bbaa4830afa8ab7627c510f352d4391a186d50d601a1ca448",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Foe Twine Ironwood Shortbow",
+        "required_level": 67,
+        "gold_fee": 31260,
+        "item_text": "Rarity: RARE\nFoe Twine\nIronwood Shortbow\nLevelReq: 67\nItem Level: 75\nImplicits: 0\nAdds 54 to 78 Fire Damage\nAdds 63 to 104 Cold Damage\nLeeches 7.83% of Physical Damage as Mana\nGain 27 Mana per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "555ae4636fa2216aea06c795cd306b20b70c8c702825f82532b20a3532baab0d",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Entropy Siege Cavalry Bow",
+        "required_level": 72,
+        "gold_fee": 37164,
+        "item_text": "Rarity: RARE\nEntropy Siege\nCavalry Bow\nLevelReq: 72\nItem Level: 75\nImplicits: 0\nAdds 57 to 100 Cold Damage\n+16% to Critical Damage Bonus\nLeeches 9.79% of Physical Damage as Life\nGain 31 Life per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "72e50f071970391f3df0145db41b7c3e1bb6255f90a06638d3b8172c136d35a5",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Cavalry Bow",
+        "required_level": 72,
+        "gold_fee": 9729,
+        "item_text": "Rarity: MAGIC\nCavalry Bow\nLevelReq: 72\nItem Level: 78\nImplicits: 0\nAdds 60 to 101 Cold Damage\nGrants 5 Life per Enemy Hit"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "730e6fd2962d4ed2efbd8630d9f843a4a1e74a6758241f19cd985da98d7fed59",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Dragon Rain Cavalry Bow",
+        "required_level": 72,
+        "gold_fee": 39774,
+        "item_text": "Rarity: RARE\nDragon Rain\nCavalry Bow\nLevelReq: 72\nItem Level: 81\nImplicits: 0\nAdds 67 to 91 Cold Damage\n+32 to Dexterity\nLeeches 9.81% of Physical Damage as Life\nGain 25 Mana per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "762cbb7a24f21ddf391855efcb5d169c3abe67785c340153201606c375c077d3",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Skull Thirst Adherent Bow",
+        "required_level": 59,
+        "gold_fee": 18060,
+        "item_text": "Rarity: RARE\nSkull Thirst\nAdherent Bow\nLevelReq: 59\nItem Level: 60\nImplicits: 0\nAdds 28 to 41 Cold Damage\nAdds 1 to 77 Lightning Damage\n+57 to Accuracy Rating\n+2.66% to Critical Hit Chance\n+10% to Critical Damage Bonus"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "84db628507bad8e162ee024627a517398b11e79a41b192d32bc3a79ce9115380",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Fate Siege Militant Bow",
+        "required_level": 62,
+        "gold_fee": 37047,
+        "item_text": "Rarity: RARE\nFate Siege\nMilitant Bow\nSockets: S S\nLevelReq: 62\nItem Level: 81\nImplicits: 0\nAdds 63 to 92 Cold Damage\nAdds 1 to 39 Lightning Damage\n+4.25% to Critical Hit Chance\nLeeches 9.2% of Physical Damage as Life"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "ada6987db762fb48c60031c9823292d3f82ac43e7d902ee646fb501f3faaf6cc",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Cataclysm Bane Adherent Bow",
+        "required_level": 61,
+        "gold_fee": 35252,
+        "item_text": "Rarity: RARE\nCataclysm Bane\nAdherent Bow\nLevelReq: 61\nItem Level: 80\nImplicits: 0\nAdds 68 to 91 Cold Damage\n+41 to Accuracy Rating\nLeeches 9.27% of Physical Damage as Life\nGain 73 Life per enemy killed\n15% increased Light Radius"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "bce011eae00dcf4043c4a159739d919c53cc9d16a45b9e2521b7d6987d491580",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Plague Volley Warden Bow",
+        "required_level": 52,
+        "gold_fee": 14187,
+        "item_text": "Rarity: RARE\nPlague Volley\nWarden Bow\nQuality: 20\nSockets: S S\nRune: Glacial Rune\nRune: Glacial Rune\nLevelReq: 52\nItem Level: 66\nImplicits: 3\n{rune}Adds 12 to 20 Cold Damage\n{rune}Bonded: 60% increased Freeze Buildup\n30% chance to Chain an additional time\n65% increased Physical Damage\nAdds 46 to 75 Cold Damage\nAdds 3 to 67 Lightning Damage\n6% increased Attack Speed\n20% reduced Attribute Requirements\nGain 44 Life per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "d5dd99a1288c44aa7df88f2040b96cd7311c6a7750b983d28d5aacf9daf41eac",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Pandemonium Blast Ironwood Shortbow",
+        "required_level": 67,
+        "gold_fee": 28080,
+        "item_text": "Rarity: RARE\nPandemonium Blast\nIronwood Shortbow\nLevelReq: 67\nItem Level: 76\nImplicits: 0\nAdds 59 to 97 Cold Damage\n+55 to Accuracy Rating\nLeeches 7.79% of Physical Damage as Mana\nGain 12 Mana per enemy killed\n15% increased Light Radius"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "ec18e5033aadce778048c7f5911ed9e7e984d644b019e345616e2cd022036246",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Armageddon Guide Cavalry Bow",
+        "required_level": 72,
+        "gold_fee": 40185,
+        "item_text": "Rarity: RARE\nArmageddon Guide\nCavalry Bow\nLevelReq: 72\nItem Level: 76\nImplicits: 0\nAdds 19 to 37 Physical Damage\nAdds 18 to 31 Cold Damage\n13% increased Attack Speed\n+31 to Dexterity\n{crafted}+3.54% to Critical Hit Chance\n{desecrated}Adds 8 to 119 Lightning Damage"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "f07e1dec8824d980d183448ab772cba47f03b96d4185605a66a7d90f9838482e",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Vengeance Thirst Ironwood Shortbow",
+        "required_level": 67,
+        "gold_fee": 27800,
+        "item_text": "Rarity: RARE\nVengeance Thirst\nIronwood Shortbow\nLevelReq: 67\nItem Level: 75\nImplicits: 0\n40% increased Physical Damage\nAdds 63 to 92 Cold Damage\n+73 to Accuracy Rating\nLeeches 8.29% of Physical Damage as Life\nGrants 3 Life per Enemy Hit"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "f794c81b9da0dcae2b044652f5f513f2b061d1e30fb82cea998b14d361b249b4",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Plague Breeze Cavalry Bow",
+        "required_level": 72,
+        "gold_fee": 29964,
+        "item_text": "Rarity: RARE\nPlague Breeze\nCavalry Bow\nLevelReq: 72\nItem Level: 76\nImplicits: 0\nAdds 10 to 21 Physical Damage\nAdds 28 to 52 Fire Damage\nAdds 27 to 36 Cold Damage\n+24 to Dexterity\nLeeches 8.58% of Physical Damage as Mana"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "2fc38093ae179234a9be5fc42626722b102722666ad24e8de389f6eaa3979f7a",
+        "price_exalted": 2.0,
+        "price_amount": 2.0,
+        "price_currency": "exalted",
+        "label": "Miracle Fletch Militant Bow",
+        "required_level": 62,
+        "gold_fee": 46382,
+        "item_text": "Rarity: RARE\nMiracle Fletch\nMilitant Bow\nQuality: 20\nSockets: S S\nLevelReq: 62\nItem Level: 73\nImplicits: 1\n{enchant}11% chance to Maim on Hit\n32% increased Physical Damage\nAdds 42 to 67 Cold Damage\n+54 to Accuracy Rating\n+3.7% to Critical Hit Chance\n+14% to Critical Damage Bonus\nLeeches 9.41% of Physical Damage as Life\n{desecrated}43% increased Physical Damage\nCorrupted"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "b603c4a46d1487bcd8b91b124fc9e2b0a5e621763038fc9a687d61e0f0c71948",
+        "price_exalted": 3.0,
+        "price_amount": 3.0,
+        "price_currency": "exalted",
+        "label": "Demon Strike Cavalry Bow",
+        "required_level": 72,
+        "gold_fee": 50928,
+        "item_text": "Rarity: RARE\nDemon Strike\nCavalry Bow\nLevelReq: 72\nItem Level: 77\nImplicits: 0\n108% increased Physical Damage\nAdds 51 to 76 Cold Damage\n+201 to Accuracy Rating\n+30 to Dexterity\nLeeches 9.39% of Physical Damage as Life\n{desecrated}40% chance to Pierce an Enemy"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "fbc8ce0cdc05a83f4f7f69f90ef45dbdc0c1872c6632f8537735a5457344e187",
+        "price_exalted": 3.5539,
+        "price_amount": 1.0,
+        "price_currency": "alch",
+        "label": "Honour Stinger Militant Bow",
+        "required_level": 62,
+        "gold_fee": 30549,
+        "item_text": "Rarity: RARE\nHonour Stinger\nMilitant Bow\nLevelReq: 62\nItem Level: 72\nImplicits: 0\n57% increased Physical Damage\nAdds 4 to 67 Lightning Damage\n+576 to Accuracy Rating\n20% reduced Attribute Requirements\n+2 to Level of all Projectile Skills\n+17 to Dexterity"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "d736de4979e6dde52fc82ab95ae9fcc56b3fea73069a400afa707be6c6c0024f",
+        "price_exalted": 4.0,
+        "price_amount": 4.0,
+        "price_currency": "exalted",
+        "label": "Vortex Nock Twin Bow",
+        "required_level": 54,
+        "gold_fee": 21732,
+        "item_text": "Rarity: RARE\nVortex Nock\nTwin Bow\nSockets: S S\nLevelReq: 54\nItem Level: 75\nImplicits: 1\n+50% Surpassing chance to fire an additional Arrow\n66% increased Physical Damage\nAdds 40 to 71 Cold Damage\n+9 to Dexterity\nLeeches 7.73% of Physical Damage as Mana"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "5d84958293f81b08bebaf0c2ba4e48294af60c33117cf039a5c646d618d2c935",
+        "price_exalted": 5.0,
+        "price_amount": 5.0,
+        "price_currency": "exalted",
+        "label": "Golem Breeze Cavalry Bow",
+        "required_level": 72,
+        "gold_fee": 53817,
+        "item_text": "Rarity: RARE\nGolem Breeze\nCavalry Bow\nLevelReq: 72\nItem Level: 78\nImplicits: 0\n61% increased Physical Damage\nAdds 40 to 69 Cold Damage\n+124 to Accuracy Rating\n+4.68% to Critical Hit Chance\n+19% to Critical Damage Bonus\nGain 56 Life per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "938671262458c9c9e42327a21b53f5cc6d16085140995c122dbabc502890ee81",
+        "price_exalted": 5.0,
+        "price_amount": 5.0,
+        "price_currency": "exalted",
+        "label": "Blood Wind Cavalry Bow",
+        "required_level": 72,
+        "gold_fee": 28128,
+        "item_text": "Rarity: RARE\nBlood Wind\nCavalry Bow\nLevelReq: 72\nItem Level: 75\nImplicits: 0\n101% increased Physical Damage\nAdds 41 to 78 Cold Damage\n+18 to Dexterity\nLeeches 7.17% of Physical Damage as Life"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "a775a33e4ab9bc17e2ee215344354013be450f261a73e49a246bfe08fa11edb4",
+        "price_exalted": 5.0,
+        "price_amount": 5.0,
+        "price_currency": "exalted",
+        "label": "Viper Horn Twin Bow",
+        "required_level": 60,
+        "gold_fee": 31908,
+        "item_text": "Rarity: RARE\nViper Horn\nTwin Bow\nLevelReq: 60\nItem Level: 76\nImplicits: 1\n+50% Surpassing chance to fire an additional Arrow\n71% increased Physical Damage\nAdds 64 to 88 Cold Damage\n+217 to Accuracy Rating\n33% increased Elemental Damage with Attacks\nGrants 3 Life per Enemy Hit\nGain 59 Life per enemy killed\n15% increased Light Radius"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "f35272d02f3b8ee7aab686e3d17d393610719dc5a7a6c774b847c3a9d81e7f32",
+        "price_exalted": 5.0,
+        "price_amount": 5.0,
+        "price_currency": "exalted",
+        "label": "Ghoul Blast Twin Bow",
+        "required_level": 54,
+        "gold_fee": 32057,
+        "item_text": "Rarity: RARE\nGhoul Blast\nTwin Bow\nLevelReq: 54\nItem Level: 75\nImplicits: 1\n+50% Surpassing chance to fire an additional Arrow\n64% increased Physical Damage\nAdds 48 to 65 Cold Damage\nAdds 2 to 50 Lightning Damage\n25% reduced Attribute Requirements\n+20 to Dexterity\nLeeches 9.69% of Physical Damage as Life"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "9930f63e4fa6e15aece3525e2f379ec25f770fc43d50c6b18bd6ec4b55cdeb9c",
+        "price_exalted": 80.0,
+        "price_amount": 80.0,
+        "price_currency": "exalted",
+        "label": "Vortex Nock Cavalry Bow",
+        "required_level": 72,
+        "gold_fee": 46380,
+        "item_text": "Rarity: RARE\nVortex Nock\nCavalry Bow\nSockets: S S\nRune: Greater Glacial Rune\nRune: Greater Glacial Rune\nLevelReq: 72\nItem Level: 75\nImplicits: 2\n{rune}Adds 18 to 30 Cold Damage\n{rune}Bonded: 60% increased Freeze Buildup\n95% increased Physical Damage\nAdds 60 to 86 Cold Damage\nAdds 3 to 55 Lightning Damage\n+2.38% to Critical Hit Chance\nLeeches 9.25% of Physical Damage as Life\nGrants 4 Life per Enemy Hit"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "bde302751e49af7a1d0119ba07a2fd54bafe067e4bcf4ea4ced1d44e5fc92d2a",
+        "price_exalted": 90.0,
+        "price_amount": 90.0,
+        "price_currency": "exalted",
+        "label": "Beast Nock Militant Bow",
+        "required_level": 62,
+        "gold_fee": 22287,
+        "item_text": "Rarity: RARE\nBeast Nock\nMilitant Bow\nSockets: S S\nLevelReq: 62\nItem Level: 79\nImplicits: 0\nAdds 28 to 48 Physical Damage\nAdds 64 to 119 Fire Damage\nAdds 1 to 74 Lightning Damage\n+24 to Dexterity"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "78ee42b7cb70bf5b6445b92be30964189cfef25c698cb85c9a9a2fd3d0e2d8f8",
+        "price_exalted": 100.0,
+        "price_amount": 100.0,
+        "price_currency": "exalted",
+        "label": "Golem Guide Adherent Bow",
+        "required_level": 59,
+        "gold_fee": 26118,
+        "item_text": "Rarity: RARE\nGolem Guide\nAdherent Bow\nLevelReq: 59\nItem Level: 67\nImplicits: 0\n100% increased Physical Damage\nAdds 25 to 49 Fire Damage\nAdds 11 to 19 Cold Damage\n+2.58% to Critical Hit Chance\nGrants 3 Life per Enemy Hit\nGain 23 Mana per enemy killed"
+      }
+    ],
+    "expected": [
+      {
+        "budget": 10.0,
+        "picks": [
+          "Miracle Fletch Militant Bow"
+        ],
+        "spent": 2.0,
+        "dps": 20534.33,
+        "ehp": 4782.45
+      },
+      {
+        "budget": 40.0,
+        "picks": [
+          "Miracle Fletch Militant Bow"
+        ],
+        "spent": 2.0,
+        "dps": 20534.33,
+        "ehp": 4782.45
+      },
+      {
+        "budget": 100.0,
+        "picks": [
+          "Miracle Fletch Militant Bow"
+        ],
+        "spent": 2.0,
+        "dps": 20534.33,
+        "ehp": 4782.45
+      }
+    ]
+  },
+  "disciple": {
+    "snapshot": "https://poe.ninja/poe2/builds/forbiddenrites/character/13202611705-0139/%E5%88%B7%E6%BC%86%E5%90%97?timemachine=day-1",
+    "offers": [
+      {
+        "slot": "Weapon 1",
+        "listing_id": "26da99dd98f71744e9b00b3fa5003daa5f043e10f53257b590190867276b19b8",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Oblivion Star Stoic Sceptre",
+        "required_level": 59,
+        "gold_fee": 20312,
+        "item_text": "Rarity: RARE\nOblivion Star\nStoic Sceptre\nLevelReq: 59\nItem Level: 74\nImplicits: 1\nGrants Skill: Level 16 Discipline\nAllies in your Presence deal 70% increased Damage\nAllies in your Presence have 23% increased Critical Hit Chance\n+33 to Strength\nMinions have 43% increased maximum Life"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "4a6ff4bddf222c1bad174e295b4e79917ba9775d0e2f01e5ad6725ff1467b2df",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Golem Bane Rattling Sceptre",
+        "required_level": 44,
+        "gold_fee": 22164,
+        "item_text": "Rarity: RARE\nGolem Bane\nRattling Sceptre\nQuality: 5\nSockets: S\nLevelReq: 44\nItem Level: 75\nImplicits: 1\nGrants Skill: Level 16 Skeletal Warrior Minion\n20% increased Spirit\nAllies in your Presence deal 4 to 7 added Attack Fire Damage\nAllies in your Presence deal 10 to 17 added Attack Cold Damage\nAllies in your Presence have 19% increased Critical Hit Chance\nAllies in your Presence have 25% increased Critical Damage Bonus\n56% increased Mana Regeneration Rate"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "84c51f559cddf093481f058183aef305bc436f8746c246f61d9ff8d8843b32a6",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Corpse Knell Wrath Sceptre",
+        "required_level": 49,
+        "gold_fee": 17827,
+        "item_text": "Rarity: RARE\nCorpse Knell\nWrath Sceptre\nLevelReq: 49\nItem Level: 71\nImplicits: 1\nGrants Skill: Level 16 Fulmination\n+21 to maximum Mana\nAllies in your Presence deal 79% increased Damage\nAllies in your Presence have 20% increased Critical Damage Bonus\nMinions have 36% increased maximum Life"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "ae301882f0a1fdfd8bc3f01cf71d86b7d9cf9ea44f3054ffe7fbe9bbfa889398",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Ghoul Knell Stoic Sceptre",
+        "required_level": 26,
+        "gold_fee": 5203,
+        "item_text": "Rarity: RARE\nGhoul Knell\nStoic Sceptre\nSockets: S\nLevelReq: 26\nItem Level: 35\nImplicits: 1\nGrants Skill: Level 9 Discipline\n22% increased Spirit\n+36 to maximum Mana\nAllies in your Presence have 22% increased Critical Hit Chance\nAllies in your Presence have 22% increased Critical Damage Bonus\n+19 to Intelligence"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "c23d40a17926283764a962df8392eef5ee7672d9f86086515aba332c63519f75",
+        "price_exalted": 3.7036,
+        "price_amount": 1.0,
+        "price_currency": "regal",
+        "label": "Pandemonium Blow Wrath Sceptre",
+        "required_level": 58,
+        "gold_fee": 36029,
+        "item_text": "Rarity: RARE\nPandemonium Blow\nWrath Sceptre\nSockets: S\nLevelReq: 58\nItem Level: 76\nImplicits: 1\nGrants Skill: Level 17 Fulmination\n+111 to maximum Mana\nAllies in your Presence deal 82% increased Damage\nAllies in your Presence deal 19 to 27 added Attack Fire Damage\nAllies in your Presence have 35% increased Critical Damage Bonus\nAllies in your Presence Regenerate 14.6 Life per second\n30% reduced Attribute Requirements"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "3ffbec829ceee658147da5e140f8744bcee2b238b4f84cd3018ef4e50f1d9088",
+        "price_exalted": 10.0,
+        "price_amount": 10.0,
+        "price_currency": "exalted",
+        "label": "Damnation Spell Wrath Sceptre",
+        "required_level": 49,
+        "gold_fee": 30490,
+        "item_text": "Rarity: RARE\nDamnation Spell\nWrath Sceptre\nLevelReq: 49\nItem Level: 81\nImplicits: 1\nGrants Skill: Level 18 Fulmination\n19% increased Spirit\n+26 to maximum Mana\nAllies in your Presence deal 56% increased Damage\nAllies in your Presence deal 15 to 25 added Attack Fire Damage\nAllies in your Presence have +11% to all Elemental Resistances\n25% reduced Attribute Requirements\n+3 to Level of all Minion Skills"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "5cd6b4209d219139e9e405d6e8184a51df4776907cc789859a4a02d32058189e",
+        "price_exalted": 10.0,
+        "price_amount": 10.0,
+        "price_currency": "exalted",
+        "label": "Blight Spell Wrath Sceptre",
+        "required_level": 57,
+        "gold_fee": 32612,
+        "item_text": "Rarity: RARE\nBlight Spell\nWrath Sceptre\nLevelReq: 57\nItem Level: 81\nImplicits: 1\nGrants Skill: Level 18 Fulmination\n+132 to maximum Mana\nAllies in your Presence deal 71% increased Damage\n+3 to Level of all Minion Skills\n20% increased Mana Regeneration Rate\n66% increased Presence Area of Effect\n15% increased Light Radius"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "df35f68f3be35b6308e295a3a0561624c916bc3c345c434adad113bb2bc8e437",
+        "price_exalted": 18.0,
+        "price_amount": 18.0,
+        "price_currency": "exalted",
+        "label": "Woe Chant Wrath Sceptre",
+        "required_level": 49,
+        "gold_fee": 12621,
+        "item_text": "Rarity: RARE\nWoe Chant\nWrath Sceptre\nLevelReq: 49\nItem Level: 59\nImplicits: 1\nGrants Skill: Level 14 Fulmination\n+75 to maximum Mana\nAllies in your Presence deal 49% increased Damage\nAllies in your Presence deal 5 to 9 added Attack Cold Damage\n20% reduced Attribute Requirements\n+3 to Level of all Minion Skills\n27% increased Mana Regeneration Rate"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "07ef5e892b52a668533570b05915964bc4ffaf6b8c6d150741f9624b624da8c6",
+        "price_exalted": 20.0,
+        "price_amount": 20.0,
+        "price_currency": "exalted",
+        "label": "Chimeric Roar Wrath Sceptre",
+        "required_level": 49,
+        "gold_fee": 34812,
+        "item_text": "Rarity: RARE\nChimeric Roar\nWrath Sceptre\nLevelReq: 49\nItem Level: 84\nImplicits: 1\nGrants Skill: Level 19 Fulmination\n+61 to maximum Mana\nAllies in your Presence deal 69% increased Damage\nAllies in your Presence deal 16 to 24 added Attack Fire Damage\nAllies in your Presence Regenerate 11.7 Life per second\n25% reduced Attribute Requirements\n+3 to Level of all Minion Skills"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "5bfd6c920d7ec6404ac0646ef380149f659a917f74cf22127fd197932df464a7",
+        "price_exalted": 20.0,
+        "price_amount": 20.0,
+        "price_currency": "exalted",
+        "label": "Eagle Song Wrath Sceptre",
+        "required_level": 49,
+        "gold_fee": 19356,
+        "item_text": "Rarity: RARE\nEagle Song\nWrath Sceptre\nLevelReq: 49\nItem Level: 80\nImplicits: 1\nGrants Skill: Level 18 Fulmination\n+64 to maximum Mana\nAllies in your Presence deal 61% increased Damage\nAllies in your Presence have +7% to all Elemental Resistances\n+3 to Level of all Minion Skills"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "61c19914cd29c869bcda6c8a97bbb61faf1ff6e2ea536ee1882a69dcacaf626f",
+        "price_exalted": 20.0,
+        "price_amount": 20.0,
+        "price_currency": "exalted",
+        "label": "Brimstone Breaker Wrath Sceptre",
+        "required_level": 56,
+        "gold_fee": 21474,
+        "item_text": "Rarity: RARE\nBrimstone Breaker\nWrath Sceptre\nLevelReq: 56\nItem Level: 71\nImplicits: 1\nGrants Skill: Level 16 Fulmination\n+161 to maximum Mana\nAllies in your Presence deal 59% increased Damage\nAllies in your Presence have 16% increased Cast Speed\n+3 to Level of all Minion Skills\n+18 to Intelligence"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "888a8ed9aebab4725d88c09a3efc0252d7332e1f2986ff2bc887b79e9176132b",
+        "price_exalted": 20.0,
+        "price_amount": 20.0,
+        "price_currency": "exalted",
+        "label": "Viper Gnarl Omen Sceptre",
+        "required_level": 48,
+        "gold_fee": 13982,
+        "item_text": "Rarity: RARE\nViper Gnarl\nOmen Sceptre\nLevelReq: 48\nItem Level: 65\nImplicits: 1\nGrants Skill: Level 14 Malice\n+121 to maximum Mana\nAllies in your Presence deal 55% increased Damage\nAllies in your Presence deal 9 to 17 added Attack Fire Damage\nAllies in your Presence Regenerate 2.7 Life per second\n+3 to Level of all Minion Skills\n+13 to Intelligence"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "692e2ac687166ba685f45960edf10e3e7c5b98e7869a3f8981762dd866425396",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Oblivion Knell Wrath Sceptre",
+        "required_level": 56,
+        "gold_fee": 30897,
+        "item_text": "Rarity: RARE\nOblivion Knell\nWrath Sceptre\nLevelReq: 56\nItem Level: 81\nImplicits: 1\nGrants Skill: Level 18 Fulmination\n+159 to maximum Mana\nAllies in your Presence deal 51% increased Damage\nAllies in your Presence deal 1 to 39 added Attack Lightning Damage\nAllies in your Presence have 27% increased Critical Hit Chance\nAllies in your Presence Regenerate 6.3 Life per second\n+3 to Level of all Minion Skills"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "7bb82ffdc20138e40707a3a8e805575699b72d47e55e57bd2b26e9e327c69e8c",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Hypnotic Crack Wrath Sceptre",
+        "required_level": 54,
+        "gold_fee": 21765,
+        "item_text": "Rarity: RARE\nHypnotic Crack\nWrath Sceptre\nLevelReq: 54\nItem Level: 81\nImplicits: 1\nGrants Skill: Level 18 Fulmination\n+63 to maximum Mana\nAllies in your Presence deal 59% increased Damage\nAllies in your Presence have +15% to all Elemental Resistances\n+3 to Level of all Minion Skills"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "d61292b0bb567abf866a45cd0ebdd4b6c1efb048f299abdbbaae302bbe947513",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Havoc Bane Stoic Sceptre",
+        "required_level": 48,
+        "gold_fee": 18134,
+        "item_text": "Rarity: RARE\nHavoc Bane\nStoic Sceptre\nLevelReq: 48\nItem Level: 65\nImplicits: 1\nGrants Skill: Level 14 Discipline\n+102 to maximum Mana\nAllies in your Presence deal 55% increased Damage\nAllies in your Presence deal 13 to 20 added Attack Cold Damage\n35% reduced Attribute Requirements\n+3 to Level of all Minion Skills\n+11 to Strength"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "51b7ae5e64f0949ea7afee58eda1276fb4b0f17a3f76ab8a070f2489796e8d59",
+        "price_exalted": 50.0,
+        "price_amount": 50.0,
+        "price_currency": "exalted",
+        "label": "Fate Weaver Omen Sceptre",
+        "required_level": 36,
+        "gold_fee": 17356,
+        "item_text": "Rarity: RARE\nFate Weaver\nOmen Sceptre\nLevelReq: 36\nItem Level: 70\nImplicits: 1\nGrants Skill: Level 15 Malice\n29% increased Spirit\nAllies in your Presence deal 11 to 17 added Attack Fire Damage\nAllies in your Presence deal 10 to 15 added Attack Cold Damage\nAllies in your Presence have 29% increased Critical Damage Bonus\n+2 to Level of all Minion Skills\n39% increased Presence Area of Effect"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "7636d7da9e542885d0c7d28794c466fced4815ccfe99b9c8f47819d7fa06f42b",
+        "price_exalted": 51.0,
+        "price_amount": 51.0,
+        "price_currency": "exalted",
+        "label": "Glyph Star Omen Sceptre",
+        "required_level": 52,
+        "gold_fee": 27559,
+        "item_text": "Rarity: RARE\nGlyph Star\nOmen Sceptre\nLevelReq: 52\nItem Level: 80\nImplicits: 1\nGrants Skill: Level 18 Malice\n+69 to maximum Mana\nAllies in your Presence deal 5 to 10 added Attack Physical Damage\nAllies in your Presence deal 23 to 31 added Attack Fire Damage\nAllies in your Presence have 27% increased Critical Damage Bonus\nAllies in your Presence Regenerate 14.9 Life per second\n+3 to Level of all Minion Skills"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "def4ab1b026d83ba464735c162efda24b6a776f7e0047a920def87fb9791e6a5",
+        "price_exalted": 55.0,
+        "price_amount": 55.0,
+        "price_currency": "exalted",
+        "label": "Empyrean Bane Omen Sceptre",
+        "required_level": 44,
+        "gold_fee": 9694,
+        "item_text": "Rarity: RARE\nEmpyrean Bane\nOmen Sceptre\nLevelReq: 44\nItem Level: 57\nImplicits: 1\nGrants Skill: Level 13 Malice\n22% increased Spirit\n+28 to maximum Mana\nAllies in your Presence have 22% increased Critical Hit Chance\nAllies in your Presence have 14% increased Attack Speed\n+2 to Level of all Minion Skills"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "2b116a0b0db7cdd8fb871238ca94ef1d3ac34d1b3c027538abb843d31d5aa970",
+        "price_exalted": 60.0,
+        "price_amount": 60.0,
+        "price_currency": "exalted",
+        "label": "Rage Bane Stoic Sceptre",
+        "required_level": 44,
+        "gold_fee": 17958,
+        "item_text": "Rarity: RARE\nRage Bane\nStoic Sceptre\nLevelReq: 44\nItem Level: 70\nImplicits: 1\nGrants Skill: Level 15 Discipline\n53% increased Spirit\n+49 to maximum Mana\nAllies in your Presence have 16% increased Critical Hit Chance\nAllies in your Presence have 19% increased Critical Damage Bonus\n53% increased Mana Regeneration Rate"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "d925a94204527d916018e0423ca662f74ebcb6334aedf35e7e9da43640399121",
+        "price_exalted": 60.0,
+        "price_amount": 60.0,
+        "price_currency": "exalted",
+        "label": "Hypnotic Breaker Stoic Sceptre",
+        "required_level": 51,
+        "gold_fee": 16340,
+        "item_text": "Rarity: RARE\nHypnotic Breaker\nStoic Sceptre\nLevelReq: 51\nItem Level: 65\nImplicits: 1\nGrants Skill: Level 14 Discipline\n59% increased Spirit\n+29 to maximum Mana\nAllies in your Presence have 20% increased Critical Hit Chance\n+2 to Level of all Minion Skills\nMinions have 43% increased maximum Life"
+      }
+    ],
+    "expected": [
+      {
+        "budget": 5.0,
+        "picks": [
+          "Pandemonium Blow Wrath Sceptre"
+        ],
+        "spent": 3.7036,
+        "dps": 3599.74,
+        "ehp": 1224.9
+      },
+      {
+        "budget": 20.0,
+        "picks": [
+          "Blight Spell Wrath Sceptre"
+        ],
+        "spent": 10.0,
+        "dps": 5196.24,
+        "ehp": 1224.9
+      },
+      {
+        "budget": 60.0,
+        "picks": [
+          "Blight Spell Wrath Sceptre"
+        ],
+        "spent": 10.0,
+        "dps": 5196.24,
+        "ehp": 1224.9
+      }
+    ]
+  },
+  "stormweaver": {
+    "snapshot": "https://poe.ninja/poe2/builds/forbiddenrites/character/nameking-0380/%E5%97%B6%E5%93%A9%E4%BD%90%E5%BE%B7%E5%B0%8F%E6%B1%BD%E8%BB%8A?timemachine=day-1",
+    "offers": [
+      {
+        "slot": "Amulet",
+        "listing_id": "7d63548e8ac5d2c5aba5d06577e981378caea61b707b19408862586c131e8393",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Woe Braid Jade Amulet",
+        "required_level": 48,
+        "gold_fee": 16174,
+        "item_text": "Rarity: RARE\nWoe Braid\nJade Amulet\nLevelReq: 48\nItem Level: 81\nImplicits: 2\n{enchant}Allocates Critical Exploit\n+15 to Dexterity\n21% increased Spell Damage\n14% increased Evasion Rating\n30% increased maximum Energy Shield\n14% increased Critical Hit Chance\n23% increased Cast Speed\n+33% to Cold Resistance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "74cc7f6c66f896f7d3db6b728a317cd3a13381337a0a055a538b21515acb8d73",
+        "price_exalted": 2.0,
+        "price_amount": 2.0,
+        "price_currency": "exalted",
+        "label": "Sol Heart Stellar Amulet",
+        "required_level": 44,
+        "gold_fee": 13705,
+        "item_text": "Rarity: RARE\nSol Heart\nStellar Amulet\nLevelReq: 44\nItem Level: 78\nImplicits: 1\n+6 to all Attributes\n20% increased Spell Damage\n+54 to maximum Energy Shield\n+14 to maximum Mana\n19% increased Critical Hit Chance\n10% increased Cast Speed\n+26 to Intelligence"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "c1ac829f54e998706aa20483bfba330f76513787bc6c605f6b02db60f39fd925",
+        "price_exalted": 4.0,
+        "price_amount": 4.0,
+        "price_currency": "exalted",
+        "label": "Plague Rosary Gold Amulet",
+        "required_level": 48,
+        "gold_fee": 16487,
+        "item_text": "Rarity: RARE\nPlague Rosary\nGold Amulet\nLevelReq: 48\nItem Level: 75\nImplicits: 1\n15% increased Rarity of Items found\n17% increased Spell Damage\n+323 to Accuracy Rating\n+56 to maximum Energy Shield\n19% increased Critical Hit Chance\n24% increased Cast Speed\n+15 to Dexterity"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "dc1562b0b3f00d9d2e09feb699b7390a6cde9a5b663dffa14e7fb5d115326807",
+        "price_exalted": 5.0,
+        "price_amount": 5.0,
+        "price_currency": "exalted",
+        "label": "Bramble Idol Stellar Amulet",
+        "required_level": 61,
+        "gold_fee": 23893,
+        "item_text": "Rarity: RARE\nBramble Idol\nStellar Amulet\nLevelReq: 61\nItem Level: 80\nImplicits: 1\n+5 to all Attributes\n22% increased Spell Damage\n+256 to Accuracy Rating\n49% increased Evasion Rating\n24% increased Critical Hit Chance\n23% increased Cast Speed\n+33 to Strength"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "fef5382792ad19b320c5eccef291ca628570c21b3c50b3915c6637ce9ffa6079",
+        "price_exalted": 5.0,
+        "price_amount": 5.0,
+        "price_currency": "exalted",
+        "label": "Morbid Scarab Gold Amulet",
+        "required_level": 64,
+        "gold_fee": 22176,
+        "item_text": "Rarity: RARE\nMorbid Scarab\nGold Amulet\nLevelReq: 64\nItem Level: 81\nImplicits: 1\n20% increased Rarity of Items found\n21% increased Spell Damage\n+84 to maximum Energy Shield\n+14 to maximum Mana\n25% increased Critical Hit Chance\n11% increased Cast Speed\n+31 to Strength"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "87aefc4d2af2143bcb384e7d5f76cd6858331830ac1c9b0407f77dca69c1567f",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Sol Heart Jade Amulet",
+        "required_level": 43,
+        "gold_fee": 16714,
+        "item_text": "Rarity: RARE\nSol Heart\nJade Amulet\nLevelReq: 43\nItem Level: 82\nImplicits: 1\n+14 to Dexterity\n35% increased Armour\n38% increased Evasion Rating\n+19 to maximum Mana\n+2 to Level of all Spell Skills\n18% increased Critical Hit Chance\n+24% to Lightning Resistance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "f5abd5c8728ebe4be0f6e4902e0734eaea4757fe90bc22b86142d0532e7d70e6",
+        "price_exalted": 50.0,
+        "price_amount": 50.0,
+        "price_currency": "exalted",
+        "label": "Rapture Noose Amber Amulet",
+        "required_level": 65,
+        "gold_fee": 30714,
+        "item_text": "Rarity: RARE\nRapture Noose\nAmber Amulet\nLevelReq: 65\nItem Level: 82\nImplicits: 1\n+10 to Strength\n30% increased Armour\n+36 to maximum Energy Shield\n7% increased maximum Life\n+2 to Level of all Spell Skills\n20% increased Critical Hit Chance\n+43% to Lightning Resistance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "21bd59ff089dc8ce333cf14846c53d20cd131f4fb8c7a924819f3ef2daa33a06",
+        "price_exalted": 63.9833,
+        "price_amount": 2.0,
+        "price_currency": "chaos",
+        "label": "Ghoul Clasp Jade Amulet",
+        "required_level": 46,
+        "gold_fee": 13375,
+        "item_text": "Rarity: RARE\nGhoul Clasp\nJade Amulet\nLevelReq: 46\nItem Level: 82\nImplicits: 1\n+15 to Dexterity\n+296 to Accuracy Rating\n+2 to Level of all Spell Skills\n27% increased Critical Hit Chance\n+18% to Lightning Resistance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "2252c4548323938fa47143a8f606a660249aa462bd13149ea71c8d239cf424a3",
+        "price_exalted": 63.9833,
+        "price_amount": 2.0,
+        "price_currency": "chaos",
+        "label": "Mind Rosary Lapis Amulet",
+        "required_level": 56,
+        "gold_fee": 13111,
+        "item_text": "Rarity: RARE\nMind Rosary\nLapis Amulet\nLevelReq: 56\nItem Level: 77\nImplicits: 1\n+14 to Intelligence\n+86 to maximum Mana\n+2 to Level of all Spell Skills\n17% increased Critical Hit Chance\n+39% to Lightning Resistance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "e51cc28b2944c1d70a948dfb8e69cfb41a90204cc080af8ac8228fe0f9fa6920",
+        "price_exalted": 95.975,
+        "price_amount": 3.0,
+        "price_currency": "chaos",
+        "label": "Storm Idol Solar Amulet",
+        "required_level": 64,
+        "gold_fee": 17331,
+        "item_text": "Rarity: RARE\nStorm Idol\nSolar Amulet\nLevelReq: 64\nItem Level: 82\nImplicits: 1\n+11 to Spirit\n+83 to maximum Energy Shield\n+2 to Level of all Spell Skills\n20% increased Critical Hit Chance\n+19% to Lightning Resistance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "e2b4df8b3a4e76f2496447d00cff99a428cfafe13f150f5b22b6d5b2489ccbd3",
+        "price_exalted": 100.0,
+        "price_amount": 100.0,
+        "price_currency": "exalted",
+        "label": "Entropy Noose Stellar Amulet",
+        "required_level": 60,
+        "gold_fee": 30346,
+        "item_text": "Rarity: RARE\nEntropy Noose\nStellar Amulet\nLevelReq: 60\nItem Level: 81\nImplicits: 1\n+5 to all Attributes\n+316 to Accuracy Rating\n34% increased maximum Energy Shield\n+130 to maximum Mana\n+3 to Level of all Spell Skills\n19.3 Life Regeneration per second\n17% of Damage taken Recouped as Life"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "3d958d4f52024ad29827da4b8e1af283b42043e4cd7acb37b51e30481ccd8d80",
+        "price_exalted": 159.9583,
+        "price_amount": 5.0,
+        "price_currency": "chaos",
+        "label": "Entropy Noose Lapis Amulet",
+        "required_level": 56,
+        "gold_fee": 19989,
+        "item_text": "Rarity: RARE\nEntropy Noose\nLapis Amulet\nLevelReq: 56\nItem Level: 79\nImplicits: 2\n{enchant}Allocates Cooked\n+10 to Intelligence\n35% increased Evasion Rating\n+150 to maximum Mana\n10% increased Rarity of Items found\n+2 to Level of all Spell Skills\n23% increased Critical Hit Chance\n+22% to Lightning Resistance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "419f373efe206380e040ca503eb246a32a8ea667602847a3a018804eeec87f6c",
+        "price_exalted": 159.9583,
+        "price_amount": 5.0,
+        "price_currency": "chaos",
+        "label": "Corruption Collar Crimson Amulet",
+        "required_level": 56,
+        "gold_fee": 20136,
+        "item_text": "Rarity: RARE\nCorruption Collar\nCrimson Amulet\nLevelReq: 56\nItem Level: 80\nImplicits: 1\n2.9 Life Regeneration per second\n42% increased Evasion Rating\n+70 to maximum Energy Shield\n+2 to Level of all Spell Skills\n22% increased Critical Hit Chance\n+15% to all Elemental Resistances"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "47e68a02e56c3e8eb0ddce3b87dd5c7d8fec63e02873f68650aa1fce75ef9acf",
+        "price_exalted": 159.9583,
+        "price_amount": 5.0,
+        "price_currency": "chaos",
+        "label": "Demon Torc Crimson Amulet",
+        "required_level": 61,
+        "gold_fee": 20913,
+        "item_text": "Rarity: RARE\nDemon Torc\nCrimson Amulet\nLevelReq: 61\nItem Level: 77\nImplicits: 1\n3.3 Life Regeneration per second\n18% increased Armour\n50% increased Evasion Rating\n5% increased maximum Life\n+2 to Level of all Spell Skills\n+18% to Lightning Resistance\n{desecrated}23% increased Critical Hit Chance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "8edbbdcaab7804a73df4aff7651ae4f0b6b105ff6a7b066a2502a614b8414b58",
+        "price_exalted": 159.9583,
+        "price_amount": 5.0,
+        "price_currency": "chaos",
+        "label": "Grim Idol Lapis Amulet",
+        "required_level": 56,
+        "gold_fee": 17140,
+        "item_text": "Rarity: RARE\nGrim Idol\nLapis Amulet\nLevelReq: 56\nItem Level: 81\nImplicits: 1\n+13 to Intelligence\n+20 to Accuracy Rating\n+20 to maximum Life\n+2 to Level of all Spell Skills\n28% increased Critical Hit Chance\n+36% to Lightning Resistance\n{desecrated}14% increased Rarity of Items found"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "fb35fb17e0a1d121e2ca91a1f2951096647553e8a326636f8231ad3dda538efb",
+        "price_exalted": 159.9583,
+        "price_amount": 5.0,
+        "price_currency": "chaos",
+        "label": "Grim Beads Stellar Amulet",
+        "required_level": 57,
+        "gold_fee": 16356,
+        "item_text": "Rarity: RARE\nGrim Beads\nStellar Amulet\nLevelReq: 57\nItem Level: 81\nImplicits: 1\n+7 to all Attributes\n18% increased Evasion Rating\n+46 to maximum Mana\n+2 to Level of all Spell Skills\n35% increased Critical Hit Chance\n+24% to Lightning Resistance"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "55772cf44b28ddae7af72d2dccf43ea688f80ee4b84bc0d43959d2ca8f5cb5b4",
+        "price_exalted": 191.9499,
+        "price_amount": 6.0,
+        "price_currency": "chaos",
+        "label": "Blood Idol Lunar Amulet",
+        "required_level": 52,
+        "gold_fee": 15185,
+        "item_text": "Rarity: RARE\nBlood Idol\nLunar Amulet\nLevelReq: 52\nItem Level: 67\nImplicits: 1\n+22 to maximum Energy Shield\n23% increased Spell Damage\n+17 to maximum Energy Shield\n+41 to Spirit\n23% increased Critical Hit Chance\n26% increased Cast Speed\n+17 to Dexterity"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "ab6725050161cced5a2c0d2257372e920f27256cf7d21b9839b67b5735901095",
+        "price_exalted": 200.0,
+        "price_amount": 200.0,
+        "price_currency": "exalted",
+        "label": "Honour Clasp Gold Amulet",
+        "required_level": 64,
+        "gold_fee": 24505,
+        "item_text": "Rarity: RARE\nHonour Clasp\nGold Amulet\nLevelReq: 64\nItem Level: 81\nImplicits: 2\n{enchant}+9% to all Elemental Resistances\n15% increased Rarity of Items found\n30% increased Spell Damage\n10% increased Armour\n+68 to maximum Energy Shield\n29% increased Critical Hit Chance\n18% increased Cast Speed\n24% of Damage taken Recouped as Mana\nCorrupted"
+      }
+    ],
+    "expected": [
+      {
+        "budget": 10.0,
+        "picks": [],
+        "spent": 0.0,
+        "dps": 38038.81,
+        "ehp": 7010.94
+      },
+      {
+        "budget": 50.0,
+        "picks": [
+          "Rapture Noose Amber Amulet"
+        ],
+        "spent": 50.0,
+        "dps": 39452.38,
+        "ehp": 7299.01
+      },
+      {
+        "budget": 200.0,
+        "picks": [
+          "Corruption Collar Crimson Amulet"
+        ],
+        "spent": 159.9583,
+        "dps": 39595.1,
+        "ehp": 7431.28
+      }
+    ]
+  },
+  "spiritwalker": {
+    "snapshot": "https://poe.ninja/poe2/builds/forbiddenrites/character/1148839945-5369/%E5%B9%B2%E9%9C%96%E9%85%BF%E9%B8%A1%E6%8E%B0?timemachine=day-1",
+    "offers": [
+      {
+        "slot": "Amulet",
+        "listing_id": "b115ee2cf8c4e4604a553b5893f5650135e3f280b9c9b0ee4be54a6eb73b0680",
+        "price_exalted": 7.3513,
+        "price_amount": 1.0,
+        "price_currency": "vaal",
+        "label": "Brimstone Collar Solar Amulet",
+        "required_level": 60,
+        "gold_fee": 24763,
+        "item_text": "Rarity: RARE\nBrimstone Collar\nSolar Amulet\nLevelReq: 60\nItem Level: 80\nImplicits: 1\n+10 to Spirit\n9% increased Spell Damage\n18% increased maximum Energy Shield\n+126 to maximum Mana\n+3 to Level of all Minion Skills\n53% increased Mana Regeneration Rate\n14% of Damage taken Recouped as Mana"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "34f0c70aa19bbf70207f0c7f480dcaab9803064807099d22031d3f9909a66a19",
+        "price_exalted": 30.0,
+        "price_amount": 30.0,
+        "price_currency": "exalted",
+        "label": "Blight Braid Gold Amulet",
+        "required_level": 55,
+        "gold_fee": 27003,
+        "item_text": "Rarity: RARE\nBlight Braid\nGold Amulet\nLevelReq: 55\nItem Level: 82\nImplicits: 1\n14% increased Rarity of Items found\n31% increased Evasion Rating\n40% increased maximum Energy Shield\n+2 to Level of all Minion Skills\n+28% to Lightning Resistance\n20% of Damage taken Recouped as Mana\n{desecrated}Minions deal 19% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "0a3b43ccd67b6ce5ae3da5b2514882725bf77941ba75b45f46fa8224d30705d5",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Storm Heart Solar Amulet",
+        "required_level": 53,
+        "gold_fee": 23314,
+        "item_text": "Rarity: RARE\nStorm Heart\nSolar Amulet\nLevelReq: 53\nItem Level: 81\nImplicits: 2\n{enchant}Allocates Warlord Leader\n+14 to Spirit\n+412 to Accuracy Rating\n35% increased Evasion Rating\n+2 to Level of all Minion Skills\n+18 to Dexterity\n16.8 Life Regeneration per second\n{desecrated}Minions deal 22% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "13759027ecc79a3e9c9a9e090a89e690d5adb59d7eb8450f9943970e0be1aa45",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Oblivion Gorget Gold Amulet",
+        "required_level": 57,
+        "gold_fee": 29358,
+        "item_text": "Rarity: RARE\nOblivion Gorget\nGold Amulet\nLevelReq: 57\nItem Level: 81\nImplicits: 1\n12% increased Rarity of Items found\n+373 to Accuracy Rating\n16% increased Rarity of Items found\n+2 to Level of all Minion Skills\n26.9 Life Regeneration per second\n{crafted}26% increased Global Armour, Evasion and Energy Shield\n{desecrated}Minions deal 18% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "2a25ba92ebf16389bc0d930a68c7ea6f10b457eeb162d246f0ed67cc12900a48",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Honour Charm Azure Amulet",
+        "required_level": 56,
+        "gold_fee": 27219,
+        "item_text": "Rarity: RARE\nHonour Charm\nAzure Amulet\nLevelReq: 56\nItem Level: 84\nImplicits: 1\n24% increased Mana Regeneration Rate\n23% increased Spell Damage\n+72 to maximum Energy Shield\n+2 to Level of all Minion Skills\n+24 to Dexterity\n24.2 Life Regeneration per second\n{desecrated}Minions deal 20% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "3e917754bb3c5d77fff0942424721afa015ecb29d65d26e1aad4f8e40c0bda1a",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Wrath Beads Solar Amulet",
+        "required_level": 63,
+        "gold_fee": 35793,
+        "item_text": "Rarity: RARE\nWrath Beads\nSolar Amulet\nLevelReq: 63\nItem Level: 82\nImplicits: 1\n+10 to Spirit\n+155 to maximum Mana\n+2 to Level of all Minion Skills\n20% increased Cast Speed\n23% of Damage taken Recouped as Life\n{crafted}24% increased Global Armour, Evasion and Energy Shield\n{desecrated}Minions deal 25% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "447548f0efaa66c75da95c45f8b0e8bbe950e4a141db80ecdd918a508e87a79d",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Viper Braid Crimson Amulet",
+        "required_level": 65,
+        "gold_fee": 26151,
+        "item_text": "Rarity: RARE\nViper Braid\nCrimson Amulet\nLevelReq: 65\nItem Level: 82\nImplicits: 1\n3.6 Life Regeneration per second\n+320 to Accuracy Rating\n+2 to Level of all Minion Skills\n+33 to Dexterity\n+41% to Cold Resistance\n{desecrated}Minions deal 19% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "498e89db4bc0deee968de78445437f20f0169983fce7dd938126f891260abd8b",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Victory Noose Bloodstone Amulet",
+        "required_level": 52,
+        "gold_fee": 21019,
+        "item_text": "Rarity: RARE\nVictory Noose\nBloodstone Amulet\nLevelReq: 52\nItem Level: 82\nImplicits: 1\n+37 to maximum Life\n13% increased Spell Damage\n+263 to Accuracy Rating\n15% increased Rarity of Items found\n+2 to Level of all Minion Skills\n7 Life Regeneration per second\n{desecrated}Minions deal 23% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "9217bfe7ddb0772d4725efaab1291d0784d3c101e76932e5026b8279df88b2a3",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Hypnotic Beads Solar Amulet",
+        "required_level": 60,
+        "gold_fee": 24087,
+        "item_text": "Rarity: RARE\nHypnotic Beads\nSolar Amulet\nLevelReq: 60\nItem Level: 80\nImplicits: 1\n+11 to Spirit\n27% increased Spell Damage\n15% increased Rarity of Items found\n+2 to Level of all Minion Skills\n+30 to Intelligence\n+23% to Cold Resistance\n{desecrated}Minions deal 22% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "f407777643c60487e7ec1c1896d1d4b4981b9e53e87f33284f2cd3debb651c8a",
+        "price_exalted": 31.9917,
+        "price_amount": 1.0,
+        "price_currency": "chaos",
+        "label": "Hate Noose Solar Amulet",
+        "required_level": 57,
+        "gold_fee": 24399,
+        "item_text": "Rarity: RARE\nHate Noose\nSolar Amulet\nLevelReq: 57\nItem Level: 79\nImplicits: 1\n+11 to Spirit\n+196 to Accuracy Rating\n+2 to Level of all Minion Skills\n+27 to Intelligence\n45% increased Mana Regeneration Rate\n{crafted}27% increased Global Armour, Evasion and Energy Shield\n{desecrated}Minions deal 23% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "c56adcfe779bc6411192c1e57edfae82a95559ab3091f5151ecb77ab0cafa03a",
+        "price_exalted": 35.0,
+        "price_amount": 35.0,
+        "price_currency": "exalted",
+        "label": "Vengeance Medallion Crimson Amulet",
+        "required_level": 59,
+        "gold_fee": 23518,
+        "item_text": "Rarity: RARE\nVengeance Medallion\nCrimson Amulet\nLevelReq: 59\nItem Level: 82\nImplicits: 1\n3 Life Regeneration per second\n+54 to Accuracy Rating\n25% increased Armour\n+2 to Level of all Minion Skills\n+31 to Intelligence\n25.4 Life Regeneration per second\n{desecrated}Minions deal 22% increased Damage if you've Hit Recently"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "ea4aee41f6f7a94a70e0a63b4fb4a5d06daed8a7c892a57feac19928678cc250",
+        "price_exalted": 40.0,
+        "price_amount": 40.0,
+        "price_currency": "exalted",
+        "label": "Torment Rosary Crimson Amulet",
+        "required_level": 60,
+        "gold_fee": 20015,
+        "item_text": "Rarity: RARE\nTorment Rosary\nCrimson Amulet\nLevelReq: 60\nItem Level: 75\nImplicits: 1\n2.3 Life Regeneration per second\n23% increased Spell Damage\n+60 to maximum Life\n+3 to Level of all Minion Skills\n24% increased Critical Hit Chance\n54% increased Mana Regeneration Rate"
+      },
+      {
+        "slot": "Amulet",
+        "listing_id": "c9cfdd4a80b9f3e05502f444155fb17f6ad622f40250f59345c5252f3326f4e6",
+        "price_exalted": 50.0,
+        "price_amount": 50.0,
+        "price_currency": "exalted",
+        "label": "Horror Idol Gold Amulet",
+        "required_level": 60,
+        "gold_fee": 19094,
+        "item_text": "Rarity: RARE\nHorror Idol\nGold Amulet\nLevelReq: 60\nItem Level: 80\nImplicits: 1\n12% increased Rarity of Items found\n+63 to maximum Life\n+89 to maximum Mana\n3% increased maximum Mana\n+3 to Level of all Minion Skills"
+      }
+    ],
+    "expected": [
+      {
+        "budget": 5.0,
+        "picks": [],
+        "spent": 0.0,
+        "dps": 11951.82,
+        "ehp": 4065.12
+      },
+      {
+        "budget": 20.0,
+        "picks": [],
+        "spent": 0.0,
+        "dps": 11951.82,
+        "ehp": 4065.12
+      },
+      {
+        "budget": 60.0,
+        "picks": [
+          "Storm Heart Solar Amulet"
+        ],
+        "spent": 31.9917,
+        "dps": 15061.09,
+        "ehp": 4101.09
+      }
+    ]
+  },
+  "titan": {
+    "snapshot": "https://poe.ninja/poe2/builds/forbiddenrites/character/Darth-8911/TitanosDL?timemachine=day-2",
+    "offers": [
+      {
+        "slot": "Weapon 1",
+        "listing_id": "4b747faa4cb904f496604153246caf1c139961907a6a3a47c76ee0ce61f61a8a",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Hypnotic Smasher Bandit Mace",
+        "required_level": 59,
+        "gold_fee": 25086,
+        "item_text": "Rarity: RARE\nHypnotic Smasher\nBandit Mace\nSockets: S\nLevelReq: 59\nItem Level: 67\nImplicits: 0\n31% increased Physical Damage\nAdds 27 to 39 Cold Damage\n+71 to Accuracy Rating\n+2.45% to Critical Hit Chance\n+17% to Critical Damage Bonus\n13% increased Attack Speed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "4e5cce3cb35050933d620b1e73c9cb670865014e025a2783abda89b970b659aa",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Hypnotic Thresher Strife Pick",
+        "required_level": 78,
+        "gold_fee": 33311,
+        "item_text": "Rarity: RARE\nHypnotic Thresher\nStrife Pick\nLevelReq: 78\nItem Level: 80\nImplicits: 1\n+8% to Critical Damage Bonus\n152% increased Physical Damage\nAdds 15 to 22 Physical Damage\n+82 to Accuracy Rating\n+2.61% to Critical Hit Chance"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "553631c04c3413287e9b68c5375082da7bce5deb5c7fe111972d4eb9a9240bdc",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Victory Wreck Strife Pick",
+        "required_level": 78,
+        "gold_fee": 32436,
+        "item_text": "Rarity: RARE\nVictory Wreck\nStrife Pick\nLevelReq: 78\nItem Level: 81\nImplicits: 1\n+9% to Critical Damage Bonus\n121% increased Physical Damage\nAdds 12 to 18 Physical Damage\n+229 to Accuracy Rating\nGrants 4 Life per Enemy Hit"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "5e3f0111478688a1a142888084903dce6cbfd05a239031a18d4dbfd1127908e1",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Empyrean Shatter Molten Hammer",
+        "required_level": 77,
+        "gold_fee": 50490,
+        "item_text": "Rarity: RARE\nEmpyrean Shatter\nMolten Hammer\nLevelReq: 77\nItem Level: 81\nImplicits: 0\n169% increased Physical Damage\nAdds 14 to 18 Physical Damage\n+75 to Accuracy Rating\nLeeches 7.7% of Physical Damage as Life\nGrants 2 Life per Enemy Hit\nCauses 70% increased Stun Buildup"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "5e5cd0d69a6e1971081aa8025b3c93882224872ae689030f0382ea4731b0b80a",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Behemoth Blast Strife Pick",
+        "required_level": 78,
+        "gold_fee": 68757,
+        "item_text": "Rarity: RARE\nBehemoth Blast\nStrife Pick\nQuality: 20\nSockets: S\nRune: Greater Iron Rune\nLevelReq: 78\nItem Level: 80\nImplicits: 3\n{rune}18% increased Physical Damage\n{rune}Bonded: 20% increased effect of Fully Broken Armour\n+5% to Critical Damage Bonus\n160% increased Physical Damage\n72% increased Elemental Damage with Attacks\n+29 to Strength\nLeeches 8.61% of Physical Damage as Mana\n{crafted}Adds 17 to 31 Physical Damage\n{desecrated}Causes 31% increased Stun Buildup\nCorrupted"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "632eb8db1941eade5489d9a9a0275f5af9024f1fc314653762dcdd994a1a8e75",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Rune Smasher Strife Pick",
+        "required_level": 78,
+        "gold_fee": 30299,
+        "item_text": "Rarity: RARE\nRune Smasher\nStrife Pick\nLevelReq: 78\nItem Level: 81\nImplicits: 1\n+5% to Critical Damage Bonus\nAdds 16 to 34 Physical Damage\nAdds 27 to 34 Cold Damage\n13% increased Attack Speed\nLeeches 6.34% of Physical Damage as Mana"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "7d1865547a887f0633eb03b8ae46a3b81e036fa3a828fe1d11bc3466a570f63b",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Tempest Shatter Akoyan Club",
+        "required_level": 78,
+        "gold_fee": 39393,
+        "item_text": "Rarity: RARE\nTempest Shatter\nAkoyan Club\nLevelReq: 78\nItem Level: 79\nImplicits: 1\nAlways Hits\n142% increased Physical Damage\nAdds 15 to 19 Physical Damage\n+33 to Strength\nLeeches 8.24% of Physical Damage as Life"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "97d4e2efeae3dd76accb08aed71488c861dc7f2f4f740b693fc9064e2cba46ef",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Tempest Blow Marauding Mace",
+        "required_level": 77,
+        "gold_fee": 39743,
+        "item_text": "Rarity: RARE\nTempest Blow\nMarauding Mace\nLevelReq: 77\nItem Level: 80\nImplicits: 0\n123% increased Physical Damage\nAdds 15 to 33 Physical Damage\n+52 to Accuracy Rating\nGain 21 Mana per enemy killed\n23% increased Stun Duration"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "b750603e7b72d2c6e28d2df585fd7f44805c072a01536460169a7b78ef64aebb",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Grim Shatter Strife Pick",
+        "required_level": 78,
+        "gold_fee": 55550,
+        "item_text": "Rarity: RARE\nGrim Shatter\nStrife Pick\nQuality: 20\nSockets: S S\nRune: Greater Iron Rune\nRune: Greater Iron Rune\nLevelReq: 78\nItem Level: 81\nImplicits: 3\n{rune}36% increased Physical Damage\n{rune}Bonded: 40% increased effect of Fully Broken Armour\n+8% to Critical Damage Bonus\n104% increased Physical Damage\nAdds 13 to 20 Physical Damage\nAdds 5 to 8 Cold Damage\nCauses 25% increased Stun Buildup\n{crafted}+2 to Level of all Attack Skills\n{desecrated}Leeches 8.41% of Physical Damage as Life\nCorrupted"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "c74618792ec908b4128376ac07961f8517480667725fb076caaeb659a160e01d",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Miracle Crack Marching Mace",
+        "required_level": 54,
+        "gold_fee": 25472,
+        "item_text": "Rarity: RARE\nMiracle Crack\nMarching Mace\nSockets: S\nLevelReq: 54\nItem Level: 68\nImplicits: 0\nAdds 31 to 57 Cold Damage\n+3.61% to Critical Hit Chance\n20% increased Attack Speed\nGain 60 Life per enemy killed"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "ef9289032c6a87351c8f8808dfb6c1927115b3e306aee505243fac6c1de65f5a",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Grim Ruin Akoyan Club",
+        "required_level": 78,
+        "gold_fee": 66771,
+        "item_text": "Rarity: RARE\nGrim Ruin\nAkoyan Club\nQuality: 20\nSockets: S S\nRune: Greater Iron Rune\nRune: Greater Iron Rune\nLevelReq: 78\nItem Level: 81\nImplicits: 3\n{rune}36% increased Physical Damage\n{rune}Bonded: 40% increased effect of Fully Broken Armour\nAlways Hits\n115% increased Physical Damage\nAdds 12 to 24 Physical Damage\n+18 to Accuracy Rating\nLeeches 8.66% of Physical Damage as Life\n{crafted}+2 to Level of all Attack Skills\n{desecrated}Gain 37 Mana per enemy killed\nCorrupted"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "f229f5cceed5cad9953eab4a5c1822fc43cf2a16965af0a20d53206fe070a6e8",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Sol Roar Bandit Mace",
+        "required_level": 59,
+        "gold_fee": 34812,
+        "item_text": "Rarity: RARE\nSol Roar\nBandit Mace\nLevelReq: 59\nItem Level: 81\nImplicits: 0\n59% increased Physical Damage\nAdds 17 to 33 Physical Damage\n+198 to Accuracy Rating\n+3.92% to Critical Hit Chance\n+31 to Strength\n15% increased Light Radius"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "fad78d855f6e434e847a7690c1afc94c6bcc84fcca4a65651b8e735d467af68a",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Rapture Breaker Fortified Hammer",
+        "required_level": 79,
+        "gold_fee": 43725,
+        "item_text": "Rarity: RARE\nRapture Breaker\nFortified Hammer\nLevelReq: 79\nItem Level: 81\nImplicits: 1\n40% chance to Daze on Hit\n138% increased Physical Damage\nAdds 18 to 38 Physical Damage\nAdds 1 to 46 Lightning Damage\n+24 to Strength\nGain 15 Mana per enemy killed\nCauses 42% increased Stun Buildup"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "fc6df863e29ce594f4b7cb257cab731342aea7875d77c5543baf4cf30de7b11f",
+        "price_exalted": 1.0,
+        "price_amount": 1.0,
+        "price_currency": "exalted",
+        "label": "Woe Mangler Flanged Mace",
+        "required_level": 67,
+        "gold_fee": 27293,
+        "item_text": "Rarity: RARE\nWoe Mangler\nFlanged Mace\nLevelReq: 67\nItem Level: 67\nImplicits: 0\n103% increased Physical Damage\nAdds 11 to 22 Physical Damage\n35% reduced Attribute Requirements\nCauses 63% increased Stun Buildup"
+      },
+      {
+        "slot": "Weapon 1",
+        "listing_id": "b3e82e9db7d6a6cc3c63657b6ce2d63015d95c427aab4d0373ab7d407333259e",
+        "price_exalted": 3.7036,
+        "price_amount": 1.0,
+        "price_currency": "regal",
+        "label": "Blight Mangler Bandit Mace",
+        "required_level": 59,
+        "gold_fee": 20627,
+        "item_text": "Rarity: RARE\nBlight Mangler\nBandit Mace\nLevelReq: 59\nItem Level: 65\nImplicits: 0\nAdds 15 to 27 Physical Damage\nAdds 32 to 44 Fire Damage\nAdds 48 to 72 Cold Damage\n20% reduced Attribute Requirements\n+25 to Strength"
+      }
+    ],
+    "expected": [
+      {
+        "budget": 10.0,
+        "picks": [],
+        "spent": 0.0,
+        "dps": 16528.55,
+        "ehp": 8253.84
+      },
+      {
+        "budget": 50.0,
+        "picks": [],
+        "spent": 0.0,
+        "dps": 16528.55,
+        "ehp": 8253.84
+      },
+      {
+        "budget": 200.0,
+        "picks": [],
+        "spent": 0.0,
+        "dps": 16528.55,
+        "ehp": 8253.84
+      },
+      {
+        "budget": 2000.0,
+        "picks": [],
+        "spent": 0.0,
+        "dps": 16528.55,
+        "ehp": 8253.84
+      }
+    ]
+  }
+}

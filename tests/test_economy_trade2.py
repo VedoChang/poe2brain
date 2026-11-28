@@ -13,6 +13,7 @@ from poe2brain.http import GGGRateLimiter, Poe2HttpClient
 from poe2brain.models.items import ModDomain
 from poe2brain.models.trade import PriceCheckResult, SaleType
 from poe2brain.trade.economy import EconomyService
+from poe2brain.trade.item_parser import trade2_fetch_to_pob2_text
 from poe2brain.trade.trade2_client import (
     DetailedPriceCheckResult,
     Trade2Client,
@@ -211,6 +212,47 @@ def _make_raw_fetch_entry(
     }
 
 
+@pytest.mark.parametrize(
+    ("name", "base", "skill", "with_rune"),
+    [
+        ("Hate Scratch", "Attuned Wand", "Mana Drain", False),
+        ("Soul Gnarl", "Withered Wand", "Chaos Bolt", True),
+    ],
+)
+def test_wand_granted_skill_and_actual_augment(
+    name: str, base: str, skill: str, with_rune: bool
+) -> None:
+    raw = _make_raw_fetch_entry("wand", account="seller", amount=8, fee=48359)
+    item = raw["item"] = {
+        "name": name,
+        "baseType": base,
+        "typeLine": base,
+        "rarity": "Rare",
+        "sockets": [],
+        "socketedItems": [{"baseType": skill, "frameType": 4, "frameTypeId": "Gem"}],
+        "grantedSkills": [{"name": "Grants Skill", "values": [[f"Level 18 {skill}", 25]]}],
+    }
+    if with_rune:
+        item["sockets"].append({"group": 0, "type": "rune"})
+        item["socketedItems"].append({"socket": 0, "baseType": "Greater Iron Rune", "frameType": 5})
+
+    parsed = parse_fetch_item(item)
+    assert parsed.granted_skills == [f"Level 18 {skill}"]
+    assert parsed.rune_sockets == int(with_rune)
+    with Trade2Client() as client:
+        listing = client.parse_listing(raw, currency_rates={"exalted": 1.0})
+    assert listing is not None and listing.pob_item_text is not None
+    for text in (trade2_fetch_to_pob2_text(raw), listing.pob_item_text):
+        assert text.count(f"Grants Skill: Level 18 {skill}") == 1
+        assert "Implicits: 1" in text
+        assert f"Rune: {skill}" not in text
+        if with_rune:
+            assert "Sockets: S\nRune: Greater Iron Rune\n" in text
+            assert text.count("Rune:") == 1
+        else:
+            assert "Sockets:" not in text
+
+
 def test_securable_vs_whisper_split_and_price_fixer_deduplication() -> None:
     client = Trade2Client()
     try:
@@ -299,6 +341,36 @@ def test_securable_vs_whisper_split_and_price_fixer_deduplication() -> None:
         assert result.iqr_mean_divine == result.estimated_divine
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_unpriced_listings_do_not_acquire_an_exalted_or_divine_estimate(
+    tmp_path: Path, partial: bool
+) -> None:
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        if partial:
+            refs = [{"ApiId": "artificers-orb", "RelativePrice": 2}]
+            return httpx.Response(
+                200, json=refs if "ReferenceCurrencies" in request.url.path else []
+            )
+        return httpx.Response(503)
+
+    http = Poe2HttpClient(sync_transport=httpx.MockTransport(unavailable))
+    try:
+        econ = EconomyService(http_client=http, cache_dir=tmp_path, ninja_exchange_types=())
+        client = Trade2Client(http_client=http, economy=econ)
+        rows = [
+            _make_raw_fetch_entry("ex", account="A", amount=3, currency="exalted", fee=4),
+            _make_raw_fetch_entry("div", account="B", amount=1, currency="divine", fee=8),
+            _make_raw_fetch_entry("missing", account="C", amount=1, currency="unpriced-orb", fee=8),
+        ]
+        listings = client.parse_listings(rows)
+        assert [listing.price_exalted for listing in listings] == [3]
+        result = summarize_price_check(listings)
+        assert result.estimated_exalted == 3
+        assert result.estimated_divine is None
+    finally:
+        http.close()
 
 
 def test_trade2_rate_limiter_respect_batch_fetch_and_4h_static_cache(tmp_path: Path) -> None:

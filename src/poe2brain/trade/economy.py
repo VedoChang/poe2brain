@@ -1714,8 +1714,10 @@ def _build_quote(
     change_7d_pct: float | None,
     source: str,
 ) -> CurrencyQuote:
-    chaos_val = (exalted_val / rates.chaos_exalted) if rates.chaos_exalted > 0 else None
-    divine_val = (exalted_val / rates.divine_exalted) if rates.divine_exalted > 0 else None
+    chaos = rates.rates_in_exalted.get("chaos")
+    divine = rates.rates_in_exalted.get("divine")
+    chaos_val = exalted_val / chaos if chaos else None
+    divine_val = exalted_val / divine if divine else None
     return CurrencyQuote(
         id=item_id,
         name=name,
@@ -1772,13 +1774,12 @@ def _build_league_snapshot(
                 if ninja_div_ex is not None:
                     break
 
-    divine_ex = ref_map.get("divine") or ninja_div_ex or 450.0
-    chaos_ex = ref_map.get("chaos")
-    if chaos_ex is None:
-        if ninja_div_ex and ninja_chaos_per_div:
-            chaos_ex = ninja_div_ex / ninja_chaos_per_div
-        else:
-            chaos_ex = max(1.0, divine_ex / 12.5)
+    quoted_divine = ref_map.get("divine") or ninja_div_ex
+    quoted_chaos = ref_map.get("chaos")
+    if quoted_chaos is None and ninja_div_ex and ninja_chaos_per_div:
+        quoted_chaos = ninja_div_ex / ninja_chaos_per_div
+    divine_ex = quoted_divine or 450.0
+    chaos_ex = quoted_chaos or max(1.0, divine_ex / 12.5)
     chaos_per_div = divine_ex / chaos_ex if chaos_ex > 0 else 12.5
 
     rates = ReferenceRates(
@@ -1872,11 +1873,10 @@ def _build_league_snapshot(
         if scout_item_id is not None:
             alias_to_id[str(scout_item_id)] = cid
 
-    # Ensure the 3 reference currencies exist even if /Items was empty in a minimal mock
     for ref_slug, ref_name, ref_val in (
         ("exalted", "Exalted Orb", 1.0),
-        ("chaos", "Chaos Orb", chaos_ex),
-        ("divine", "Divine Orb", divine_ex),
+        ("chaos", "Chaos Orb", quoted_chaos),
+        ("divine", "Divine Orb", quoted_divine),
     ):
         if ref_slug not in entries_by_id:
             entries_by_id[ref_slug] = _MergedMarketEntry(
@@ -2053,10 +2053,12 @@ def _build_league_snapshot(
         resolved_div, _ = _pick_exalted("divine", entries_by_id["divine"])
         if resolved_div is not None and resolved_div > 0:
             rates.divine_exalted = resolved_div
+            rates.rates_in_exalted["divine"] = resolved_div
     if "chaos" in entries_by_id:
         resolved_chaos, _ = _pick_exalted("chaos", entries_by_id["chaos"])
         if resolved_chaos is not None and resolved_chaos > 0:
             rates.chaos_exalted = resolved_chaos
+            rates.rates_in_exalted["chaos"] = resolved_chaos
     if rates.chaos_exalted > 0:
         rates.chaos_per_divine = rates.divine_exalted / rates.chaos_exalted
 
@@ -2080,8 +2082,6 @@ def _build_league_snapshot(
                 rates.rates_in_exalted[cid] = chosen_ex
 
     rates.rates_in_exalted["exalted"] = 1.0
-    rates.rates_in_exalted["chaos"] = rates.chaos_exalted
-    rates.rates_in_exalted["divine"] = rates.divine_exalted
 
     for alias_key, target_slug in DIRECT_SLUG_ALIASES.items():
         if target_slug in entries_by_id:

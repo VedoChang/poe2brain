@@ -73,6 +73,7 @@ def test_config_defaults_and_env_override(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert USER_AGENT.startswith("poe2brain/0.1.0")
 
     monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path / "custom-cache"))
+    monkeypatch.delenv("POE2BRAIN_POB2_DIR", raising=False)
     assert get_cache_dir() == (tmp_path / "custom-cache").resolve()
     assert get_pob2_paths().root_dir == (tmp_path / "custom-cache" / "pob2").resolve()
 

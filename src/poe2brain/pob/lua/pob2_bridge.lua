@@ -367,6 +367,20 @@ end
 collectgarbage("collect")
 collectgarbage("collect")
 
+-- A recursive copy of a ModStore proxy writes through its __newindex into the shared
+-- tree. Attribute overrides only need their own node fields and mutable stat lines.
+function common.classes.PassiveSpec:SwitchAttributeNode(nodeId, attributeIndex)
+	local base = self.tree.nodes[nodeId]
+	if base and base.isAttribute then
+		local override = copyTableSafe(base, true, true)
+		override.__index = override
+		self:ReplaceNode(override, base.options[attributeIndex])
+		override.sd = copyTable(override.sd, true)
+		self.tree:ProcessStats(override)
+		self.hashOverrides[nodeId] = override
+	end
+end
+
 local build = mainObj.modes["BUILD"]
 local base64 = require("base64")
 local BuildExportPoE2 = require("Modules.BuildExportPoE2")
@@ -587,7 +601,7 @@ local function normalizeSlotName(params, key)
 		return activeSlot
 	end
 	s = tostring(s)
-	if not s:match("^[%w_%-%.]+$") then
+	if not s:match("^[%w_%-%.\128-\255]+$") then
 		error("Invalid slot name '" .. s .. "' (use alphanumeric, _, -, .)", 0)
 	end
 	return s
@@ -697,6 +711,13 @@ local CORE_STAT_KEYS = {
 	"EffectiveLootRarityMod",
 }
 
+local function actorDpsStat(out)
+	-- CalcOffence emits LifeLeechGainPerHit only in showAverage mode, including zero.
+	-- In that mode CombinedDPS is based on damage per hit; TotalDPS carries the hit rate.
+	return out.LifeLeechGainPerHit == nil and safeNum(out.CombinedDPS, 0) > 0
+		and "CombinedDPS" or "TotalDPS"
+end
+
 local function extractStatsTable(out, extraFields)
 	out = out or (build and build.calcsTab and build.calcsTab.mainOutput) or {}
 	local res = {}
@@ -717,16 +738,16 @@ local function extractStatsTable(out, extraFields)
 	end
 	-- Effective primary DPS convenience field (FullDPS if > 0 else CombinedDPS/TotalDPS, with Minion fallback)
 	local fullDps = safeNum(out.FullDPS, 0)
-	local combinedDps = safeNum(out.CombinedDPS, 0)
-	local totalDps = safeNum(out.TotalDPS, 0)
-	local playerEff = (fullDps > 0 and fullDps) or (combinedDps > 0 and combinedDps) or totalDps
+	local playerEff = safeNum(out[actorDpsStat(out)], 0)
+	res.PlayerSkillDPS = playerEff
 
 	local minionEff = 0
 	if type(out.Minion) == "table" then
 		local mFull = safeNum(out.Minion.FullDPS, 0)
 		local mComb = safeNum(out.Minion.CombinedDPS, 0)
 		local mTot = safeNum(out.Minion.TotalDPS, 0)
-		minionEff = (mFull > 0 and mFull) or (mComb > 0 and mComb) or mTot
+		minionEff = (mFull > 0 and mFull) or safeNum(out.Minion[actorDpsStat(out.Minion)], 0)
+		res.MinionSkillDPS = minionEff
 		res.Minion = {
 			TotalDPS = mTot,
 			FullDPS = mFull,
@@ -737,6 +758,10 @@ local function extractStatsTable(out, extraFields)
 		}
 	end
 	res.EffectiveDPS = (fullDps > 0 and fullDps) or math.max(playerEff, minionEff)
+	res.EffectiveDPSSource = fullDps > 0 and "full_dps"
+		or minionEff > playerEff and "minion"
+		or playerEff > 0 and "player"
+		or "none"
 
 	if type(extraFields) == "table" then
 		for _, k in ipairs(extraFields) do
@@ -1186,17 +1211,8 @@ end
 -- ============================================================================
 
 local function buildStatComparison(baseOut, newOut)
-	local bFull = safeNum(baseOut.FullDPS, 0)
-	local aFull = safeNum(newOut.FullDPS, 0)
-	local bTot = safeNum(baseOut.TotalDPS, 0)
-	local aTot = safeNum(newOut.TotalDPS, 0)
-	local bComb = safeNum(baseOut.CombinedDPS, 0)
-	local aComb = safeNum(newOut.CombinedDPS, 0)
-	local bEff = (bFull > 0 and bFull) or (bComb > 0 and bComb) or bTot
-	local aEff = (aFull > 0 and aFull) or (aComb > 0 and aComb) or aTot
-
-	local bEhp = safeNum(baseOut.TotalEHP, 0)
-	local aEhp = safeNum(newOut.TotalEHP, 0)
+	local before = extractStatsTable(baseOut)
+	local after = extractStatsTable(newOut)
 
 	local function pct(before, after)
 		if before <= 0 then
@@ -1206,14 +1222,14 @@ local function buildStatComparison(baseOut, newOut)
 	end
 
 	return {
-		before = extractStatsTable(baseOut),
-		after = extractStatsTable(newOut),
+		before = before,
+		after = after,
 		delta = {
-			EffectiveDPS = aEff - bEff,
-			FullDPS = aFull - bFull,
-			TotalDPS = aTot - bTot,
-			CombinedDPS = aComb - bComb,
-			TotalEHP = aEhp - bEhp,
+			EffectiveDPS = after.EffectiveDPS - before.EffectiveDPS,
+			FullDPS = after.FullDPS - before.FullDPS,
+			TotalDPS = after.TotalDPS - before.TotalDPS,
+			CombinedDPS = after.CombinedDPS - before.CombinedDPS,
+			TotalEHP = after.TotalEHP - before.TotalEHP,
 			Life = safeNum(newOut.Life, 0) - safeNum(baseOut.Life, 0),
 			EnergyShield = safeNum(newOut.EnergyShield, 0) - safeNum(baseOut.EnergyShield, 0),
 			Mana = safeNum(newOut.Mana, 0) - safeNum(baseOut.Mana, 0),
@@ -1232,10 +1248,10 @@ local function buildStatComparison(baseOut, newOut)
 			EffectiveBlockChance = safeNum(newOut.EffectiveBlockChance, 0) - safeNum(baseOut.EffectiveBlockChance, 0),
 		},
 		pctChange = {
-			EffectiveDPS = pct(bEff, aEff),
-			FullDPS = pct(bFull, aFull),
-			TotalDPS = pct(bTot, aTot),
-			TotalEHP = pct(bEhp, aEhp),
+			EffectiveDPS = pct(before.EffectiveDPS, after.EffectiveDPS),
+			FullDPS = pct(before.FullDPS, after.FullDPS),
+			TotalDPS = pct(before.TotalDPS, after.TotalDPS),
+			TotalEHP = pct(before.TotalEHP, after.TotalEHP),
 		},
 	}
 end
@@ -1749,20 +1765,20 @@ local function autoResolveMainSocketGroupIfZeroDps()
 	end
 end
 
-methods.load_build_xml = function(params)
-	if not params or type(params.xml) ~= "string" or params.xml == "" then
-		error("params.xml (non-empty XML string) is required", 0)
+local function replaceSlotBuild(slotName, loadBuild, errorPrefix)
+	local previousXml, previousName = saveEngineToXML(), build.buildName
+	local ok, importedXml = pcall(function()
+		loadBuild()
+		return saveEngineToXML()
+	end)
+	if not ok then
+		loadEngineFromXML(previousXml, previousName)
+		error(errorPrefix .. ": " .. tostring(importedXml), 0)
 	end
-	if not params.xml:find("<PathOfBuilding", 1, true) then
-		error("Invalid PoB2 XML: missing <PathOfBuilding> root element", 0)
-	end
-	local slotName = normalizeSlotName(params, "slot")
-	if activeSlot ~= slotName and slots[activeSlot] then
-		setSlotXml(slots[activeSlot], saveEngineToXML())
-	end
+	if activeSlot ~= slotName then setSlotXml(slots[activeSlot], previousXml) end
 	local entry = slots[slotName]
 	if entry then
-		local prevPacked = (activeSlot == slotName) and packXml(saveEngineToXML()) or entry.packed
+		local prevPacked = (activeSlot == slotName) and packXml(previousXml) or entry.packed
 		if prevPacked then
 			table.insert(entry.undoStack, prevPacked)
 			if #entry.undoStack > MAX_HISTORY then
@@ -1781,10 +1797,8 @@ methods.load_build_xml = function(params)
 		}
 		slots[slotName] = entry
 	end
-	loadEngineFromXML(params.xml, params.name or slotName)
-	autoResolveMainSocketGroupIfZeroDps()
 	activeSlot = slotName
-	setSlotXml(entry, saveEngineToXML())
+	setSlotXml(entry, importedXml)
 	collectgarbage("collect")
 	return {
 		slot = slotName,
@@ -1792,6 +1806,24 @@ methods.load_build_xml = function(params)
 		character = extractCharacterInfo(),
 		stats = extractStatsTable(),
 	}
+end
+
+methods.load_build_xml = function(params)
+	if not params or type(params.xml) ~= "string" or params.xml == "" then
+		error("params.xml (non-empty XML string) is required", 0)
+	end
+	local document, err = common.xml.ParseXML(params.xml)
+	if err then
+		error("Invalid PoB2 XML: " .. err, 0)
+	end
+	if not document[1] or document[1].elem ~= "PathOfBuilding2" then
+		error("Expected a Path of Exile 2 build with a <PathOfBuilding2> root element.", 0)
+	end
+	local slotName = normalizeSlotName(params, "slot")
+	return replaceSlotBuild(slotName, function()
+		loadEngineFromXML(params.xml, params.name or slotName)
+		autoResolveMainSocketGroupIfZeroDps()
+	end, "Could not load PoB2 build")
 end
 
 methods.export_build_xml = function(params)
@@ -1815,8 +1847,8 @@ methods.load_build_code = function(params)
 		error("Failed to base64-decode PoB2 share code", 0)
 	end
 	local xmlText, infErr = realInflate(compressed)
-	if not xmlText or not xmlText:find("<PathOfBuilding", 1, true) then
-		error("Failed to inflate PoB2 share code into valid XML: " .. tostring(infErr or "missing <PathOfBuilding>"), 0)
+	if not xmlText then
+		error("Failed to inflate PoB2 share code into valid XML: " .. tostring(infErr), 0)
 	end
 	return methods.load_build_xml({
 		slot = params.slot,
@@ -2105,6 +2137,9 @@ methods.equip_item = function(params)
 		error("Unrecognized PoE2 item base or malformed item text", 0)
 	end
 	local targetSlot = resolveCompatibleSlot(item, params.targetSlot)
+	if build.itemsTab.slots[targetSlot].nodeId and not build.itemsTab:IsItemValidForSlot(item, targetSlot) then
+		error("Item '" .. item.baseName .. "' does not fit passive socket '" .. targetSlot .. "'", 0)
+	end
 	pushUndoSnapshot(entry)
 	build.itemsTab:AddItem(item, true)
 	build.itemsTab.slots[targetSlot]:SetSelItemId(item.id)
@@ -2873,7 +2908,68 @@ methods.audit_build = function(params)
 end
 -- ---- Capability 5: Single & Batch Non-Destructive Candidate Item Upgrade Diffs ----
 
-local function evalSingleCandidateItem(calcFunc, baseOut, entry, index)
+methods.measure_budget_combination = function(params)
+	local slotName = normalizeSlotName(params, "slot")
+	local entry = ensureSlot(slotName, false)
+	local original = getSlotXml(entry)
+	local ok, result = pcall(function()
+		local tabs = build.itemsTab
+		local expected, purchased, details = {}, {}, {}
+		for _, ctrl in ipairs(tabs.orderedSlots) do
+			if ctrl.selItemId ~= 0 then expected[ctrl.slotName] = ctrl.selItemId end
+		end
+		for _, offer in ipairs(params.items) do
+			local ctrl = tabs.slots[offer.slot]
+			if not ctrl then return { rejection = "incompatible_slot" } end
+			local parsed, item = pcall(function() return new("Item"):Item(offer.itemText) end)
+			if not parsed or not item.base then return { rejection = "invalid_item" } end
+			local level = math.max(item.requirements.level or 0, offer.requiredLevel or 0)
+			if level > build.characterLevel then return { rejection = "level_requirement" } end
+			tabs:AddItem(item, true)
+			ctrl:SetSelItemId(item.id)
+			expected[offer.slot], purchased[offer.slot] = item.id, item
+			details[offer.slot] = { requiredLevel = level, label = item.name }
+		end
+		refreshBuild()
+		local env = build.calcsTab.mainEnv
+		for name, item in pairs(purchased) do
+			local ctrl = tabs.slots[name]
+			if not ctrl or not tabs:IsItemValidForSlot(item, name) then
+				return { rejection = "incompatible_slot" }
+			end
+			local utility = item.type == "Flask" or item.type == "Charm"
+			if (ctrl.weaponSet and ctrl.weaponSet ~= env.weaponSet)
+				or (utility and not env.itemSlotIndex[item])
+				or (not utility and not env.player.itemList[(name:gsub(" Swap", ""))]) then
+				return { rejection = "inactive_slot" }
+			end
+		end
+		for name, id in pairs(expected) do
+			local ctrl = tabs.slots[name]
+			if not ctrl or ctrl.selItemId ~= id then return { rejection = "displaced_equipment" } end
+		end
+		return { items = details, stats = extractStatsTable(), character = extractCharacterInfo(),
+			skills = extractSkillsInfo(), tree = extractTreeInfo() }
+	end)
+	loadEngineFromXML(original, slotName)
+	if not ok then error(result, 0) end
+	return result
+end
+
+local function measureEquippedReplacement(slotName, item)
+	local saved, name = saveEngineToXML(), build.buildName
+	local ok, result = pcall(function()
+		build.itemsTab:AddItem(item, true)
+		build.itemsTab.slots[slotName]:SetSelItemId(item.id)
+		refreshBuild()
+		return build.calcsTab.mainOutput
+	end)
+	loadEngineFromXML(saved, name)
+	if not ok then error(result, 0) end
+	return result
+end
+
+local function evalSingleCandidateItem(entry, index)
 	if type(entry) ~= "table" or type(entry.itemText) ~= "string" or entry.itemText == "" then
 		return {
 			ok = false,
@@ -2908,7 +3004,16 @@ local function evalSingleCandidateItem(calcFunc, baseOut, entry, index)
 	local slotCtrl = build.itemsTab.slots[targetSlot]
 	local curItem = (slotCtrl and slotCtrl.selItemId and slotCtrl.selItemId ~= 0) and build.itemsTab.items[slotCtrl.selItemId] or nil
 
-	local newOut = calcFunc({ repSlotName = targetSlot, repItem = item }, true)
+	local calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
+	local newOut
+	-- The tooltip treats unlisted weapon types as two-handed, including one-handed sceptres.
+	local weaponType = data.weaponTypeInfo[item.type]
+	local losesOffhand = targetSlot:match("^Weapon 1") and item.base.tags.onehand and not (weaponType and weaponType.oneHand)
+	if (slotCtrl.nodeId and curItem) or losesOffhand then
+		newOut = measureEquippedReplacement(targetSlot, item)
+	else
+		newOut = calcFunc({ repSlotName = targetSlot, repItem = item }, true)
+	end
 	local comp = buildStatComparison(baseOut, newOut)
 	local warnings = collectSwapWarnings(newOut, item)
 
@@ -2944,9 +3049,7 @@ methods.diff_item = function(params)
 	local slotName = normalizeSlotName(params, "slot")
 	ensureSlot(slotName, false)
 	checkParentAlive()
-	local calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
-	local res = evalSingleCandidateItem(calcFunc, baseOut, params, 1)
-	calcFunc, baseOut = nil, nil
+	local res = evalSingleCandidateItem(params, 1)
 	if not res.ok then
 		error(res.error, 0)
 	end
@@ -2961,14 +3064,13 @@ methods.diff_items_batch = function(params)
 	local slotName = normalizeSlotName(params, "slot")
 	ensureSlot(slotName, false)
 	local t0 = os.clock()
-	local calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
 	local results = {}
 	local validRanked = {}
 	local sortMetric = (params.sortBy and tostring(params.sortBy)) or "EffectiveDPS"
 
 	for i, entry in ipairs(params.items) do
 		checkParentAlive()
-		local r = evalSingleCandidateItem(calcFunc, baseOut, entry, i)
+		local r = evalSingleCandidateItem(entry, i)
 		results[#results + 1] = r
 		if r.ok then
 			validRanked[#validRanked + 1] = {
@@ -2985,7 +3087,6 @@ methods.diff_items_batch = function(params)
 			}
 		end
 	end
-	calcFunc, baseOut = nil, nil
 	collectgarbage("collect")
 
 	table.sort(validRanked, function(a, b) return a.score > b.score end)
@@ -3354,6 +3455,19 @@ end
 
 -- ---- Capability 7: TradeQueryGenerator Marginal Stat Weights per Slot ----
 
+methods.slot_resistance_floors = function(params)
+	ensureSlot(normalizeSlotName(params, "slot"), false)
+	local calc, equipped = build.calcsTab:GetMiscCalculator()
+	local empty = calc({ repSlotName = params.targetSlot })
+	local floors = {}
+	for _, element in ipairs({ "Fire", "Cold", "Lightning", "Chaos" }) do
+		local stat = element .. "Resist"
+		local floor = empty[stat] < equipped[stat] and equipped[stat] - empty[stat .. "Total"] or 0
+		floors[element:lower()] = math.max(0, floor)
+	end
+	return floors
+end
+
 methods.slot_stat_weights = function(params)
 	if not params or not params.targetSlot then
 		error("params.targetSlot (e.g. 'Weapon 1', 'Ring 1', 'Body Armour', 'Amulet') is required", 0)
@@ -3370,7 +3484,11 @@ methods.slot_stat_weights = function(params)
 	-- Normalize statWeights list
 	local mainOut = build.calcsTab and build.calcsTab.mainOutput
 	local hasFullDps = safeNum(mainOut and mainOut.FullDPS, 0) > 0
-	local fallbackDpsStat = (safeNum(mainOut and mainOut.CombinedDPS, 0) > 0) and "CombinedDPS" or "TotalDPS"
+	local getStat = data.powerStatList.GetFromOutput
+	local mainStats = extractStatsTable(mainOut)
+	local actor = mainStats.EffectiveDPSSource == "minion" and mainOut.Minion or mainOut
+	local fallbackDpsStat = actorDpsStat(actor)
+	local dpsStat = { stat = hasFullDps and "FullDPS" or fallbackDpsStat }
 	local statWeights = {}
 	if type(params.statWeights) == "table" and #params.statWeights > 0 then
 		for _, sw in ipairs(params.statWeights) do
@@ -3430,7 +3548,22 @@ methods.slot_stat_weights = function(params)
 		}
 		qg:StartQuery(slotCtrl, options)
 		if qg.calcContext and type(qg.calcContext.calcFunc) == "function" then
-			local rawCalcFunc = qg.calcContext.calcFunc
+			local context = qg.calcContext
+			local rawCalcFunc = context.calcFunc
+			local blank = rawCalcFunc({ repSlotName = slotCtrl.slotName, repItem = context.testItem })
+			local blankDps, blankEhp = getStat(blank, dpsStat, true), blank.TotalEHP
+			local buildDps, buildEhp = getStat(context.baseOutput, dpsStat, true), context.baseOutput.TotalEHP
+			local dpsDelta, ehpDelta
+			-- PoB marks a trade ID immediately after probing it and appending its accepted weight.
+			setmetatable(qg.alreadyWeightedMods, { __newindex = function(marked, id, value)
+				local weight = qg.modWeights[#qg.modWeights]
+				if weight and weight.tradeModId == id then
+					local roll = weight.meanStatDiff / weight.weight
+					weight.dpsPerUnit = dpsDelta / roll
+					weight.ehpPerUnit = ehpDelta / roll
+				end
+				rawset(marked, id, value)
+			end })
 			local fastAmuletNodeOpts = { requirementsItems = true, requirementsGems = true, skills = true }
 			qg.calcContext.calcFunc = function(override, useFullDPS, fastOpts)
 				if fastOpts == nil and type(override) == "table" and override.addNodes and not override.repSlotName then
@@ -3442,10 +3575,13 @@ methods.slot_stat_weights = function(params)
 						end
 					end
 					if not anyGrantedSkill then
-						return rawCalcFunc(override, useFullDPS, fastAmuletNodeOpts)
+						fastOpts = fastAmuletNodeOpts
 					end
 				end
-				return rawCalcFunc(override, useFullDPS, fastOpts)
+				local output = rawCalcFunc(override, useFullDPS, fastOpts)
+				dpsDelta = getStat(output, dpsStat, true) - (override.addNodes and buildDps or blankDps)
+				ehpDelta = safeNum(output.TotalEHP) - safeNum(override.addNodes and buildEhp or blankEhp)
+				return output
 			end
 		end
 		while qg.calcContext and qg.calcContext.co do
@@ -3477,12 +3613,19 @@ methods.slot_stat_weights = function(params)
 	for i = 1, math.min(topN, totalWeightedMods) do
 		local w = rawWeights[i]
 		local signedWeight = (w.invert == true) and (-1 * w.weight) or w.weight
+		local hash = w.tradeModId:match("^explicit%.stat_(%d+)$")
+		local explicitMod = hash and qg.modData.Explicit[hash]
+		local roll = explicitMod and explicitMod[qg.calcContext.itemCategory]
 		weightsOut[#weightsOut + 1] = {
 			rank = i,
 			tradeModId = w.tradeModId,
 			text = statTextMap[w.tradeModId] or w.tradeModId,
 			weight = signedWeight,
 			meanStatDiff = w.meanStatDiff,
+			rollMin = roll and roll.min,
+			rollMax = roll and roll.max,
+			dpsPerUnit = w.dpsPerUnit,
+			ehpPerUnit = w.ehpPerUnit,
 		}
 	end
 	qg, rawWeights = nil, nil
@@ -3492,11 +3635,14 @@ methods.slot_stat_weights = function(params)
 		query = capturedQuery,
 		sort = { ["statgroup.0"] = "desc" },
 	} or dkjson.null
+	local equipped = build.itemsTab.items[origSelItemId]
+	local weapon = equipped and equipped.base.weapon and equipped.weaponData[slotCtrl.slotNum]
 
 	return {
 		slot = slotName,
 		targetSlot = targetSlot,
 		itemCategory = itemCategoryStr,
+		equippedPhysicalDps = weapon and weapon.PhysicalDPS,
 		totalWeightedMods = totalWeightedMods,
 		elapsedMs = (os.clock() - t0) * 1000.0,
 		warning = capturedErr or dkjson.null,

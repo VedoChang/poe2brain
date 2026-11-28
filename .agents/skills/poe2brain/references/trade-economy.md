@@ -38,6 +38,33 @@ Combines two zero-CAPTCHA public APIs:
 
 ---
 
+## Multi-slot budget plans
+
+Load the player's build into a named PoB2 slot. Compare several budgets against the same offers. The best feasible combination can use several pieces, a single piece, or the player's current equipment. The objective is effective DPS by default. Use `--objective defence` for total EHP.
+
+```sh
+poe2 trade plan --slot main --budget 25 --budget 100 --equip-slot Gloves --equip-slot Boots --json > plan.json
+jq '.offer_source.offers' plan.json > offers.json
+poe2 trade plan --slot main --budget 25 --budget 100 --offers offers.json --objective defence --json
+```
+
+International discovery uses PoB2 to search for high-impact affixes at rolls that exist on the chosen slot. For an attack weapon whose strongest affix is local physical damage, one search asks for at least the equipped weapon's panel physical DPS. For a single gear swap that needs resistance to protect the build, one search asks for the missing resistance alongside a useful affix. The planner samples both price extremes of a crowded broad search and up to ten of the cheapest buyouts in each focused search. A listing can match several searches and enters the slot pool once. Different items from the same seller can both be upgrades.
+
+PoB2 evaluates every affordable combination in the offer pool when it fits the 256-combination limit. For larger pools the planner first measures individual gains, keeps candidates for the requested budgets and looks for pairs that compensate for resistance or requirement losses. PoB2 then measures the shortlisted combinations on the character. The report includes each search, listing ID, asking currency, Exalted equivalent and separate Gold fee. Refresh the winning asks before purchase.
+
+Supply your own offer array to compare a shortlist from either realm. Use the English base and modifier lines recognized by PoB2. Chinese clipboard headers are supported when those lines are available. This example illustrates the file format with one item priced at 12 Exalted.
+
+```json
+[
+  {
+    "slot": "Boots", "listing_id": "my-boots-1", "price_exalted": 12,
+    "item_text": "Rarity: RARE\nWind Stride\nStraw Sandals\nImplicits: 0\n25% increased Movement Speed\n+35% to Fire Resistance"
+  }
+]
+```
+
+`label`, `trade_url`, `required_level`, `price_amount`, `price_currency` and `gold_fee` are optional. Record the asking price and conversion together when an offer is quoted in another currency. Reuse the same `listing_id` for one ring that could go in either ring slot. The purchasable item can appear only once in a final plan. The solver checks up to four equipment slots and 256 affordable nonempty combinations in PoB2. Use the `constraints` and `rejection_counts` fields to explain why a tempting combination was excluded.
+
 ## 3. Instant Buyout (`securable`) vs In-Person (`whisper`) & Price-Fixer Defense
 
 Trade searches query Instant Buyout listings by default (`status.option = "securable"`). Pass `--include-whisper` to include whisper listings (`"available"`).

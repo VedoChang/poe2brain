@@ -2,6 +2,8 @@
 
 `PoE2Bench-0.5.5` is a **22-question, 75-check**, offline-deterministic A/B benchmark measuring how accurately a frontier LLM answers real **Path of Exile 2 (`Patch 0.5.5` / `Forbidden Rites`)** questions **without** vs. **with** `poe2brain`.
 
+For fixed-budget shopping on historical poe.ninja characters, see the [automatic upgrade search results and replay](fixed-budget-oracle.md#automatic-search-across-characters).
+
 ## Headline Results (`gpt-6.2-astra`)
 
 Evaluated on **2026-11-27** with the exact same model (`gpt-6.2-astra`), zero web search, and identical local plain-text fixture files (decoded `.xml` PoB2 build, `.filter` file, Chinese Tencent clipboard item, and multi-item triage dump) supplied to both arms. Raw responses and per-check scores are archived in [`results/codex_0_5_5.json`](results/codex_0_5_5.json).

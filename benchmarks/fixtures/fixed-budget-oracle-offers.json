@@ -1,0 +1,98 @@
+[
+  {
+    "slot": "Ring 1",
+    "listing_id": "bef777c61a521f3216267e3fb5a61cdf9d585e0db28a3235dcb36ce4e9bc39cd",
+    "price_exalted": 1.0,
+    "item_text": "Rarity: RARE\nBrood Circle\nUnset Ring\nLevelReq: 60\nItem Level: 81\nImplicits: 1\nGrants 1 additional Skill Slot\nAdds 8 to 16 Physical Damage to Attacks\n22% increased Cold Damage\n28% increased Lightning Damage\n19% increased Cast Speed\n+26 to Dexterity\n+29% to Fire Resistance",
+    "label": "Brood Circle Unset Ring",
+    "trade_url": "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sIAAAAAAAAA21P2wqDMAz9lzyLYHVY_ZUh0tVMAl3rehkT6b-vnS_KlqfkXHKSDZwXPjjoNzCLJ6OhB4cyWHFTCLH48om-buDXBRMr9AQF3El5tDtBU4LxvSiS5MtsGBnvqoo3rONJ-xIqYE54UFpf8RiLv6a6btmFNaxpf0wsmYY4HHL3e8bDfGil8Dgbu57eElKicwktLek5_2aFJX8WaaODpmeKjrk-8HXKtSABAAA",
+    "required_level": 60,
+    "gold_fee": 17216,
+    "price_amount": 1.0,
+    "price_currency": "exalted"
+  },
+  {
+    "slot": "Ring 1",
+    "listing_id": "db73f4511e464def286a28c49383c63576dddee58e6b4876356719873ddb3641",
+    "price_exalted": 65.0777,
+    "item_text": "Rarity: RARE\nMiracle Nail\nUnset Ring\nLevelReq: 54\nItem Level: 79\nImplicits: 1\nGrants 1 additional Skill Slot\nAdds 2 to 41 Lightning damage to Attacks\n+191 to Evasion Rating\n+119 to maximum Mana\n20% increased Cast Speed\n+35% to Fire Resistance\n+22% to Chaos Resistance",
+    "label": "Miracle Nail Unset Ring",
+    "trade_url": "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sIAAAAAAAAA3VQ2w6CMAz9lz4TI2XI5VcMIXNM0gQH7mIkZP_uJi8QsU_tOT09bRcwlltnoF5gnCyNCmowUjjNb4MEn3z5QF8XsPMkA8tVBwncabBSrwR1AZbvaSBB9hQFLZZVmpYMqzL0vvjgZHR4UBiPZ--TQ1GWFZgjQ1b8iLK_IqwwY-UF8-rQqfHNZtn1iHZTb1LBrexHPe9-wYWQxgT0pEn18SGaa7L7JjUqp-gZrH2MD6pM7_lVAQAA",
+    "required_level": 54,
+    "gold_fee": 20636,
+    "price_amount": 2.0,
+    "price_currency": "chaos"
+  },
+  {
+    "slot": "Ring 1",
+    "listing_id": "21b5c376905a5e48eebe275f186491505c8123143c18d96acd81f557aa76bebc",
+    "price_exalted": 140.0,
+    "item_text": "Rarity: RARE\nRapture Nail\nTopaz Ring\nLevelReq: 64\nItem Level: 82\nImplicits: 1\n+28% to Lightning Resistance\nAdds 9 to 16 Fire damage to Attacks\n+119 to Accuracy Rating\n+23 to Evasion Rating\n24% increased Cast Speed\n+31% to Fire Resistance\n+25% to Chaos Resistance",
+    "label": "Rapture Nail Topaz Ring",
+    "trade_url": "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sIAAAAAAAAA3VQ2w6CMAz9lz4TI2XI5VcMIXNM0gQH7mIkZP_uJi8QsU_tOT09bRcwlltnoF5gnCyNCmowUjjNb4MEn3z5QF8XsPMkA8tVBwncabBSrwR1AZbvaSBB9hQFLZZVmpYMqzL0vvjgZHR4UBiPZ--TQ1GWFZgjQ1b8iLK_IqwwY-UF8-rQqfHNZtn1iHZTb1LBrexHPe9-wYWQxgT0pEn18SGaa7L7JjUqp-gZrH2MD6pM7_lVAQAA",
+    "required_level": 64,
+    "gold_fee": 18715,
+    "price_amount": 140.0,
+    "price_currency": "exalted"
+  },
+  {
+    "slot": "Amulet",
+    "listing_id": "cbd950e23c54f85bbc39c76073d92732b4ebd3e690d2448f420e715f0eaeab6a",
+    "price_exalted": 32.5388,
+    "item_text": "Rarity: RARE\nPandemonium Medallion\nJade Amulet\nLevelReq: 52\nItem Level: 81\nImplicits: 1\n+12 to Dexterity\n+67 to maximum Energy Shield\n+76 to maximum Life\n+28 to maximum Mana\n+2 to Level of all Spell Skills\n22% increased Cast Speed\n+10 to Strength",
+    "label": "Pandemonium Medallion Jade Amulet",
+    "trade_url": "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sIAAAAAAAAA21PzQ6DIAx-l56NGegBfZXFGIbdQoLgoCwzhncfzItm66n9fvq1GwSSFAP0G7iFtLPQQ0AVvbwZhFR9-UxfN6B1wcxKO0EFd20I_U7oKcP4XoxWmupiGBlvWcNEc8nSlzQRS8Cs83aeUvXXwkXHmGh5J348rE1pSMMhdb9mPMyHVknCh_Pr6SmpFIaQ0VrO0SCV37z0ms4y62y0-pnDU6kP0EbnmiABAAA",
+    "required_level": 52,
+    "gold_fee": 17731,
+    "price_amount": 1.0,
+    "price_currency": "chaos"
+  },
+  {
+    "slot": "Amulet",
+    "listing_id": "e2b4df8b3a4e76f2496447d00cff99a428cfafe13f150f5b22b6d5b2489ccbd3",
+    "price_exalted": 100.0,
+    "item_text": "Rarity: RARE\nEntropy Noose\nStellar Amulet\nLevelReq: 60\nItem Level: 81\nImplicits: 1\n+5 to all Attributes\n+316 to Accuracy Rating\n34% increased maximum Energy Shield\n+130 to maximum Mana\n+3 to Level of all Spell Skills\n19.3 Life Regeneration per second\n17% of Damage taken Recouped as Life",
+    "label": "Entropy Noose Stellar Amulet",
+    "trade_url": "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sIAAAAAAAAA1VOQQ6DMAz7S84IjbHDxFcmhLKSTZFKy9oUDaH-fem4QE6J7djeIApKitBt4Gdh76CDSCYFfFqCXP15pR8byDqTsuhGqODFVijsBI8K03e2bFjq8jA011vTNvf2otIFbaISMLG6tzn3uT8Y7MbD4T6sBoXePqynfmgMxahojVOyJKVmwMByljnvkuOPZucyP6b7yQjrAAAA",
+    "required_level": 60,
+    "gold_fee": 30346,
+    "price_amount": 100.0,
+    "price_currency": "exalted"
+  },
+  {
+    "slot": "Body Armour",
+    "listing_id": "b7246a29057407431beac443fccd0ad6e4cca8abd2338073727ce9af4ce82339",
+    "price_exalted": 65.0777,
+    "item_text": "Rarity: RARE\nBeast Guardian\nFlowing Raiment\nQuality: 20\nSockets: S S S\nRune: Greater Iron Rune\nRune: Greater Iron Rune\nRune: Greater Iron Rune\nLevelReq: 70\nItem Level: 81\nImplicits: 4\n{rune}54% increased Armour, Evasion and Energy Shield\n{rune}Bonded: +60 to maximum Life\n{rune}Bonded: +60 to maximum Mana\n50% increased Mana Regeneration Rate\n+78 to maximum Energy Shield\n120% increased Energy Shield\n+32 to maximum Life\n+32% to Cold Resistance\n24% increased Energy Shield Recharge Rate\n48% reduced Ignite Duration on you\nCorrupted",
+    "label": "Beast Guardian Flowing Raiment",
+    "trade_url": "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sIAAAAAAAAA3WOsQrDMAxE_0VzKF1KIb9SQlFdtRXEsiPLQwj-99rp4gzVIHS8E3cbJEPLCcYNQjQOAiMkclnxMROUYecV3zawNVKlKE8Y4MWzkTYwlamTP9u9093p0OgddD2kofqQ9eQ-lKwFKirb0SJBsvCSa6FSHbRkjp7E_sTQvj3X1-vlXNp8AXr0sXToAAAA",
+    "required_level": 70,
+    "gold_fee": 54208,
+    "price_amount": 2.0,
+    "price_currency": "chaos"
+  },
+  {
+    "slot": "Body Armour",
+    "listing_id": "21b9d7a6619be0890af32c59c8fb0702136ed61ac63dc19906beeee9dc3d7070",
+    "price_exalted": 97.6165,
+    "item_text": "Rarity: RARE\nEntropy Carapace\nVile Robe\nQuality: 20\nSockets: S S\nRune: Greater Iron Rune\nRune: Greater Iron Rune\nLevelReq: 65\nItem Level: 80\nImplicits: 3\n{rune}36% increased Armour, Evasion and Energy Shield\n{rune}Bonded: +40 to maximum Life\n{rune}Bonded: +40 to maximum Mana\n141% increased Energy Shield\n+34 to maximum Life\n9.9 Life Regeneration per second\n59% reduced Ignite Duration on you\n{crafted}+34% to Lightning Resistance\n{desecrated}+55 to maximum Energy Shield",
+    "label": "Entropy Carapace Vile Robe",
+    "trade_url": "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sIAAAAAAAAA3WOsQrDMAxE_0VzKF1KIb9SQlFdtRXEsiPLQwj-99rp4gzVIHS8E3cbJEPLCcYNQjQOAiMkclnxMROUYecV3zawNVKlKE8Y4MWzkTYwlamTP9u9093p0OgddD2kofqQ9eQ-lKwFKirb0SJBsvCSa6FSHbRkjp7E_sTQvj3X1-vlXNp8AXr0sXToAAAA",
+    "required_level": 65,
+    "gold_fee": 54531,
+    "price_amount": 3.0,
+    "price_currency": "chaos"
+  },
+  {
+    "slot": "Weapon 1",
+    "listing_id": "aa7c39581e287e85f9979e8efe5322876e62c8c74c14924aa90040b2837d405a",
+    "price_exalted": 260.3108,
+    "item_text": "Rarity: RARE\nHate Scratch\nAttuned Wand\nLevelReq: 64\nItem Level: 81\nImplicits: 1\nGrants Skill: Level 18 Mana Drain\n+89 to maximum Mana\n+5 to Level of all Cold Spell Skills\n32% increased Critical Spell Damage Bonus\n+30 to Intelligence\n{crafted}75% increased Spell Damage\n{desecrated}Gain 29% of Damage as Extra Fire Damage",
+    "label": "Hate Scratch Attuned Wand",
+    "trade_url": "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sIAAAAAAAAA1WO0QqDMAxF_yXPIsMpiL8yRDLNRqBru5rOifTfl84XzVOSk9x7N5gFJc7QbeC8sLPQwUxjDHg3BKn4c8W3DWT1pBTtBAU82AiFHfCka_p6wyNLmR-Gqmrqur1cm1ZvP2giZYcXq3yTUp_6g8KuPBzmQzui0NOF9RRwIfTOlkuOohEDBpbzhXU2Wn6rbcr1A8OdIILnAAAA",
+    "required_level": 64,
+    "gold_fee": 48359,
+    "price_amount": 8.0,
+    "price_currency": "chaos"
+  }
+]

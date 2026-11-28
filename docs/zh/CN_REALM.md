@@ -38,4 +38,6 @@ uv run poe2 filter validate my-guofu.filter --json
 
 目前 poe2brain 的内置实时市集、经济数据和 poe.ninja 榜单来自国际服。国服玩家可以在本地解析中文装备、比较 PoB2 配装、编辑过滤器；价格建议应显示来源、赛季与时间。
 
+想按预算比较多件装备时，先在腾讯市集确认每件的标价，再把 PoB2 可读取的装备文本（英文底材与词缀）、部位、挂单标识和折合崇高的价格放入 JSON 数组，运行 `poe2 trade plan --slot main --offers offers.json --budget 25 --budget 100 --json`。规划器在本地 PoB2 中试穿整套装备，每个预算分别给出选择。国服使用玩家提供的报价。[报价文件示例](../../.agents/skills/poe2brain/references/trade-economy.md#multi-slot-budget-plans)
+
 如需托管国服行情，先向数据提供方确认可用字段、刷新频率、缓存期限与公开展示权。若要直接对接腾讯，可通过 WeGame 开发者联络渠道请求转介《流放之路：降临》团队，分别询问玩家主动分享的角色数据和只读市集数据授权。[数据提供方](https://poecurrency.top/) · [WeGame 开发者联系方式](https://developer.wegame.com/developer/static/faq_cn.html)

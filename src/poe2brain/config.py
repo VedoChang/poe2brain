@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from enum import StrEnum
@@ -140,6 +141,12 @@ def require_international(feature: str, hint: str = CN_MARKET_HELP) -> None:
 def get_pob_slots_dir() -> Path:
     root = get_cache_dir() / "pob_slots"
     return root / "cn" if get_game_realm() == GameRealm.CN else root
+
+
+def get_pob_slot_snapshot_path(slot: str = "main") -> Path:
+    if not re.fullmatch(r"[a-zA-Z0-9._\-\u0080-\U0010ffff]+", slot):
+        raise ValueError(f"Invalid PoB2 slot name {slot!r}.")
+    return get_pob_slots_dir() / f"{slot}.xml"
 
 
 def get_pob2_dir() -> Path:

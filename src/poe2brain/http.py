@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -24,6 +25,7 @@ from poe2brain.config import USER_AGENT, get_http_cache_dir
 
 RATE_LIMIT_SAFETY_BUFFER_SECONDS: float = 1.0
 
+_LOG = logging.getLogger(__name__)
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 
 
@@ -269,6 +271,7 @@ class GGGRateLimiter:
             if wait_s <= 0:
                 self.record_request(bucket)
                 return total_slept
+            _LOG.warning("GGG rate limit for %s. Waiting %.1f seconds.", bucket, wait_s)
             self._sleep_sync(wait_s)
             total_slept += wait_s
 
@@ -281,6 +284,7 @@ class GGGRateLimiter:
                 if wait_s <= 0:
                     self.record_request(bucket)
                     return total_slept
+                _LOG.warning("GGG rate limit for %s. Waiting %.1f seconds.", bucket, wait_s)
                 await self._sleep_async(wait_s)
                 total_slept += wait_s
 

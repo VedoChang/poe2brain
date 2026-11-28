@@ -1009,7 +1009,7 @@ def extract_socketed_rune_names(
     raw_to_rune_pos: dict[int, int] = {}
     if isinstance(sockets, Sequence):
         for raw_idx, sock in enumerate(sockets):
-            if isinstance(sock, Mapping) and sock.get("type") in ("rune", None):
+            if isinstance(sock, Mapping) and sock.get("type") in ("rune", "augment", None):
                 raw_to_rune_pos[raw_idx] = len(raw_to_rune_pos)
 
     base_count = rune_sock_count if rune_sock_count is not None else len(raw_to_rune_pos)
@@ -1021,6 +1021,9 @@ def extract_socketed_rune_names(
     max_pos = base_count - 1
     for si in socketed_items:
         if not isinstance(si, Mapping):
+            continue
+        # GGG also includes a weapon's granted skill gem here, without a gear socket.
+        if si.get("frameTypeId") == "Gem" or si.get("frameType") == 4:
             continue
         raw_name = strip_wiki_markup(
             str(si.get("baseType") or si.get("typeLine") or si.get("name") or "").strip()
@@ -1054,6 +1057,24 @@ def extract_socketed_rune_names(
             next_free += 1
 
     return resolved_count, slot_names
+
+
+def extract_granted_skill_lines(item: Mapping[str, Any]) -> list[str]:
+    lines = []
+    for skill in item.get("grantedSkills") or []:
+        values = skill.get("values") or []
+        if values and values[0]:
+            name = strip_wiki_markup(skill.get("name") or "Grants Skill").removesuffix(":")
+            value = strip_wiki_markup(str(values[0][0]))
+            lines.append(f"{name}: {value}")
+    return lines
+
+
+BASE_SKILL_LINES = {
+    "Grants Skill: Parry",
+    "Grants Skill: Raise Shield",
+    "Grants Skill: Spear Throw",
+}
 
 
 def trade2_fetch_to_pob2_text(fetch_entry: dict[str, Any]) -> str:
@@ -1092,11 +1113,7 @@ def trade2_fetch_to_pob2_text(fetch_entry: dict[str, Any]) -> str:
             if m_q := re.search(r"\d+", str(vals[0][0])):
                 lines.append(f"Quality: {int(m_q.group(0))}")
 
-    sockets = item.get("sockets") or []
-    raw_rune_sock_count = sum(
-        1 for s in sockets if isinstance(s, dict) and s.get("type") in ("rune", None)
-    )
-    rune_sock_count, socketed_rune_names = extract_socketed_rune_names(item, raw_rune_sock_count)
+    rune_sock_count, socketed_rune_names = extract_socketed_rune_names(item)
     if rune_sock_count > 0:
         lines.append("Sockets: " + " ".join(["S"] * rune_sock_count))
         for rune_name in socketed_rune_names:
@@ -1120,20 +1137,11 @@ def trade2_fetch_to_pob2_text(fetch_entry: dict[str, Any]) -> str:
     for _, txt in _extract_mod_descriptions(item.get("implicitMods"), "implicit"):
         header_mods.append(f"{{implicit}}{txt}")
 
-    for gs in item.get("grantedSkills") or []:
-        gs_name = strip_wiki_markup(gs.get("name") or "Grants Skill")
-        gs_vals = gs.get("values") or []
-        if gs_vals and gs_vals[0]:
-            gs_val = strip_wiki_markup(str(gs_vals[0][0]))
-            skill_line = (
-                f"{gs_name}: {gs_val}" if not gs_name.endswith(":") else f"{gs_name} {gs_val}"
-            )
-            if skill_line not in (
-                "Grants Skill: Parry",
-                "Grants Skill: Raise Shield",
-                "Grants Skill: Spear Throw",
-            ):
-                header_mods.append(f"{{implicit}}{skill_line}")
+    header_mods.extend(
+        f"{{implicit}}{line}"
+        for line in extract_granted_skill_lines(item)
+        if line not in BASE_SKILL_LINES
+    )
 
     explicit_lines: list[str] = []
     domain_prefix_map = {
@@ -1198,11 +1206,7 @@ def parsed_item_to_pob2_text(item: ParsedItem) -> str:
         elif m.domain == ModDomain.RUNE:
             header_mods.append(f"{{rune}}{m.raw_text}")
         elif m.domain in (ModDomain.IMPLICIT, ModDomain.SKILL):
-            if m.raw_text not in (
-                "Grants Skill: Parry",
-                "Grants Skill: Raise Shield",
-                "Grants Skill: Spear Throw",
-            ):
+            if m.raw_text not in BASE_SKILL_LINES:
                 header_mods.append(f"{{implicit}}{m.raw_text}")
         elif m.domain == ModDomain.FRACTURED:
             explicit_mods.append(f"{{fractured}}{m.raw_text}")

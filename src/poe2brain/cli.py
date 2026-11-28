@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from pydantic import TypeAdapter
 from rich.console import Console
 from rich.table import Table
 
@@ -32,6 +33,7 @@ from poe2brain.mcp_server import (
     execute_ninja_search,
     execute_ninja_snapshots,
     execute_ninja_sync,
+    execute_plan_upgrades,
     execute_pob_calc_breakdown,
     execute_pob_compare,
     execute_pob_hc_audit,
@@ -44,7 +46,6 @@ from poe2brain.mcp_server import (
     execute_scan_craft_profit,
     execute_triage_dump,
     execute_waystone_regex,
-    export_pob_slot,
     format_domain_error,
     get_build_service,
     get_economy_service,
@@ -55,11 +56,13 @@ from poe2brain.mcp_server import (
     normalize_pob_objective,
     parse_config_kv_pairs,
     poe2_init,
+    poe2_pob_export,
     run_bootstrap_script,
     run_sync_gamedata,
     run_with_service_cleanup,
     save_pob_slot_snapshot,
 )
+from poe2brain.pob.budget import BudgetObjective, BudgetOffer
 from poe2brain.trade import parse_clipboard_item, parsed_item_to_pob2_text
 
 app = typer.Typer(
@@ -785,6 +788,12 @@ def wiki_regex_cmd(
 # ---------------------------------------------------------------------------
 
 
+def _display_effective_dps(stats: dict[str, Any]) -> str:
+    labels = {"full_dps": "FullDPS", "player": "Player skill DPS", "minion": "Minion skill DPS"}
+    label = labels.get(stats.get("effective_dps_source"), "Effective DPS")
+    return f"{label} {stats['effective_dps']:,.1f}"
+
+
 def _render_build_stats(data: dict[str, Any], title: str = "PoB2 Build Stats") -> None:
     cls_str = f"{data.get('class_name') or 'Unknown'}/{data.get('ascendancy_name') or 'None'}"
     console.print(
@@ -792,8 +801,8 @@ def _render_build_stats(data: dict[str, Any], title: str = "PoB2 Build Stats") -
         f"Lv{data.get('level')} {cls_str} (Main: {data.get('main_skill') or 'None'})"
     )
     console.print(
-        f"  FullDPS: [bold green]{data['full_dps']:,.1f}[/bold green] | "
-        f"TotalDPS: {data['total_dps']:,.1f} | "
+        f"  [bold green]{_display_effective_dps(data)}[/bold green] | "
+        f"Player TotalDPS: {data['total_dps']:,.1f} | "
         f"TotalEHP: [bold]{data['total_ehp']:,.1f}[/bold]"
     )
     console.print(
@@ -1061,7 +1070,7 @@ def pob_eval_item_cmd(
     def _render(data: dict[str, Any]) -> None:
         console.print(
             f"[bold cyan]Item Swap ({data['equipment_slot']})[/bold cyan]: "
-            f"FullDPS {data['full_dps_before']:,.1f} -> {data['full_dps_after']:,.1f} "
+            f"Effective DPS {data['full_dps_before']:,.1f} -> {data['full_dps_after']:,.1f} "
             f"({data['full_dps_pct']:+.1f}%) | "
             f"TotalEHP {data['total_ehp_before']:,.1f} -> {data['total_ehp_after']:,.1f} "
             f"({data['total_ehp_pct']:+.1f}%) | "
@@ -1118,9 +1127,14 @@ def pob_weights_cmd(
         table.add_column("Stat")
         table.add_column("Weight", justify="right")
         table.add_column("DPS/unit", justify="right")
+        table.add_column("EHP/unit", justify="right")
         for w in data.get("weights", [])[:15]:
             table.add_row(
-                w["stat_id"], w["stat_label"], f"{w['weight']:.3f}", f"{w['dps_per_unit']:.2f}"
+                w["stat_id"],
+                w["stat_label"],
+                f"{w['weight']:.3f}",
+                f"{w['dps_per_unit']:.2f}",
+                f"{w['ehp_per_unit']:.2f}",
             )
         console.print(table)
 
@@ -1842,7 +1856,7 @@ def pob_export_cmd(
     def _compute() -> dict[str, Any]:
         if fmt not in ("code", "xml", "ggg_json"):
             raise ValueError(f"Unsupported --format {fmt!r}; expected code, xml, or ggg_json.")
-        res = export_pob_slot(slot=slot, fmt=fmt)  # type: ignore[arg-type]
+        res = poe2_pob_export(slot=slot, fmt=fmt)  # type: ignore[arg-type]
         if res.get("ok") is False:
             raise RuntimeError(res["error"])
         if out_file is not None:
@@ -2609,7 +2623,8 @@ def trade_upgrades_cmd(
     stat: Annotated[
         list[str] | None,
         typer.Option(
-            "--stat", help="Standalone natural-language stat filter when searching without PoB2."
+            "--stat",
+            help="Required item stat, e.g. 'movement speed >= 25' or '+80 to maximum Life'."
         ),
     ] = None,
     no_pob: Annotated[
@@ -2626,7 +2641,7 @@ def trade_upgrades_cmd(
         ),
     ] = True,
     limit: Annotated[
-        int, typer.Option("--limit", "-n", help="Max candidate listings to evaluate.")
+        int, typer.Option("--limit", "-n", help="Max ranked listings to return.")
     ] = 10,
     league: Annotated[str, typer.Option("--league", help="PoE2 league name.")] = DEFAULT_LEAGUE,
     json_output: JsonOpt = False,
@@ -2655,11 +2670,11 @@ def trade_upgrades_cmd(
             tot_m = data["total_market_matches"]
             console.print(
                 f"[bold cyan]Live PoB2 Upgrades — {data['equipment_slot']}[/bold cyan] "
-                f"(budget <= {max_ex} Ex | matches={tot_m})"
+                f"(budget <= {max_ex} Ex | broad search matches={tot_m})"
             )
             if data.get("trade_url"):
                 console.print(f"  Trade URL: {data['trade_url']}")
-            for cand in data.get("candidates", [])[:10]:
+            for cand in data["candidates"]:
                 lst = cand["listing"]
                 diff = cand["upgrade_diff"]
                 fee_s = f", Gold fee={lst['fee']}" if lst.get("fee") is not None else ""
@@ -2672,9 +2687,12 @@ def trade_upgrades_cmd(
                 console.print(
                     f"  #{cand['rank']} [{lst['sale_type']}] {item_lbl} — "
                     f"[bold green]{lst['price_exalted']} Ex[/bold green]{fee_s} | "
-                    f"FullDPS {diff['full_dps_pct']:+.1f}% ({diff['full_dps_delta']:+,.1f}) | "
+                    f"Effective DPS {diff['full_dps_pct']:+.1f}% "
+                    f"({diff['full_dps_delta']:+,.1f}) | "
                     f"EHP {diff['total_ehp_pct']:+.1f}%{topoff_s}"
                 )
+                if cand["trade_url"] != data["trade_url"]:
+                    console.print(f"     {cand['trade_url']}")
         else:
             console.print(
                 f"[bold cyan]Trade Candidates — {data.get('equipment_slot')}[/bold cyan] "
@@ -2683,6 +2701,84 @@ def trade_upgrades_cmd(
             for lst in data.get("listings", [])[:10]:
                 item_lbl = f"{lst.get('item_name') or ''} {lst['base_type']}".strip()
                 console.print(f"  • [{lst['sale_type']}] {item_lbl} — {lst['price_exalted']} Ex")
+
+    _run_cli(json_output, _compute, _render)
+
+
+@trade_app.command("plan")
+def trade_plan_cmd(
+    budget: Annotated[
+        list[float], typer.Option("--budget", help="Exalted budget. Repeat for each cap.")
+    ],
+    offers: Annotated[
+        Path | None, typer.Option("--offers", help="File containing a JSON array of priced offers.")
+    ] = None,
+    equip_slot: Annotated[
+        list[str] | None,
+        typer.Option("--equip-slot", help="Live trade slot. Repeat for up to four."),
+    ] = None,
+    slot: Annotated[str, typer.Option("--slot", help="Saved PoB2 build slot.")] = "main",
+    objective: Annotated[
+        BudgetObjective, typer.Option("--objective", help="Maximize effective DPS or EHP.")
+    ] = "dps",
+    league: Annotated[
+        str, typer.Option("--league", help="League for live international listings.")
+    ] = DEFAULT_LEAGUE,
+    json_output: JsonOpt = False,
+) -> None:
+    """Find the best PoB2 gear combination from the sampled offers for each budget."""
+
+    def _compute() -> dict[str, Any]:
+        supplied = (
+            TypeAdapter(list[BudgetOffer]).validate_json(offers.read_bytes()) if offers else None
+        )
+        return execute_plan_upgrades(
+            slot=slot,
+            offers=supplied,
+            equip_slots=equip_slot,
+            budgets=budget,
+            objective=objective,
+            league=league,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        source = data["offer_source"]
+        if source["kind"] == "international_trade2":
+            console.print(f"International buyout sample in {source['league']}", markup=False)
+            for search in source["searches"]:
+                count = f"{search['market_matches']:,}" + (
+                    "+" if search["market_matches_inexact"] else ""
+                )
+                console.print(
+                    f"  {search['slot']}  {search['offers_sampled']} sampled from {count} matches",
+                    markup=False,
+                )
+        else:
+            console.print(f"{data['offers_received']} supplied offers")
+        for plan in data["plans"]:
+            console.print(
+                f"[bold]{plan['budget_exalted']:g} Ex budget[/bold]  "
+                f"{plan['spent_exalted']:g} Ex spent  "
+                f"DPS {plan['effective_dps']:,.1f} ({plan['dps_delta']:+,.1f})  "
+                f"EHP {plan['total_ehp']:,.1f} ({plan['ehp_delta']:+,.1f})"
+            )
+            if not plan["picks"]:
+                console.print("  Keep the current equipment.")
+            for pick in plan["picks"]:
+                fee = f", {pick['gold_fee']:,} Gold" if pick["gold_fee"] is not None else ""
+                price = f"{pick['price_exalted']:g} Ex"
+                if pick["price_amount"] is not None and pick["price_currency"] not in (
+                    None,
+                    "exalted",
+                ):
+                    price = f"{pick['price_amount']:g} {pick['price_currency']} ({price})"
+                console.print(
+                    f"  {pick['slot']}  {pick['label'] or pick['listing_id']}  "
+                    f"{price}{fee}  [{pick['listing_id']}]",
+                    markup=False,
+                )
+                if pick["trade_url"]:
+                    console.print(f"    {pick['trade_url']}", markup=False, soft_wrap=True)
 
     _run_cli(json_output, _compute, _render)
 
@@ -3870,7 +3966,7 @@ def setup_mcp_cmd(
         str,
         typer.Option(
             "--profile",
-            help="MCP profile: 'full' (46 tools) or 'core' (smaller set for DeepSeek/Qwen).",
+            help="MCP profile: 'full' (48 tools) or 'core' (smaller set for DeepSeek/Qwen).",
         ),
     ] = "full",
     copy: Annotated[

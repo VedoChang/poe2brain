@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote as url_quote
 
+import httpx
 from pydantic import Field
 
 from poe2brain.config import (
     DEFAULT_LEAGUE,
-    GGG_TRADE2_BASE_URL,
     GGG_TRADE2_WEB_BASE_URL,
     GameRealm,
     get_game_realm,
@@ -54,7 +54,7 @@ from poe2brain.models.builds import (
     WhatIfReport,
     WhatIfScenarioPoint,
 )
-from poe2brain.models.common import Poe2Model, SaleType
+from poe2brain.models.common import Poe2Model
 from poe2brain.models.trade import TradeListing
 from poe2brain.pob.bridge import (
     Pob2Bridge,
@@ -62,6 +62,7 @@ from poe2brain.pob.bridge import (
     close_default_pob2_bridge,
     get_default_pob2_bridge,
 )
+from poe2brain.pob.local_sync import build_input_file
 
 _POBBIN_URL_RE = re.compile(
     r"^https?://(?:www\.)?pobb\.in/(?:u/[^/]+/)?([A-Za-z0-9_-]+)(?:/raw)?/?$"
@@ -279,6 +280,7 @@ class PassiveNodeUpgrade(Poe2Model):
 class LiveUpgradeCandidate(Poe2Model):
     rank: int
     listing: TradeListing
+    trade_url: str
     upgrade_diff: ItemUpgradeDiff
     raw_full_dps_delta: float | None = None
     raw_total_ehp_delta: float | None = None
@@ -626,10 +628,10 @@ def _to_item_upgrade_diff(
     delta = raw.get("delta") or {}
     pct = raw.get("pctChange") or {}
 
-    full_before = float(before.get("FullDPS") or before.get("EffectiveDPS") or 0.0)
-    full_after = float(after.get("FullDPS") or after.get("EffectiveDPS") or 0.0)
+    full_before = float(before["EffectiveDPS"])
+    full_after = float(after["EffectiveDPS"])
     full_delta = full_after - full_before
-    full_pct = float(pct.get("FullDPS") or pct.get("EffectiveDPS") or 0.0)
+    full_pct = float(pct["EffectiveDPS"])
 
     ehp_delta = float(delta.get("TotalEHP") or 0.0)
     dps_per_ex: float | None = None
@@ -735,20 +737,19 @@ def _synthesize_topoff_pob_item_text(
     equipment_slot: str,
     base_type: str,
     corrupted: bool,
-    resolve_price_fn: Any,
-) -> tuple[str, list[str], float]:
+) -> tuple[str, list[str], dict[str, int]]:
     """Virtually top off an uncorrupted (or empty-socket corrupted) PoB2 item with
     `Quality: 20` and `Greater Iron Rune` sockets so raw market listings compete fairly
     against pre-qualitied/pre-socketed listings.
     """
     if not pob_text.strip():
-        return pob_text, [], 0.0
+        return pob_text, [], {}
 
     max_sockets, qual_currency, rune_mod_line = _classify_topoff_slot_profile(
         equipment_slot, base_type
     )
     if max_sockets == 0 and qual_currency is None:
-        return pob_text, [], 0.0
+        return pob_text, [], {}
 
     lines = pob_text.splitlines()
     cur_quality = 0
@@ -782,7 +783,7 @@ def _synthesize_topoff_pob_item_text(
 
     existing_filled_runes = max(len(rune_spec_indices), rune_mod_count)
     applied: list[str] = []
-    total_cost_ex = 0.0
+    materials: dict[str, int] = {}
     out_lines = list(lines)
 
     header_insert_idx = (
@@ -803,7 +804,7 @@ def _synthesize_topoff_pob_item_text(
             rune_spec_indices = [
                 ri + 1 if ri >= header_insert_idx - 1 else ri for ri in rune_spec_indices
             ]
-        total_cost_ex += float(resolve_price_fn(qual_currency, float(qual_needed)))
+        materials[qual_currency] = qual_needed
         applied.append(f"Quality {cur_quality}% -> 20% ({qual_needed}x {qual_currency})")
 
     target_sockets = cur_sockets if corrupted else max(cur_sockets, max_sockets)
@@ -811,7 +812,7 @@ def _synthesize_topoff_pob_item_text(
     empty_rune_slots = max(0, target_sockets - existing_filled_runes) if rune_mod_line else 0
 
     if artificers_needed > 0:
-        total_cost_ex += float(resolve_price_fn("Artificer's Orb", float(artificers_needed)))
+        materials["Artificer's Orb"] = artificers_needed
         applied.append(f"+{artificers_needed}x Artificer's Orb")
 
     if empty_rune_slots > 0 and rune_mod_line:
@@ -837,13 +838,10 @@ def _synthesize_topoff_pob_item_text(
                 out_lines.insert(rune_insert_at, "Rune: Greater Iron Rune")
                 rune_insert_at += 1
 
-        total_cost_ex += float(resolve_price_fn("Greater Iron Rune", float(empty_rune_slots)))
+        materials["Greater Iron Rune"] = empty_rune_slots
         applied.append(f"+{empty_rune_slots}x Greater Iron Rune ({rune_mod_line})")
 
-    if not applied:
-        return pob_text, [], 0.0
-
-    return "\n".join(out_lines), applied, round(total_cost_ex, 2)
+    return "\n".join(out_lines), applied, materials
 
 
 def _rewrite_item_runes(raw_text: str, keep_locked: Sequence[str], new_runes: Sequence[str]) -> str:
@@ -920,33 +918,6 @@ def _edit_pob_item_text(
             lines.append(cleaned)
 
     return "\n".join(lines)
-
-
-def _fallback_fetch_entry_to_pob2_text(entry: Mapping[str, Any]) -> str:
-    """Lazy-imports canonical trade2_fetch_to_pob2_text, with minimal inline fallback."""
-    try:
-        from poe2brain.trade.item_parser import trade2_fetch_to_pob2_text
-
-        return trade2_fetch_to_pob2_text(dict(entry))
-    except Exception:
-        item = entry.get("item") or {}
-        rarity = str(item.get("rarity") or "Rare").upper()
-        name = str(item.get("name") or "").strip()
-        base_type = str(item.get("baseType") or item.get("typeLine") or "Attuned Wand").strip()
-        lines = [f"Rarity: {rarity}"]
-        if name:
-            lines.append(name)
-        lines.append(base_type)
-        lines.append("Implicits: 0")
-        for group_key in ("implicitMods", "runeMods", "fracturedMods", "explicitMods"):
-            for mod in item.get(group_key) or []:
-                desc = mod.get("description") if isinstance(mod, Mapping) else str(mod)
-                if desc:
-                    cleaned = re.sub(
-                        r"\[([^\]|]+)\|?([^\]]*)\]", lambda m: m.group(2) or m.group(1), str(desc)
-                    )
-                    lines.append(cleaned)
-        return "\n".join(lines)
 
 
 def _evaluate_hc_rip_risks(
@@ -1261,8 +1232,13 @@ class BuildService:
         self.bridge = bridge if bridge is not None else get_default_pob2_bridge()
         self._owns_http = http_client is None
         self.http_client = http_client or Poe2HttpClient()
-        self._trade_client = trade_client
-        self._economy_service = economy_service
+        from poe2brain.trade.economy import EconomyService
+        from poe2brain.trade.trade2_client import Trade2Client
+
+        self._economy_service = economy_service or EconomyService(client=self.http_client)
+        self._trade_client = trade_client or Trade2Client(
+            client=self.http_client, economy=self._economy_service
+        )
 
     def close(self) -> None:
         if self._owns_bridge:
@@ -1422,14 +1398,7 @@ class BuildService:
             elif raw_str.lower().startswith(("https://", "http://")):
                 text, char_name = self._fetch_remote_poe2_build_xml(raw_str)
                 inferred_name = inferred_name or char_name
-            elif (
-                len(raw_str) < 512
-                and "\n" not in raw_str
-                and not raw_str.startswith("<")
-                and not raw_str.startswith("{")
-                and Path(raw_str).expanduser().is_file()
-            ):
-                p = Path(raw_str).expanduser()
+            elif (p := build_input_file(raw_str)) is not None:
                 text = p.read_text(encoding="utf-8")
                 inferred_name = inferred_name or p.stem
             else:
@@ -2523,6 +2492,13 @@ class BuildService:
     # 7. Slot Marginal Stat Weights & Live Closed-Loop Upgrade Finder
     # ------------------------------------------------------------------
 
+    def slot_resistance_floors(self, target_slot: str, *, build_slot: str) -> dict[str, int]:
+        """Resistance needed from a replacement to preserve this build's effective resistances."""
+        floors = self.bridge.call(
+            "slot_resistance_floors", {"slot": build_slot, "targetSlot": target_slot}
+        )
+        return {element: amount for element, amount in floors.items() if amount > 0}
+
     def compute_slot_trade_weights(
         self,
         slot_name: str,
@@ -2535,7 +2511,9 @@ class BuildService:
         min_rune_sockets: int = 0,
         top_n: int = 35,
     ) -> SlotStatWeights:
-        del league  # Reserved for economy-adjusted filters if needed
+        from poe2brain.trade.stat_matcher import validate_trade_budget
+
+        validate_trade_budget(max_price_exalted)
         if metric == "FullDPS":
             stat_weights = [{"stat": "FullDPS", "weightMult": 1.0}]
         elif metric == "TotalEHP":
@@ -2558,13 +2536,10 @@ class BuildService:
             "sockets": min_rune_sockets,
             "topN": top_n,
         }
-        if max_price_exalted is not None and max_price_exalted > 0:
+        if max_price_exalted is not None:
             params["maxPrice"] = max_price_exalted
 
         res = self.bridge.call("slot_stat_weights", params)
-        base_summary = self.get_stats(slot=build_slot)
-        base_dps = max(base_summary.full_dps, base_summary.total_dps, 1.0)
-        base_ehp = max(base_summary.total_ehp, 1.0)
 
         entries: list[StatWeightEntry] = []
         count_filters: list[dict[str, Any]] = []
@@ -2572,17 +2547,16 @@ class BuildService:
         for w in raw_weights:
             wt = float(w.get("weight") or 0.0)
             mean_diff = float(w.get("meanStatDiff") or 0.0)
-            # PoB2 TradeQueryGenerator scales ratio by 1000: weight = (delta_ratio * 1000) / value
-            dps_unit = (wt / 1000.0) * base_dps if metric in ("FullDPS", "balanced") else 0.0
-            ehp_unit = (wt / 1000.0) * base_ehp if metric in ("TotalEHP", "balanced") else 0.0
             stat_id = str(w["tradeModId"])
             entries.append(
                 StatWeightEntry(
                     stat_id=stat_id,
                     stat_label=str(w.get("text") or stat_id),
                     weight=round(wt, 4),
-                    dps_per_unit=round(dps_unit, 3),
-                    ehp_per_unit=round(ehp_unit, 3),
+                    roll_min=w.get("rollMin"),
+                    roll_max=w.get("rollMax"),
+                    dps_per_unit=round(w["dpsPerUnit"], 3),
+                    ehp_per_unit=round(w["ehpPerUnit"], 3),
                 )
             )
             if wt > 0 and len(count_filters) < 8:
@@ -2607,11 +2581,7 @@ class BuildService:
             if k in ("type_filters", "trade_filters", "equipment_filters", "req_filters")
         }
         min_count = 3 if len(count_filters) >= 5 else (2 if len(count_filters) >= 2 else 1)
-        sort_spec = (
-            {"price": "desc"}
-            if (max_price_exalted is not None and max_price_exalted > 0)
-            else {"price": "asc"}
-        )
+        sort_spec = {"price": "desc" if max_price_exalted is not None else "asc"}
         unauth_trade2_payload: dict[str, Any] = (
             {
                 "query": {
@@ -2641,187 +2611,18 @@ class BuildService:
         return SlotStatWeights(
             equipment_slot=slot_name,
             objective=metric,
+            equipped_physical_dps=res.get("equippedPhysicalDps"),
             weights=entries,
             trade2_weighted_filter=unauth_trade2_payload,
         )
 
-    def _resolve_currency_to_exalted(self, currency: str, amount: float, league: str) -> float:
-        cur = currency.strip().lower()
-        if cur in ("exalted", "exalt", "ex", "exalted-orb"):
-            return amount
-        econ = self._economy_service
-        if econ is None:
-            try:
-                from poe2brain.trade.economy import EconomyService
-
-                self._economy_service = EconomyService(client=self.http_client)
-                econ = self._economy_service
-            except Exception:
-                econ = None
-        if econ is not None:
-            try:
-                rates = econ.get_reference_rates(league)
-                div_ex = float(getattr(rates, "divine_in_exalted", 450.0) or 450.0)
-                chaos_ex = float(getattr(rates, "chaos_in_exalted", 35.0) or 35.0)
-                if cur in ("divine", "div", "divine-orb"):
-                    return amount * div_ex
-                if cur in ("chaos", "c", "chaos-orb"):
-                    return amount * chaos_ex
-                quote = econ.get_price(cur, league)
-                if quote is not None and getattr(quote, "exalted", None):
-                    return amount * float(quote.exalted)
-            except Exception:
-                pass
-        # Conservative fallback ratios if offline
-        fallback = {
-            "divine": 450.0,
-            "chaos": 35.0,
-            "regal": 0.25,
-            "vaal": 1.0,
-            "alch": 0.5,
-            "armourer's scrap": 0.05,
-            "blacksmith's whetstone": 0.08,
-            "artificer's orb": 0.5,
-            "greater iron rune": 0.5,
-        }
-        return amount * fallback.get(cur, 1.0)
-
-    def _execute_trade2_weighted_search(
-        self,
-        *,
-        league: str,
-        payload: dict[str, Any],
-        limit: int,
-    ) -> tuple[str | None, str | None, int, list[TradeListing]]:
-        # 1. Use injected or lazy Trade2Client if available and compatible
-        tclient = self._trade_client
-        if tclient is None:
-            try:
-                from poe2brain.trade.trade2_client import Trade2Client
-
-                self._trade_client = Trade2Client(client=self.http_client)
-                tclient = self._trade_client
-            except Exception:
-                tclient = None
-
-        if tclient is not None:
-            for method_name in ("search_and_fetch", "price_check_query", "search_items"):
-                fn = getattr(tclient, method_name, None)
-                if callable(fn):
-                    try:
-                        res = fn(payload, league=league, limit=limit)
-                    except TypeError:
-                        try:
-                            res = fn(league, payload, limit=limit)
-                        except TypeError:
-                            continue
-                    if hasattr(res, "listings"):
-                        listings = list(res.listings)
-                        for lst in listings:
-                            if not lst.pob_item_text and getattr(lst, "raw_entry", None):
-                                lst.pob_item_text = _fallback_fetch_entry_to_pob2_text(
-                                    lst.raw_entry
-                                )
-                        return (
-                            getattr(res, "query_id", None),
-                            getattr(res, "trade_url", None),
-                            int(getattr(res, "total_matches", len(listings)) or 0),
-                            listings[:limit],
-                        )
-
-        # 2. Direct official GGG Trade2 search + batched fetch via shared Poe2HttpClient
-        encoded_league = url_quote(league, safe="")
-        search_url = f"{GGG_TRADE2_BASE_URL}/search/poe2/{encoded_league}"
-        search_resp = self.http_client.post_json(search_url, json_body=payload)
-        query_id = str(search_resp.get("id") or "") or None
-        total_matches = int(search_resp.get("total") or 0)
-        result_ids = [str(rid) for rid in (search_resp.get("result") or [])]
-        trade_url = f"{GGG_TRADE2_WEB_BASE_URL}/{encoded_league}/{query_id}" if query_id else None
-        if not result_ids:
-            return query_id, trade_url, total_matches, []
-
-        # Fetch up to 2x limit (capped at 20 = 2 chunks) so account deduplication leaves `limit`
-        target_ids = result_ids[: min(len(result_ids), max(limit * 2, 10), 20)]
-        raw_entries: list[dict[str, Any]] = []
-        for offset in range(0, len(target_ids), 10):
-            chunk = target_ids[offset : offset + 10]
-            fetch_url = f"{GGG_TRADE2_BASE_URL}/fetch/{','.join(chunk)}"
-            params = {"realm": "poe2"}
-            if query_id:
-                params["query"] = query_id
-            fetch_resp = self.http_client.get_json(fetch_url, params=params)
-            for row in fetch_resp.get("result") or []:
-                if isinstance(row, dict):
-                    raw_entries.append(row)
-
-        seen_accounts: set[str] = set()
-        listings: list[TradeListing] = []
-        for entry in raw_entries:
-            listing_info = entry.get("listing") or {}
-            item_info = entry.get("item") or {}
-            acct_info = listing_info.get("account") or {}
-            acct_name = str(acct_info.get("name") or "unknown")
-            if acct_name in seen_accounts:
-                continue
-            seen_accounts.add(acct_name)
-
-            price_info = listing_info.get("price") or {}
-            p_amount = float(price_info.get("amount") or 0.0)
-            p_curr = str(price_info.get("currency") or "exalted")
-            p_exalted = (
-                self._resolve_currency_to_exalted(p_curr, p_amount, league) if p_amount > 0 else 0.0
-            )
-            fee_raw = listing_info.get("fee")
-            fee_int = int(fee_raw) if isinstance(fee_raw, (int, float)) else None
-            whisper = listing_info.get("whisper")
-            sale_type = (
-                SaleType.SECURABLE
-                if fee_int is not None
-                else (SaleType.WHISPER if whisper else SaleType.UNKNOWN)
-            )
-            pob_text = _fallback_fetch_entry_to_pob2_text(entry)
-
-            mod_lines: list[str] = []
-            for mgroup in ("implicitMods", "runeMods", "fracturedMods", "explicitMods"):
-                for m in item_info.get(mgroup) or []:
-                    desc = m.get("description") if isinstance(m, Mapping) else str(m)
-                    if desc:
-                        mod_lines.append(
-                            re.sub(
-                                r"\[([^\]|]+)\|?([^\]]*)\]",
-                                lambda match: match.group(2) or match.group(1),
-                                str(desc),
-                            )
-                        )
-
-            listings.append(
-                TradeListing(
-                    listing_id=str(entry.get("id") or ""),
-                    item_name=str(item_info.get("name") or "") or None,
-                    base_type=str(
-                        item_info.get("baseType") or item_info.get("typeLine") or "Unknown"
-                    ),
-                    item_level=(
-                        int(item_info["ilvl"]) if isinstance(item_info.get("ilvl"), int) else None
-                    ),
-                    corrupted=bool(item_info.get("corrupted")),
-                    price_amount=p_amount,
-                    price_currency=p_curr,
-                    price_exalted=round(p_exalted, 2),
-                    sale_type=sale_type,
-                    fee=fee_int,
-                    whisper=str(whisper) if whisper else None,
-                    account_name=acct_name,
-                    online=acct_info.get("online") is not None,
-                    indexed_at=str(listing_info.get("indexed") or "") or None,
-                    pob_item_text=pob_text,
-                    mod_lines=mod_lines,
-                )
-            )
-            if len(listings) >= limit:
-                break
-
-        return query_id, trade_url, total_matches, listings
+    def _resolve_currency_to_exalted(
+        self, currency: str, amount: float, league: str
+    ) -> float | None:
+        try:
+            return self._economy_service.convert_to_exalted(amount, currency, league=league)
+        except (httpx.HTTPError, OSError):
+            return None
 
     def find_live_slot_upgrades(
         self,
@@ -2832,12 +2633,19 @@ class BuildService:
         league: str = DEFAULT_LEAGUE,
         max_price_exalted: float | None = None,
         min_spirit: int = 0,
+        stat_filters: Sequence[str] | None = None,
         securable_only: bool = True,
         min_rune_sockets: int = 0,
         candidate_limit: int = 10,
         sort_by_value: bool = False,
         normalize_craft_topoff: bool = True,
     ) -> LiveSlotUpgradeReport:
+        from poe2brain.trade.trade2_client import TRADE2_MAX_FETCH_BATCH
+        from poe2brain.trade.upgrade_queries import (
+            search_upgrade_listings,
+            targeted_upgrade_queries,
+        )
+
         slot_weights = self.compute_slot_trade_weights(
             slot_name,
             build_slot=build_slot,
@@ -2847,49 +2655,61 @@ class BuildService:
             securable_only=securable_only,
             min_rune_sockets=min_rune_sockets,
         )
-        payload = dict(slot_weights.trade2_weighted_filter)
+        payload = slot_weights.trade2_weighted_filter
         if not payload or not payload.get("query"):
             raise Pob2BridgeError(
                 f"PoB2 could not generate a weighted trade2 query for slot {slot_name!r}"
             )
 
-        if min_spirit > 0:
-            from poe2brain.trade.stat_matcher import resolve_natural_stat, resolve_slot_or_category
+        level = self.get_stats(build_slot).level
+        filters = payload["query"]["filters"]
+        filters.setdefault("req_filters", {"filters": {}})["filters"]["lvl"] = {"max": level}
+        required_stats = []
+        if min_spirit > 0 or stat_filters:
+            from poe2brain.trade.stat_matcher import build_natural_trade_query
 
-            query_block = dict(payload.get("query") or {})
-            cat = resolve_slot_or_category(slot_name) or ""
-            if cat == "weapon.sceptre":
-                filters_block = dict(query_block.get("filters") or {})
-                eq_block = dict(filters_block.get("equipment_filters") or {})
-                eq_filters = dict(eq_block.get("filters") or {})
-                eq_filters["spirit"] = {"min": min_spirit}
-                eq_block["filters"] = eq_filters
-                filters_block["equipment_filters"] = eq_block
-                query_block["filters"] = filters_block
-            else:
-                spirit_cands = resolve_natural_stat(
-                    "spirit", category=cat or "accessory.amulet", limit=1
-                )
-                if spirit_cands and spirit_cands[0].trade_ids:
-                    stats_list = list(query_block.get("stats") or [])
-                    stats_list.append(
-                        {
-                            "type": "count",
-                            "value": {"min": 1},
-                            "filters": [
-                                {"id": tid, "value": {"min": min_spirit}}
-                                for tid in spirit_cands[0].trade_ids
-                            ],
-                        }
-                    )
-                    query_block["stats"] = stats_list
-            payload["query"] = query_block
+            category = filters["type_filters"]["filters"]["category"]["option"]
+            required = build_natural_trade_query(
+                category=category,
+                stat_constraints=stat_filters,
+                min_spirit_prop=min_spirit or None,
+            )["query"]
+            required_stats = [group for group in required["stats"] if group["filters"]]
+            properties = required["filters"].get("equipment_filters")
+            if properties:
+                equipment = filters.setdefault("equipment_filters", {"filters": {}})
+                equipment["filters"].update(properties["filters"])
+        queries = [("broad", payload), *targeted_upgrade_queries(slot_weights)]
+        if required_stats:
+            constrained = []
+            for strategy, body in queries:
+                query = body["query"]
+                if len(query["stats"]) + len(required_stats) > 3:
+                    # The public market accepts three stat groups. Keep all user requirements.
+                    if strategy != "broad":
+                        continue
+                    query["stats"] = []
+                query["stats"].extend(required_stats)
+                constrained.append((strategy, body))
+            queries = constrained
 
-        query_id, trade_url, total_matches, listings = self._execute_trade2_weighted_search(
+        pages, url_by_id, fetched, _ = search_upgrade_listings(
+            self._trade_client,
+            queries,
             league=league,
-            payload=payload,
-            limit=candidate_limit,
+            securable_only=securable_only,
+            fetch_limit=max(TRADE2_MAX_FETCH_BATCH, candidate_limit),
         )
+        market = pages[0][2]
+        listings = [
+            item
+            for item in fetched
+            if item.listing_id in url_by_id
+            and item.price_exalted > 0
+            and (not securable_only or item.is_instant_buyout)
+            and (max_price_exalted is None or item.price_exalted <= max_price_exalted)
+            and (item.required_level is None or item.required_level <= level)
+        ]
         if not listings:
             return LiveSlotUpgradeReport(
                 league=league,
@@ -2899,9 +2719,9 @@ class BuildService:
                 max_price_exalted=max_price_exalted,
                 securable_only=securable_only,
                 normalize_craft_topoff=normalize_craft_topoff,
-                query_id=query_id,
-                trade_url=trade_url,
-                total_market_matches=total_matches,
+                query_id=market.id,
+                trade_url=market.trade_url,
+                total_market_matches=market.total,
                 slot_weights=slot_weights,
                 candidates=[],
             )
@@ -2909,13 +2729,8 @@ class BuildService:
         batch_inputs: list[dict[str, Any]] = []
         listings_by_id: dict[str, TradeListing] = {}
         topoff_meta_by_id: dict[str, tuple[str, list[str], float]] = {}
+        topoff_warnings: dict[str, str] = {}
         unit_price_cache: dict[str, float | None] = {}
-
-        def _cached_price(cur: str, amt: float) -> float | None:
-            if cur not in unit_price_cache:
-                unit_price_cache[cur] = self._resolve_currency_to_exalted(cur, 1.0, league)
-            unit = unit_price_cache[cur]
-            return unit * amt if unit is not None else None
 
         for idx, lst in enumerate(listings, start=1):
             lid = lst.listing_id or f"cand_{idx}"
@@ -2930,24 +2745,37 @@ class BuildService:
                     "itemText": raw_txt,
                 }
             )
-            if normalize_craft_topoff:
-                top_txt, top_applied, top_cost = _synthesize_topoff_pob_item_text(
-                    raw_txt,
-                    equipment_slot=slot_name,
-                    base_type=lst.base_type,
-                    corrupted=lst.corrupted,
-                    resolve_price_fn=_cached_price,
-                )
-                if top_applied and top_txt != raw_txt:
-                    topoff_meta_by_id[lid] = (top_txt, top_applied, top_cost)
-                    batch_inputs.append(
-                        {
-                            "id": f"__topoff__{lid}",
-                            "label": f"{cand_label} (20% Qual + Runes)",
-                            "targetSlot": slot_name,
-                            "itemText": top_txt,
-                        }
+            if not normalize_craft_topoff:
+                continue
+            top_txt, top_applied, materials = _synthesize_topoff_pob_item_text(
+                raw_txt,
+                equipment_slot=slot_name,
+                base_type=lst.base_type,
+                corrupted=lst.corrupted,
+            )
+            if not materials:
+                continue
+            total_cost = 0.0
+            for currency, amount in materials.items():
+                if currency not in unit_price_cache:
+                    unit_price_cache[currency] = self._resolve_currency_to_exalted(
+                        currency, 1.0, league
                     )
+                unit_price = unit_price_cache[currency]
+                if unit_price is None:
+                    topoff_warnings[lid] = f"Top-off skipped: No market quote for {currency}."
+                    break
+                total_cost += unit_price * amount
+            else:
+                topoff_meta_by_id[lid] = (top_txt, top_applied, total_cost)
+                batch_inputs.append(
+                    {
+                        "id": f"__topoff__{lid}",
+                        "label": f"{cand_label} (20% Qual + Runes)",
+                        "targetSlot": slot_name,
+                        "itemText": top_txt,
+                    }
+                )
 
         raw_batch = self.bridge.call(
             "diff_items_batch",
@@ -2958,80 +2786,49 @@ class BuildService:
             if isinstance(raw_res, Mapping) and raw_res.get("ok") and raw_res.get("id"):
                 results_by_id[str(raw_res["id"])] = raw_res
 
+        def objective_gain(diff: ItemUpgradeDiff) -> float:
+            if metric == "TotalEHP":
+                return diff.total_ehp_delta
+            if metric == "balanced":
+                return diff.full_dps_pct + 0.6 * diff.total_ehp_pct
+            return diff.full_dps_delta
+
         scored: list[tuple[float, LiveUpgradeCandidate]] = []
         for lid, lst in listings_by_id.items():
             raw_res = results_by_id.get(lid)
             if raw_res is None:
                 continue
-            raw_delta_block = raw_res.get("delta") or {}
-            raw_dps_delta = float(raw_delta_block.get("FullDPS") or 0.0)
-            raw_ehp_delta = float(raw_delta_block.get("TotalEHP") or 0.0)
-
-            base_price_ex = lst.price_exalted if lst.price_exalted > 0 else None
+            base_price = lst.price_exalted
+            raw_diff = _to_item_upgrade_diff(
+                raw_res, item_text=lst.pob_item_text, price_exalted=base_price
+            )
+            diff_model = raw_diff
+            raw_gain = objective_gain(raw_diff)
+            score = raw_gain / base_price if sort_by_value else raw_gain
+            effective_price_ex = base_price
             chosen_res = raw_res
-            chosen_text = lst.pob_item_text
             top_applied: list[str] = []
             top_cost = 0.0
-            if lid in topoff_meta_by_id and f"__topoff__{lid}" in results_by_id:
-                top_res = results_by_id[f"__topoff__{lid}"]
-                top_txt, cand_applied, cand_cost = topoff_meta_by_id[lid]
-                within_budget = (
-                    max_price_exalted is None
-                    or base_price_ex is None
-                    or (base_price_ex + cand_cost) <= max_price_exalted
-                )
-                top_delta_block = top_res.get("delta") or {}
-                top_dps_delta = float(top_delta_block.get("FullDPS") or 0.0)
-                top_ehp_delta = float(top_delta_block.get("TotalEHP") or 0.0)
-                adopt_topoff = within_budget and (
-                    top_dps_delta > raw_dps_delta + 1e-6 or top_ehp_delta > raw_ehp_delta + 1e-6
-                )
-                if adopt_topoff and sort_by_value and base_price_ex is not None:
-                    all_in_ex = base_price_ex + cand_cost
-                    if metric == "TotalEHP":
-                        adopt_topoff = (top_ehp_delta / all_in_ex) >= (
-                            raw_ehp_delta / base_price_ex
-                        )
-                    else:
-                        adopt_topoff = (top_dps_delta / all_in_ex) >= (
-                            raw_dps_delta / base_price_ex
-                        )
-                if adopt_topoff:
-                    chosen_res = top_res
-                    chosen_text = top_txt
-                    top_applied = cand_applied
-                    top_cost = cand_cost
-
-            effective_price_ex = (
-                round(base_price_ex + top_cost, 2)
-                if base_price_ex is not None and base_price_ex > 0
-                else None
-            )
-            diff_model = _to_item_upgrade_diff(
-                chosen_res,
-                item_text=chosen_text,
-                price_exalted=effective_price_ex,
-            )
-            ehp_per_ex = (
-                round(diff_model.total_ehp_delta / effective_price_ex, 4)
-                if effective_price_ex is not None and effective_price_ex > 0
-                else None
-            )
+            top_res = results_by_id.get(f"__topoff__{lid}")
+            if top_res is not None:
+                top_txt, materials, material_cost = topoff_meta_by_id[lid]
+                all_in = round(base_price + material_cost, 4)
+                if max_price_exalted is None or all_in <= max_price_exalted:
+                    top_diff = _to_item_upgrade_diff(
+                        top_res, item_text=top_txt, price_exalted=all_in
+                    )
+                    top_gain = objective_gain(top_diff)
+                    top_score = top_gain / all_in if sort_by_value else top_gain
+                    if top_gain > raw_gain and top_score > score:
+                        diff_model = top_diff
+                        chosen_res = top_res
+                        score = top_score
+                        effective_price_ex = all_in
+                        top_applied = materials
+                        top_cost = material_cost
             warns = [str(w) for w in (chosen_res.get("warnings") or [])]
-
-            if sort_by_value:
-                if metric == "TotalEHP" and ehp_per_ex is not None:
-                    score = ehp_per_ex
-                elif diff_model.dps_per_exalted is not None:
-                    score = diff_model.dps_per_exalted
-                else:
-                    score = diff_model.full_dps_delta
-            elif metric == "TotalEHP":
-                score = diff_model.total_ehp_pct
-            elif metric == "balanced":
-                score = diff_model.full_dps_pct + 0.6 * diff_model.total_ehp_pct
-            else:
-                score = diff_model.full_dps_delta
+            if lid in topoff_warnings:
+                warns.append(topoff_warnings[lid])
 
             scored.append(
                 (
@@ -3039,23 +2836,31 @@ class BuildService:
                     LiveUpgradeCandidate(
                         rank=0,
                         listing=lst,
+                        trade_url=url_by_id[lid],
                         upgrade_diff=diff_model,
-                        raw_full_dps_delta=round(raw_dps_delta, 2),
-                        raw_total_ehp_delta=round(raw_ehp_delta, 2),
+                        raw_full_dps_delta=round(raw_diff.full_dps_delta, 2),
+                        raw_total_ehp_delta=round(raw_diff.total_ehp_delta, 2),
                         top_off_applied=top_applied,
                         top_off_cost_exalted=top_cost,
                         effective_total_cost_exalted=effective_price_ex,
                         dps_gain_per_exalted=diff_model.dps_per_exalted,
-                        ehp_gain_per_exalted=ehp_per_ex,
+                        ehp_gain_per_exalted=diff_model.ehp_per_exalted,
                         warnings=warns,
                     ),
                 )
             )
 
-        scored.sort(key=lambda pair: pair[0], reverse=True)
+        secondary = "full_dps_delta" if metric == "TotalEHP" else "total_ehp_delta"
+        scored.sort(
+            key=lambda pair: (
+                -pair[0],
+                pair[1].effective_total_cost_exalted,
+                -getattr(pair[1].upgrade_diff, secondary),
+            )
+        )
         ranked_candidates: list[LiveUpgradeCandidate] = []
-        for rank_idx, (_, cand) in enumerate(scored, start=1):
-            cand.rank = rank_idx
+        for rank, (_, cand) in enumerate(scored[:candidate_limit], start=1):
+            cand.rank = rank
             ranked_candidates.append(cand)
 
         return LiveSlotUpgradeReport(
@@ -3066,9 +2871,9 @@ class BuildService:
             max_price_exalted=max_price_exalted,
             securable_only=securable_only,
             normalize_craft_topoff=normalize_craft_topoff,
-            query_id=query_id,
-            trade_url=trade_url,
-            total_market_matches=total_matches,
+            query_id=market.id,
+            trade_url=market.trade_url,
+            total_market_matches=market.total,
             slot_weights=slot_weights,
             candidates=ranked_candidates,
         )
