@@ -20,7 +20,7 @@
   <a href="README.md">English</a> ·
   <a href="README_ZH.md"><strong>简体中文</strong></a> ·
   <a href="docs/zh/CN_FREE_SETUP.md"><strong>国内免代理一键装 &amp; 零 JSON 接入</strong></a> ·
-  <a href="docs/zh/QUICKSTART_WINDOWS.md"><strong>Windows 零编译保姆教程</strong></a> ·
+  <a href="https://cn.poe2brain.clifan.com/windows.html"><strong>Windows 中文安装教程（国内站）</strong></a> ·
   <a href="docs/zh/AGENT_SETUP.md"><strong>AI 客户端接入 &amp; 提示词</strong></a> ·
   <a href="docs/zh/PLAYBOOKS.md"><strong>六大实战工作流手册</strong></a>
 </p>

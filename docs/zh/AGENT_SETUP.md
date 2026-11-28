@@ -14,7 +14,7 @@
 > uv run poe2 setup-mcp --client trae --profile core
 > uv run poe2 setup-mcp --client cursor
 > ```
-> 详细国内免费方案（Trae 国内版 / Cherry Studio + 硅基流动/DeepSeek）见 **[国内免代理一键装 & 零 JSON 接入指南](CN_FREE_SETUP.md)**。
+> Windows 玩家可以照着[国内站的客户端接入步骤](https://cn.poe2brain.clifan.com/windows.html#clients)操作。模型用量按所选服务商或客户端套餐计费。
 
 > 手动配置注意：把下面路径里的 `/ABSOLUTE/PATH/TO/poe2brain`（或 Windows 的 `C:/dev/poe2brain`，**推荐用正斜杠 `/`**）换成你电脑上的实际目录。
 

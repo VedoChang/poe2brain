@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from poe2brain.knowledge.build_names import canonical_chinese_names
+
 _CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 
 # Longest-match-first bilingual terms covering PoE2 0.5.5 classes, ascendancies,
@@ -315,10 +317,33 @@ def contains_cjk(text: str) -> bool:
     return bool(_CJK_RE.search(text))
 
 
+class SocketedItemTextRequired(ValueError):
+    def __init__(self, name: str, count: int) -> None:
+        self.item_name = name
+        self.socket_count = count
+        super().__init__(
+            f"已记下「{name}」和 {count} 孔。请在游戏里对物品按 Ctrl+C，把完整物品文字贴过来。"
+        )
+
+
+def require_text_for_socket_query(query: str) -> None:
+    """Preserve the socket constraint when the player's nickname has no verified item identity."""
+    count = r"(?P<count>[1-6一二三四五六])\s*孔"
+    name = r"(?P<name>音叉)"
+    query = query.strip()
+    match = re.fullmatch(count + r"\s*" + name, query) or re.fullmatch(name + r"\s*" + count, query)
+    if match:
+        number = match["count"].translate(str.maketrans("一二三四五六", "123456"))
+        raise SocketedItemTextRequired(match["name"], int(number))
+
+
 def translate_zh_query(text: str) -> str:
     """Translate Chinese PoE2 terms in a user query into canonical English terms."""
     if not text or not contains_cjk(text):
         return text
+    exact = canonical_chinese_names().get(text.strip())
+    if exact:
+        return exact
     out = text
     for zh, en in _SORTED_ZH_TERMS:
         if zh in out:

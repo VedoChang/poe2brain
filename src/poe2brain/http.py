@@ -21,6 +21,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
+from poe2brain.browser_handoff import check_browser_challenge
 from poe2brain.config import USER_AGENT, get_http_cache_dir
 
 RATE_LIMIT_SAFETY_BUFFER_SECONDS: float = 1.0
@@ -415,6 +416,7 @@ class Poe2HttpClient:
                 raise
             if is_ggg:
                 self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
+            check_browser_challenge(resp)
             if retry_on_429 and resp.status_code == 429 and attempt + 1 < attempts:
                 if not is_ggg:
                     wait_s = compute_rate_limit_delay(
@@ -459,6 +461,7 @@ class Poe2HttpClient:
                 raise
             if is_ggg:
                 self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
+            check_browser_challenge(resp)
             if retry_on_429 and resp.status_code == 429 and attempt + 1 < attempts:
                 if not is_ggg:
                     wait_s = compute_rate_limit_delay(
@@ -512,6 +515,7 @@ class Poe2HttpClient:
                     raise
                 if is_ggg:
                     self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
+                check_browser_challenge(resp)
                 if retry_on_429 and resp.status_code == 429 and attempt + 1 < attempts:
                     if not is_ggg:
                         wait_s = compute_rate_limit_delay(

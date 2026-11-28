@@ -1,6 +1,6 @@
-# 国内零卡壳安装 & 国产免费客户端（Cherry Studio / Trae + DeepSeek）零 JSON 接入指南
+# Windows 国内安装与 AI 客户端接入
 
-专门针对**国内网络环境**和**不想折腾命令行 / 付费 Claude 账号**的玩家整理：全程走国内高校/大厂开源镜像，自动生成配置，不用手改 JSON。
+按步骤在 PowerShell 安装工具，再接入 Cherry Studio 或 Trae。国内站也提供[从安装到第一次提问的分步指南](https://cn.poe2brain.clifan.com/windows.html)。
 
 ---
 
@@ -16,7 +16,7 @@ powershell -ExecutionPolicy ByPass -File .\scripts\install_cn.ps1
 
 ### 方式 2：全自动拉取 + 安装（走国内镜像站直连，无需 Git 也不卡 GitHub）
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://cn.poe2brain.clifan.com/install_cn.ps1 | iex"
+irm https://cn.poe2brain.clifan.com/install_cn.ps1 | iex
 ```
 *(国内代码与文档自动同步镜像：**[GitCode poe2brain](https://gitcode.com/lifan-builds/poe2brain)**；只想免安装先体验的话，直接浏览器打开国内直连轻量网页版 **[cn.poe2brain.clifan.com](https://cn.poe2brain.clifan.com/)**。)*
 
@@ -35,11 +35,13 @@ powershell -ExecutionPolicy ByPass -c "irm https://cn.poe2brain.clifan.com/insta
 
 ---
 
-## 二、国产免费客户端「零 JSON 接入」（两条零成本路线）
+## 二、选择 AI 客户端
 
-国产模型或免费额度（**DeepSeek-V3/R1、豆包、通义千问 Qwen、硅基流动免费额度**）上下文窗口比旗舰模型紧，建议接入时加上 **`--profile core`** —— 只暴露最常用的 **21 个核心工具**（覆盖机制查询、PoB2 去水审计/换辅助/配符文、引路石正则、市集查价/找提升/四倍仓分拣、做装算账、黑马 BD、从现有过滤器创建分支及校验），减少工具列表占用的上下文。
+在项目目录运行 `uv run poe2 status`。看到 `PoB2 runtime` 和 `Gamedata DB` 均为 `ready`，即可从下方选一个客户端。配置成功后由客户端启动 `poe2brain-mcp`。
 
-### 路线 A：Cherry Studio + DeepSeek / 硅基流动免费额度（最像微信/豆包聊天）
+poe2brain 免费，PoB2 在本机计算。聊天调用的模型 API 按服务商和账号额度计费。看到“余额不足”时，先查当前模型服务商的 API 额度。`--profile core` 会减少发给模型的工具描述。
+
+### 路线 A · Cherry Studio
 
 1. 下载安装免费开源客户端 **[Cherry Studio](https://www.cherry-ai.com/)**，在模型设置里填入你的 DeepSeek / 硅基流动 / 阿里云百炼 / 火山方舟 API Key。
 2. 在 `poe2brain` 目录运行一行命令（自动解析 `uv.exe` 绝对路径并复制到系统剪贴板，彻底避免 Windows 找不到 `uv` 报错）：
@@ -48,14 +50,16 @@ powershell -ExecutionPolicy ByPass -c "irm https://cn.poe2brain.clifan.com/insta
    ```
 3. 打开 **Cherry Studio → 设置 → MCP 服务器 → 添加服务器 → 从 JSON 导入**，按 `Ctrl+V` 粘贴并保存打开开关即可开问！
 
-### 路线 B：Trae 国内版（免费自带国产大模型，国内直连）
+### 路线 B · Trae 国内版
 
-1. 安装 **Trae 国内版**（国内直连下载，自带免费国产大模型）。
+1. 安装并打开一次 **Trae 国内版**，登录自己的模型账号或选择客户端提供的模型。
 2. 在 `poe2brain` 目录运行一行命令自动写入 Trae MCP 配置：
    ```powershell
    uv run poe2 setup-mcp --client trae --profile core
    ```
 3. 重启 Trae 即可直接用中文问它配装、算做装和调过滤器。
+
+在已接通的客户端里试问「用 poe2brain 查一下精魂怎么预留」。看到 poe2brain 的工具调用记录和查询结果，就可以开始问自己的角色。
 
 ### 其他客户端一键写入（Cursor / Claude Code / Codex）
 
@@ -73,13 +77,17 @@ uv run poe2 setup-mcp --client all --profile core --dry-run
 
 ---
 
+## 查角色或市集时遇到 Cloudflare 验证
+
+打开工具返回的网址，在浏览器里完成验证。查角色时，把原网页上的 PoB 导出码贴回对话或网页工作台。查装备时，把选中装备的复制文本和标价一起贴回对话。查通货时，贴两种通货的兑换比例和数量。
+
 ## 三、1.0 正式版一键更新 & 干净卸载
 
 ### 一行命令平滑升级（1.0 上线后用这句）
 ```powershell
 uv run poe2 update --cn --force-pob2
 ```
-自动完成 `git pull` + 国内源 `uv sync` + 刷新 PoB2 运行时，不用重装。
+Git 安装会先拉取新代码，再用国内源同步依赖并刷新 PoB2 运行时。ZIP 安装请先下载新版项目文件，再运行同一条命令。
 
 ### 彻底卸载（纯绿色，不写 Windows 注册表）
 ```powershell

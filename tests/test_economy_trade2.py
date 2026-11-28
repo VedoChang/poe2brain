@@ -1268,3 +1268,59 @@ def test_live_trade2_client_search_fetch_and_exchange(tmp_path: Path) -> None:
         exch = client.exchange("exalted", "divine", league=DEFAULT_LEAGUE)
         assert exch.id
         assert exch.total >= 0
+
+
+@pytest.mark.asyncio
+async def test_trade_challenge_preserves_search_and_plain_forbidden() -> None:
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    from poe2brain.browser_handoff import BrowserVerificationRequired
+
+    calls = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 3:
+            return httpx.Response(403, json={"error": "forbidden"})
+        return httpx.Response(429, headers={"cf-mitigated": "challenge"})
+
+    transport = httpx.MockTransport(upstream)
+    client = Poe2HttpClient(
+        sync_transport=transport, async_transport=transport, rate_limiter=GGGRateLimiter()
+    )
+    trade = Trade2Client(http_client=client)
+    try:
+        with pytest.raises(BrowserVerificationRequired) as sync_error:
+            trade.search({"type": "Amulet"}, league="HC Forbidden Rites")
+        page = urlsplit(sync_error.value.browser_url)
+        assert page.path == "/trade2/search/poe2/HC%20Forbidden%20Rites"
+        assert json.loads(parse_qs(page.query)["q"][0]) == json.loads(calls[0].content)
+        with pytest.raises(BrowserVerificationRequired) as async_error:
+            await trade.asearch({"type": "Amulet"}, league="HC Forbidden Rites")
+        assert async_error.value.browser_url == sync_error.value.browser_url
+        with pytest.raises(httpx.HTTPStatusError):
+            trade.search({})
+        assert len(calls) == 3
+    finally:
+        client.close()
+        await client.aclose()
+
+
+def test_price_check_challenge_opens_existing_trade_results() -> None:
+    from poe2brain.browser_handoff import BrowserVerificationRequired
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "result42", "total": 1, "result": ["item42"]})
+        return httpx.Response(403, headers={"cf-mitigated": "challenge"})
+
+    client = Poe2HttpClient(
+        sync_transport=httpx.MockTransport(upstream), rate_limiter=GGGRateLimiter()
+    )
+    try:
+        with pytest.raises(BrowserVerificationRequired) as error:
+            Trade2Client(http_client=client).price_check({"type": "Amulet"}, league="Standard")
+        assert error.value.browser_url == "https://www.pathofexile.com/trade2/search/poe2/Standard/result42"
+    finally:
+        client.close()

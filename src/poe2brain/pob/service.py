@@ -15,6 +15,7 @@ from urllib.parse import quote as url_quote
 import httpx
 from pydantic import Field
 
+from poe2brain.browser_handoff import check_browser_challenge
 from poe2brain.config import (
     DEFAULT_LEAGUE,
     GGG_TRADE2_WEB_BASE_URL,
@@ -386,36 +387,41 @@ def _detect_conditional_support_padding(
     return flags
 
 
-def _active_skill_names(skills_block: Mapping[str, Any] | None) -> tuple[str | None, list[str]]:
+def _active_skill_names(
+    skills_block: Mapping[str, Any] | None, calculated_group: int | None
+) -> tuple[str | None, str | None, list[str]]:
     if not isinstance(skills_block, Mapping):
-        return None, []
+        return None, None, []
     main_skill: str | None = None
+    source_skill: str | None = None
+    source_group = skills_block.get("sourceSocketGroup")
     names: list[str] = []
     for grp in skills_block.get("socketGroups") or []:
-        if not isinstance(grp, Mapping) or not grp.get("enabled", True):
+        if not isinstance(grp, Mapping):
             continue
         act_name = grp.get("mainActiveSkillName")
         if isinstance(act_name, str) and act_name:
-            if act_name not in names:
-                names.append(act_name)
-            if grp.get("isMainSkill"):
-                main_skill = act_name
+            group_names = [act_name]
         else:
-            for gem in grp.get("gems") or []:
-                if (
-                    isinstance(gem, Mapping)
-                    and gem.get("enabled", True)
-                    and not gem.get("isSupport")
-                    and isinstance(gem.get("name"), str)
-                ):
-                    gname = gem["name"]
-                    if gname not in names:
-                        names.append(gname)
-                    if grp.get("isMainSkill") and main_skill is None:
-                        main_skill = gname
-    if main_skill is None and names:
-        main_skill = names[0]
-    return main_skill, names
+            group_names = [
+                gem["name"]
+                for gem in grp.get("gems") or []
+                if isinstance(gem, Mapping)
+                and gem.get("enabled", True)
+                and not gem.get("isSupport")
+                and isinstance(gem.get("name"), str)
+            ]
+        if not group_names:
+            continue
+        if source_group is not None and grp.get("index") == source_group:
+            source_skill = group_names[0]
+        if grp.get("enabled", True):
+            for name in group_names:
+                if name not in names:
+                    names.append(name)
+            if grp.get("index") == calculated_group:
+                main_skill = group_names[0]
+    return main_skill, source_skill, names
 
 
 def _parse_int_stat(val: Any, default: int = 0) -> int:
@@ -438,7 +444,9 @@ def _to_build_stats(
     skills: Mapping[str, Any] | None = None,
     tree: Mapping[str, Any] | None = None,
 ) -> BuildStats:
-    main_skill, active_skills = _active_skill_names(skills)
+    main_skill, source_skill, active_skills = _active_skill_names(
+        skills, stats_dict.get("CalculatedSkillGroup")
+    )
     alloc_count = 0
     if isinstance(tree, Mapping) and isinstance(tree.get("allocatedCount"), int):
         alloc_count = int(tree["allocatedCount"])
@@ -446,7 +454,14 @@ def _to_build_stats(
         alloc_count = int(character["passivePointsUsed"])
 
     keystones: list[str] = []
+    notables: list[str] = []
+    ascendancy_notables: list[str] = []
     if isinstance(tree, Mapping):
+        notables = list(dict.fromkeys(n["name"] for n in tree.get("notables", []) if n.get("name")))
+        ascendancy_notables = list(dict.fromkeys(
+            n["name"] for n in tree.get("ascendancyNodes", [])
+            if n.get("name") and (n.get("type") == "Notable" or n.get("isMultipleChoiceOption"))
+        ))
         for ks in tree.get("keystones") or []:
             if isinstance(ks, Mapping) and ks.get("name"):
                 ks_name = str(ks["name"])
@@ -567,7 +582,10 @@ def _to_build_stats(
             character.get("ascendancyName") if isinstance(character, Mapping) else None
         ),
         "level": int(character.get("level", 1)) if isinstance(character, Mapping) else 1,
-        "main_skill": main_skill,
+        "main_skill": stats_dict.get("CalculatedSkillName") or main_skill,
+        "source_skill_group": skills.get("sourceSocketGroup") if skills else None,
+        "source_main_skill": source_skill,
+        "item_tab_weapon_set": skills.get("itemTabWeaponSet") if skills else None,
         "combined_dps": comb_dps,
         "effective_dps": eff_dps,
         "life_unreserved": life_unres,
@@ -596,6 +614,8 @@ def _to_build_stats(
         "allocated_nodes": alloc_count,
         "active_skills": active_skills,
         "keystones": keystones,
+        "notables": notables,
+        "ascendancy_notables": ascendancy_notables,
     }
     return BuildStats.model_validate(payload)
 
@@ -920,11 +940,19 @@ def _edit_pob_item_text(
     return "\n".join(lines)
 
 
+def _spirit_reading(stats: BuildStats) -> str:
+    return (
+        f"Weapon Set {stats.weapon_set}: {stats.spirit_reserved}/{stats.spirit_total} "
+        f"Spirit reserved ({stats.spirit_unreserved:+d} free)"
+    )
+
+
 def _evaluate_hc_rip_risks(
     sust_stats: BuildStats,
     *,
     raw_pob_stats: Mapping[str, Any] | None = None,
     items: Sequence[Mapping[str, Any]] | None = None,
+    alternate_stats: BuildStats | None = None,
 ) -> tuple[list[HcRipRisk], bool, list[str]]:
     """Evaluate PoE2 Patch 0.5.5 Pinnacle Boss & Hardcore one-shot / sustain hazards."""
     raw = raw_pob_stats or {}
@@ -1108,23 +1136,27 @@ def _evaluate_hc_rip_risks(
             )
         )
 
-    if sust_stats.spirit_unreserved < 0:
+    other_spirit = (
+        alternate_stats.spirit_unreserved
+        if alternate_stats and alternate_stats.spirit_calculated
+        else None
+    )
+    if sust_stats.spirit_calculated and sust_stats.spirit_unreserved < 0 and (
+        other_spirit is None or other_spirit < 0
+    ):
         risks.append(
             HcRipRisk(
                 risk_id="negative_spirit_reservation",
-                severity="critical",
-                title=(
-                    f"Over-Reserved Spirit ({sust_stats.spirit_reserved}/{sust_stats.spirit_total})"
-                ),
+                severity="critical" if other_spirit is not None else "medium",
+                title=f"Over-reserved Spirit on Weapon Set {sust_stats.weapon_set}",
                 summary=(
-                    f"Unreserved Spirit is {sust_stats.spirit_unreserved}, silently disabling "
-                    "persistent defensive/offensive Spirit buffs, Heralds, or Meta-Gems."
+                    f"PoB2 skill group #{sust_stats.calculated_skill_group} "
+                    f"({sust_stats.main_skill}), {_spirit_reading(sust_stats)}."
                 ),
                 metric_value=float(sust_stats.spirit_unreserved),
                 threshold_value=0.0,
                 mitigation=(
-                    "Add +Spirit on Sceptre, Solar Amulet, Body Armour, or Shield, or drop a "
-                    "Spirit reservation."
+                    "Check the active weapon set and its enabled reservations against the game."
                 ),
             )
         )
@@ -1348,6 +1380,7 @@ class BuildService:
         paste_id = match.group(1)
         raw_url = f"https://pobb.in/{paste_id}/raw"
         resp = self.http_client.sync_client.get(raw_url, headers={"Accept": "text/plain, */*"})
+        check_browser_challenge(resp, browser_url=f"https://pobb.in/{paste_id}")
         resp.raise_for_status()
         code = resp.text.strip()
         if not code:
@@ -2000,6 +2033,14 @@ class BuildService:
             skills=skills_info,
             tree=tree_info,
         )
+        ws_raw = res.get("weaponSwap") or {}
+        alt_stats = (
+            _to_build_stats(
+                ws_raw["alternateStats"], character=char_info, skills=skills_info, tree=tree_info
+            )
+            if ws_raw.get("alternateStats")
+            else None
+        )
 
         stripped: list[StrippedPobFlag] = []
         for c in res.get("culprits") or []:
@@ -2014,6 +2055,16 @@ class BuildService:
             )
 
         warnings: list[str] = []
+        needs_skill_confirmation = (
+            sust_stats.source_skill_group != sust_stats.calculated_skill_group
+        )
+        if needs_skill_confirmation:
+            warnings.append(
+                f"The saved build selected skill group #{sust_stats.source_skill_group} "
+                f"({sust_stats.source_main_skill}). PoB2 used group "
+                f"#{sust_stats.calculated_skill_group} ({sust_stats.main_skill}). "
+                "Confirm the intended skill before choosing upgrades."
+            )
         total_dps_inf = float(res.get("totalDpsInflationPct") or 0.0)
         total_ehp_inf = float(res.get("totalEhpInflationPct") or 0.0)
         if total_dps_inf >= 25.0:
@@ -2036,10 +2087,20 @@ class BuildService:
                     f"Endgame {res_name} Resistance is uncapped "
                     f"({val:.0f}% < 75%) under -60% penalty."
                 )
-        if sust_stats.spirit_unreserved < 0:
+        if sust_stats.spirit_calculated and sust_stats.spirit_unreserved < 0:
+            readings = [_spirit_reading(sust_stats)]
+            if alt_stats and alt_stats.spirit_calculated:
+                readings.append(_spirit_reading(alt_stats))
             warnings.append(
-                f"Spirit is over-reserved ({sust_stats.spirit_unreserved} unreserved / "
-                f"{sust_stats.spirit_total} total)."
+                f"PoB2 skill group #{sust_stats.calculated_skill_group} ({sust_stats.main_skill}), "
+                + ". ".join(readings)
+                + ". Check which set and reservations you use in game."
+            )
+        if ws_raw.get("hasWeaponSwap") and alt_stats is None:
+            warnings.append(
+                f"PoB2 kept skill group #{sust_stats.calculated_skill_group} on Weapon Set "
+                f"{sust_stats.weapon_set}. No separate calculation for Weapon Set "
+                f"{ws_raw['alternateSet']}."
             )
         if not apply_dewater and not res.get("restoredVerified", True):
             warnings.append("Warning: Post-audit snapshot verification drifted.")
@@ -2058,6 +2119,7 @@ class BuildService:
             sust_stats,
             raw_pob_stats=res.get("sustainableStats") or {},
             items=summary_items,
+            alternate_stats=alt_stats,
         )
         for risk in hc_risks:
             if risk.severity in ("critical", "high") and risk.risk_id in (
@@ -2081,14 +2143,7 @@ class BuildService:
 
         # Weapon Swap Safety Audit (Reddit/Bilibili #1 hidden death trap)
         weapon_swap_audit: WeaponSwapAudit | None = None
-        ws_raw = res.get("weaponSwap")
-        if isinstance(ws_raw, Mapping) and ws_raw.get("hasWeaponSwap"):
-            alt_stats = _to_build_stats(
-                ws_raw.get("alternateStats") or {},
-                character=char_info,
-                skills=skills_info,
-                tree=tree_info,
-            )
+        if alt_stats:
             swap_warns: list[str] = []
             if not alt_stats.attributes_met:
                 swap_warns.append(
@@ -2098,11 +2153,11 @@ class BuildService:
                     f"Int {alt_stats.int_total}/{alt_stats.req_int}) — "
                     "swapping silently disables gear/gems!"
                 )
-            if alt_stats.spirit_unreserved < 0:
+            if alt_stats.spirit_calculated and alt_stats.spirit_unreserved < 0:
                 swap_warns.append(
-                    f"Weapon Set {ws_raw.get('alternateSet', 2)} over-reserves Spirit "
-                    f"({alt_stats.spirit_unreserved} unreserved / {alt_stats.spirit_total} total) "
-                    "— swapping turns off buffs/minions!"
+                    f"PoB2 skill group #{alt_stats.calculated_skill_group} "
+                    f"({alt_stats.main_skill}), {_spirit_reading(alt_stats)}. "
+                    "Check which reservations are enabled on this set."
                 )
             for rn, base_r, alt_r in (
                 ("Fire", sust_stats.fire_resist, alt_stats.fire_resist),
@@ -2128,11 +2183,16 @@ class BuildService:
                 has_weapon_swap=True,
                 active_set=int(ws_raw.get("activeSet") or 1),
                 alternate_set=int(ws_raw.get("alternateSet") or 2),
+                alternate_skill_group=alt_stats.calculated_skill_group,
+                alternate_main_skill=alt_stats.main_skill,
                 weapon_set1_passives=int(ws_raw.get("weaponSet1Passives") or 0),
                 weapon_set2_passives=int(ws_raw.get("weaponSet2Passives") or 0),
                 alternate_full_dps=round(alt_stats.effective_dps, 2),
                 alternate_total_ehp=round(alt_stats.total_ehp, 2),
                 ehp_drop_pct=round(ehp_drop, 2),
+                alternate_spirit_calculated=alt_stats.spirit_calculated,
+                alternate_spirit_total=alt_stats.spirit_total,
+                alternate_spirit_reserved=alt_stats.spirit_reserved,
                 alternate_spirit_unreserved=alt_stats.spirit_unreserved,
                 alternate_attributes_met=alt_stats.attributes_met,
                 alternate_resists={
@@ -2177,12 +2237,6 @@ class BuildService:
             bottlenecks.append(
                 f"Low Chaos Resistance ({sust_stats.chaos_resist:.0f}%) — Chaos deals 2x to ES; "
                 "prioritize Chaos Res on Amethyst Ring / Belt / Soul Cores."
-            )
-        if sust_stats.spirit_unreserved < 0:
-            bottlenecks.append(
-                f"Over-reserved Spirit ({sust_stats.spirit_unreserved} unreserved / "
-                f"{sust_stats.spirit_total} total) — add Spirit on Body Armour/Amulet/Sceptre "
-                "or disable a secondary aura."
             )
         if not sust_stats.mana_sustainable and sust_stats.mana_per_second_cost > 0:
             bottlenecks.append(
@@ -2229,13 +2283,15 @@ class BuildService:
 
         return DewateredAudit(
             slot_name=slot,
+            configured_boss=res.get("configuredBoss"),
+            audited_boss=res.get("auditedBoss"),
             raw_stats=raw_stats,
             sustainable_pinnacle_stats=sust_stats,
             dps_inflation_pct=round(total_dps_inf, 2),
             ehp_inflation_pct=round(total_ehp_inf, 2),
             stripped_flags=stripped,
             warnings=warnings,
-            bottlenecks=bottlenecks[:6],
+            bottlenecks=[] if needs_skill_confirmation else bottlenecks[:6],
             hc_rip_risks=hc_risks,
             attribute_margins=attr_margins,
             weapon_swap_audit=weapon_swap_audit,

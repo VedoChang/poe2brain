@@ -14,6 +14,19 @@ class BuildStats(Poe2Model):
     ascendancy_name: str | None = None
     level: int = 1
     main_skill: str | None = None
+    source_skill_group: int | None = Field(
+        default=None, description="Main socket group before the importer's zero-DPS selection."
+    )
+    source_main_skill: str | None = None
+    calculated_skill_group: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices("calculated_skill_group", "CalculatedSkillGroup"),
+    )
+    weapon_set: int | None = Field(
+        default=None, validation_alias=AliasChoices("weapon_set", "CalculatedWeaponSet")
+    )
+    item_tab_weapon_set: int | None = None
+    stats_source: Literal["pob2_calculation"] = "pob2_calculation"
 
     full_dps: float = Field(default=0.0, validation_alias=AliasChoices("full_dps", "FullDPS"))
     total_dps: float = Field(default=0.0, validation_alias=AliasChoices("total_dps", "TotalDPS"))
@@ -68,6 +81,9 @@ class BuildStats(Poe2Model):
     mana_payable: bool = True
     mana_sustainable: bool = True
 
+    spirit_calculated: bool = Field(
+        default=False, validation_alias=AliasChoices("spirit_calculated", "SpiritCalculated")
+    )
     spirit_total: int = Field(
         default=0, validation_alias=AliasChoices("spirit_total", "SpiritTotal", "Spirit")
     )
@@ -188,6 +204,8 @@ class BuildStats(Poe2Model):
     allocated_nodes: int = 0
     active_skills: list[str] = Field(default_factory=list)
     keystones: list[str] = Field(default_factory=list)
+    notables: list[str] = Field(default_factory=list)
+    ascendancy_notables: list[str] = Field(default_factory=list)
 
 
 class StrippedPobFlag(Poe2Model):
@@ -212,11 +230,16 @@ class WeaponSwapAudit(Poe2Model):
     has_weapon_swap: bool = False
     active_set: int = 1
     alternate_set: int = 2
+    alternate_skill_group: int | None = None
+    alternate_main_skill: str | None = None
     weapon_set1_passives: int = 0
     weapon_set2_passives: int = 0
     alternate_full_dps: float = 0.0
     alternate_total_ehp: float = 0.0
     ehp_drop_pct: float = 0.0
+    alternate_spirit_calculated: bool = False
+    alternate_spirit_total: int = 0
+    alternate_spirit_reserved: int = 0
     alternate_spirit_unreserved: int = 0
     alternate_attributes_met: bool = True
     alternate_resists: dict[str, float] = Field(default_factory=dict)
@@ -225,6 +248,8 @@ class WeaponSwapAudit(Poe2Model):
 
 class DewateredAudit(Poe2Model):
     slot_name: str = "main"
+    configured_boss: str | None = None
+    audited_boss: str | None = None
     raw_stats: BuildStats
     sustainable_pinnacle_stats: BuildStats
     dps_inflation_pct: float = 0.0

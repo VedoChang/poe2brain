@@ -21,6 +21,8 @@ Use `poe2brain` (`poe2` CLI `--json` and `poe2brain` MCP server) as the single s
 Both surfaces call the same typed Python engine in the local `poe2brain` checkout.
 - **In shell-capable coding harnesses (Antigravity, Claude Code, Codex, Devin):** Prefer `uv --directory <poe2brain-checkout> run poe2 ... --json` when batching calls, piping item text from files, or filtering large outputs with `jq`.
 - **For single-turn lookups or chat-only harnesses:** Call the matching `poe2brain` MCP tool directly.
+- Answer Chinese build questions in Chinese in either realm. Pass `lang="zh"` to build-reading MCP tools or use `--lang zh --json` on the CLI. Use the returned `names_zh` for skills, support gems, passives, classes and ascendancies. Keep the source spelling when a name has no verified Chinese equivalent. For an unresolved nickname, retain stated details such as socket count and ask for the in-game Ctrl+C item text.
+- When a tool returns `BrowserVerificationRequired`, show the player its `browser_url` as a clickable link. Ask them to complete the site's check there and paste the PoB export code, or the item text and asking price, back into the conversation. Resume with that input.
 - **First use:** Read `poe2_status.game_realm`. If unset, ask the player to choose 国服 (`cn`) or 国际服 (`international`), then call `poe2_init` with their answer.
 - **For 国服 / 腾讯服:** Choose the character import, filter and price sources documented in the [Tencent realm guide](../../../docs/zh/CN_REALM.md).
 

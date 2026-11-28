@@ -555,6 +555,15 @@ local function resetEngineToNewBuild(buildName)
 	collectgarbage("collect")
 end
 
+local function rememberSourceSkillGroup(index)
+	build.savers.Poe2Brain = {
+		sourceSocketGroup = index,
+		Save = function(self, node)
+			node.attrib = { sourceSocketGroup = tostring(self.sourceSocketGroup) }
+		end,
+	}
+end
+
 local function loadEngineFromXML(xmlText, buildName)
 	teardownActiveBuild()
 	mainObj:SetMode("BUILD", false, buildName or "Imported Build", xmlText)
@@ -562,6 +571,16 @@ local function loadEngineFromXML(xmlText, buildName)
 	closeAllPopups()
 	build = mainObj.modes["BUILD"]
 	build.viewMode = "NOTES"
+	local savedGroup, sourceGroup
+	for _, node in ipairs(build.xmlSectionList) do
+		if node.elem == "Build" then
+			savedGroup = tonumber(node.attrib.mainSkillIndex) or tonumber(node.attrib.mainSocketGroup)
+		elseif node.elem == "Poe2Brain" then
+			sourceGroup = tonumber(node.attrib.sourceSocketGroup)
+		end
+	end
+	sourceGroup = sourceGroup or savedGroup
+	if sourceGroup and sourceGroup ~= build.mainSocketGroup then rememberSourceSkillGroup(sourceGroup) end
 	collectgarbage("collect")
 end
 
@@ -718,9 +737,21 @@ local function actorDpsStat(out)
 		and "CombinedDPS" or "TotalDPS"
 end
 
-local function extractStatsTable(out, extraFields)
-	out = out or (build and build.calcsTab and build.calcsTab.mainOutput) or {}
+local function extractStatsTable(out, extraFields, env)
+	if not out then
+		env = build.calcsTab.mainEnv
+		out = env.player.output
+	end
 	local res = {}
+	if env then
+		res.CalculatedSkillGroup = env.mainSocketGroup
+		res.CalculatedWeaponSet = env.weaponSet
+		if env.player.mainSkill then
+			res.CalculatedSkillName = env.player.mainSkill.activeEffect.grantedEffect.name
+		end
+		res.SpiritCalculated = env.weaponSet ~= nil and type(out.Spirit) == "number"
+			and type(out.SpiritReserved) == "number" and type(out.SpiritUnreserved) == "number"
+	end
 	for _, k in ipairs(CORE_STAT_KEYS) do
 		local v = out[k]
 		if type(v) == "number" then
@@ -841,6 +872,8 @@ local function extractSkillsInfo()
 	end
 	return {
 		mainSocketGroup = build.mainSocketGroup or 1,
+		sourceSocketGroup = build.savers.Poe2Brain and build.savers.Poe2Brain.sourceSocketGroup or build.mainSocketGroup,
+		itemTabWeaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1,
 		socketGroups = groups,
 	}
 end
@@ -865,6 +898,7 @@ local function extractTreeInfo()
 				}
 				if node.ascendancyName then
 					entry.ascendancyName = node.ascendancyName
+					entry.isMultipleChoiceOption = node.isMultipleChoiceOption
 					ascendancyNodes[#ascendancyNodes + 1] = entry
 				elseif node.type == "Keystone" then
 					keystones[#keystones + 1] = entry
@@ -1541,6 +1575,7 @@ methods.copy_main_skill_from_slot = function(params)
 	end
 	dstGroup.enabled = true
 	dstGroup.includeInFullDPS = true
+	build.savers.Poe2Brain = nil
 	build.skillsTab:ProcessSocketGroup(dstGroup)
 	finalizeSlotMutation(dstEntry)
 	return {
@@ -1760,6 +1795,7 @@ local function autoResolveMainSocketGroupIfZeroDps()
 		end
 	end
 	if bestIdx and bestIdx ~= build.mainSocketGroup then
+		if not build.savers.Poe2Brain then rememberSourceSkillGroup(build.mainSocketGroup) end
 		build.mainSocketGroup = bestIdx
 		refreshBuild()
 	end
@@ -2222,6 +2258,7 @@ methods.paste_socket_group = function(params)
 	end
 	if params.setMain or not build.mainSocketGroup or build.mainSocketGroup == 0 then
 		build.mainSocketGroup = groupIdx
+		build.savers.Poe2Brain = nil
 	end
 	finalizeSlotMutation(entry)
 	return {
@@ -2604,7 +2641,7 @@ local function evalCalculatorBuildStats()
 			out.ManaCostWarning = true
 		end
 	end
-	return extractStatsTable(out)
+	return extractStatsTable(out, nil, env)
 end
 
 methods.audit_build = function(params)
@@ -2813,7 +2850,7 @@ methods.audit_build = function(params)
 		-- Evaluate alternate Weapon Set (Weapon Swap safety check) when swap weapons or passives exist
 		local weaponSwap = nil
 		local activeItemSet = build.itemsTab and build.itemsTab.activeItemSet
-		if activeItemSet then
+		if activeItemSet and sustainableStats.CalculatedWeaponSet then
 			local swap1 = build.itemsTab.slots["Weapon 1 Swap"]
 			local swap2 = build.itemsTab.slots["Weapon 2 Swap"]
 			local hasSwapItem = ((swap1 and (swap1.selItemId or 0) ~= 0) or (swap2 and (swap2.selItemId or 0) ~= 0))
@@ -2828,7 +2865,7 @@ methods.audit_build = function(params)
 			if hasSwapItem or ws1Used > 0 or ws2Used > 0 then
 				local origUseSecond = activeItemSet.useSecondWeaponSet == true
 				local okSwap, altStats = pcall(function()
-					activeItemSet.useSecondWeaponSet = not origUseSecond
+					activeItemSet.useSecondWeaponSet = sustainableStats.CalculatedWeaponSet == 1
 					if build.itemsTab.BuildModList then
 						build.itemsTab:BuildModList()
 					end
@@ -2841,11 +2878,11 @@ methods.audit_build = function(params)
 				if okSwap and type(altStats) == "table" then
 					weaponSwap = {
 						hasWeaponSwap = true,
-						activeSet = origUseSecond and 2 or 1,
-						alternateSet = origUseSecond and 1 or 2,
+						activeSet = sustainableStats.CalculatedWeaponSet,
+						alternateSet = sustainableStats.CalculatedWeaponSet == 1 and 2 or 1,
 						weaponSet1Passives = ws1Used,
 						weaponSet2Passives = ws2Used,
-						alternateStats = altStats,
+						alternateStats = altStats.CalculatedWeaponSet ~= sustainableStats.CalculatedWeaponSet and altStats or nil,
 					}
 				end
 			end
@@ -2853,6 +2890,7 @@ methods.audit_build = function(params)
 
 		return {
 			sustainableStats = sustainableStats,
+			boss = build.configTab.input.enemyIsBoss or "None",
 			weaponSwap = weaponSwap,
 			culprits = culprits,
 			checkedLevers = #actions,
@@ -2897,6 +2935,8 @@ methods.audit_build = function(params)
 		tree = extractTreeInfo(),
 		items = extractItemsInfo(false),
 		rawStats = rawStats,
+		configuredBoss = origInput.enemyIsBoss or "None",
+		auditedBoss = auditResult.boss,
 		sustainableStats = auditResult.sustainableStats,
 		weaponSwap = auditResult.weaponSwap,
 		totalDpsInflationPct = totalDpsInflationPct,

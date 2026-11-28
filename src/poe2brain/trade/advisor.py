@@ -142,6 +142,7 @@ def _should_route_to_economy(item: ParsedItem, roll_tolerance: float, securable_
         item.rarity == ItemRarity.UNIQUE
         and not item.corrupted
         and not item.sanctified
+        and not item.rune_sockets
         and item.name
     ):
         if not item.identified or roll_tolerance <= 0.0:

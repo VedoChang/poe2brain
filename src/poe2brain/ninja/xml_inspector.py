@@ -97,6 +97,7 @@ class InspectedPob2Build:
     energy_shield: float
     mana: float
     spirit: int
+    class_notables: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -108,8 +109,7 @@ class _InspectorCatalog:
     gem_kinds_by_name: dict[str, set[str]] = field(default_factory=dict)
     gem_tags_by_name: dict[str, set[str]] = field(default_factory=dict)
     keystones_by_id: dict[int, str] = field(default_factory=dict)
-    asc_notables_by_id: dict[int, tuple[str, dict[str, str]]] = field(default_factory=dict)
-    asc_override_id_to_name: dict[int, str] = field(default_factory=dict)
+    notables_by_id: dict[int, tuple[str, str, dict[str, str]]] = field(default_factory=dict)
 
 
 _CATALOG_CACHE: dict[tuple[str, str], _InspectorCatalog] = {}
@@ -190,30 +190,28 @@ def _load_catalog(
                     pass
                 continue
 
-            if node.get("isAscendancyStart"):
+            if node.get("isAscendancyStart") or not (
+                node.get("isNotable") or node.get("isMultipleChoiceOption")
+            ):
                 continue
-            has_asc = bool(node.get("ascendancyName") or node.get("options"))
-            if not has_asc:
+            options = node.get("options")
+            if node.get("ascendancyName"):
+                category = "ascendancy"
+            elif isinstance(options, dict) and options:
+                category = "class"
+            else:
                 continue
-            is_notable_or_choice = bool(node.get("isNotable") or node.get("isMultipleChoiceOption"))
-            overrides_by_asc: dict[str, str] = {}
-            opts = node.get("options")
-            if isinstance(opts, dict):
-                for asc_key, ov in opts.items():
-                    if isinstance(ov, dict):
-                        ov_name = str(ov.get("name") or name).strip()
-                        if is_notable_or_choice and ov_name:
-                            overrides_by_asc[str(asc_key)] = ov_name
-                        ov_id = ov.get("id")
-                        if is_notable_or_choice and isinstance(ov_id, int) and ov_name:
-                            cat.asc_override_id_to_name[ov_id] = ov_name
-
-            if is_notable_or_choice and (name or overrides_by_asc):
-                cat.asc_notables_by_id[nid] = (name, overrides_by_asc)
-                try:
-                    cat.asc_notables_by_id[int(nid_str)] = (name, overrides_by_asc)
-                except ValueError:
-                    pass
+            variants = {}
+            if isinstance(options, dict):
+                for owner, variant in options.items():
+                    variant_name = str(variant.get("name") or name).strip()
+                    variants[owner] = variant_name
+                    if isinstance(variant.get("id"), int):
+                        cat.notables_by_id[variant["id"]] = (category, variant_name, {})
+            entry = (category, name, variants)
+            cat.notables_by_id[nid] = entry
+            if nid_str.isdigit():
+                cat.notables_by_id[int(nid_str)] = entry
 
     _CATALOG_CACHE[cache_key] = cat
     return cat
@@ -557,6 +555,7 @@ def inspect_pob2_xml_or_code(
     tree_version: str | None = None
     keystones: list[str] = []
     ascendancy_notables: list[str] = []
+    class_notables: list[str] = []
     if spec_el is not None:
         tree_version = spec_el.get("treeVersion")
         node_tokens: list[str] = []
@@ -577,22 +576,18 @@ def inspect_pob2_xml_or_code(
             if ks_name and ks_name not in keystones:
                 keystones.append(ks_name)
                 continue
-            if nid in cat.asc_override_id_to_name:
-                ov_nm = cat.asc_override_id_to_name[nid]
-                if ov_nm and ov_nm not in ascendancy_notables:
-                    ascendancy_notables.append(ov_nm)
-                continue
-            asc_entry = cat.asc_notables_by_id.get(nid)
-            if asc_entry is not None:
-                default_nm, ov_map = asc_entry
-                eff_nm = ov_map.get(ascendancy_name, default_nm) if ascendancy_name else default_nm
+            entry = cat.notables_by_id.get(nid)
+            if entry:
+                category, name, variants = entry
+                owner = class_name if category == "class" else ascendancy_name
+                target = class_notables if category == "class" else ascendancy_notables
+                effective = variants.get(owner, name)
                 if (
-                    eff_nm
-                    and eff_nm.lower() != "passive point"
-                    and eff_nm != ascendancy_name
-                    and eff_nm not in ascendancy_notables
+                    effective
+                    and effective not in ("Passive Point", owner)
+                    and effective not in target
                 ):
-                    ascendancy_notables.append(eff_nm)
+                    target.append(effective)
 
     # --- Skills & Supports ---
     skill_groups: list[NinjaSkillGroupSummary] = []
@@ -676,6 +671,7 @@ def inspect_pob2_xml_or_code(
         weapon_types=weapon_types,
         keystones=keystones,
         ascendancy_notables=ascendancy_notables,
+        class_notables=class_notables,
         anoints=anoints,
         equipped_items=equipped_items,
         skill_groups=skill_groups,

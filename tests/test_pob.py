@@ -6,6 +6,7 @@ import base64
 import json
 import math
 import os
+import xml.etree.ElementTree as ET
 import zlib
 from collections.abc import Iterator
 from pathlib import Path
@@ -803,6 +804,63 @@ def test_explain_calc_provenance_and_skill_group_warning(build_service: BuildSer
     skew_report = build_service.explain_calc("AverageDamage", slot="calc_prov_skew")
     assert skew_report.skill_group == 1
     assert any("group #2" in w or "skill_number" in w for w in skew_report.warnings)
+
+
+def test_audit_tracks_saved_skill_and_spirit_on_each_weapon_set(
+    build_service: BuildService,
+) -> None:
+    from poe2brain.pob.audit_zh import format_audit_zh
+
+    slot = "skill_and_weapon_context"
+    build_service.create_character("Sorceress", "Stormweaver", level=85, slot=slot)
+    for gem in ("Spark 20/20", "Archmage 20/20", "Herald of Thunder 20/20"):
+        build_service.set_gem_links(
+            [gem], slot=slot, set_main=gem.startswith("Spark"), include_in_full_dps=False
+        )
+    build_service.equip_item(
+        "Rarity: RARE\nAsh Vow\nOmen Sceptre\nImplicits: 0\n+100 to Spirit",
+        target_slot="Weapon 1 Swap",
+        slot=slot,
+    )
+    audit = build_service.audit_build(slot=slot)
+    main = audit.sustainable_pinnacle_stats
+    assert main.stats_source == "pob2_calculation"
+    assert main.calculated_skill_group == main.source_skill_group == 1
+    assert main.weapon_set == main.item_tab_weapon_set == 1 and main.spirit_calculated
+    assert (main.spirit_total, main.spirit_reserved, main.spirit_unreserved) == (100, 121, -21)
+    swap = audit.weapon_swap_audit
+    assert swap and swap.alternate_set == 2 and swap.alternate_spirit_calculated
+    assert (swap.alternate_spirit_total, swap.alternate_spirit_reserved) == (300, 121)
+    assert swap.alternate_spirit_unreserved == 179
+    assert any("-21 free" in w and "+179 free" in w for w in audit.warnings)
+    assert all(r.risk_id != "negative_spirit_reservation" for r in audit.hc_rip_risks)
+    assert all("Spirit" not in advice for advice in audit.bottlenecks)
+    chinese = format_audit_zh(audit.model_dump())
+    assert "武器组 1 精魂总量 100，保留 121，剩余 -21" in chinese
+    assert "武器组 2 精魂总量 300，保留 121，剩余 +179" in chinese
+
+    xml = ET.fromstring(build_service.export_build(slot=slot, fmt="xml"))
+    xml.find("Build").set("mainSocketGroup", "2")
+    imported = build_service.load_build(ET.tostring(xml, encoding="unicode"), slot=slot)
+    assert (imported.source_skill_group, imported.source_main_skill) == (2, "Archmage")
+    assert (imported.calculated_skill_group, imported.main_skill) == (1, "Spark")
+    reopened = build_service.load_build(build_service.export_build(slot=slot), slot="reopened")
+    assert reopened.source_skill_group == imported.source_skill_group
+    assert reopened.calculated_skill_group == imported.calculated_skill_group
+    audit = build_service.audit_build(slot="reopened")
+    assert any("Confirm the intended skill" in warning for warning in audit.warnings)
+    assert audit.bottlenecks == []
+    assert "先确认你平时用哪组" in format_audit_zh(audit.model_dump())
+
+    xml.find("Build").set("mainSocketGroup", "1")
+    spark = xml.find("./Skills/SkillSet/Skill")
+    spark.set("set1", "false")
+    spark.set("set2", "true")
+    pinned = build_service.load_build(ET.tostring(xml, encoding="unicode"), slot=slot)
+    assert pinned.item_tab_weapon_set == 1 and pinned.weapon_set == 2
+    pinned_audit = build_service.audit_build(slot=slot)
+    assert pinned_audit.weapon_swap_audit is None
+    assert any("No separate calculation for Weapon Set 1" in w for w in pinned_audit.warnings)
 
 
 def test_rank_support_gems_tiers_and_lineage_conflicts(build_service: BuildService) -> None:

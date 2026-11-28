@@ -618,3 +618,35 @@ def test_live_poeninja_snapshots_dictionary_and_pob2_roundtrip(tmp_path: Path) -
         assert search_rep.matched_builds >= 1
         assert search_rep.builds[0].live_refreshed is True
         assert search_rep.builds[0].effective_dps > 100_000
+
+
+@pytest.mark.parametrize("blocked_path", ["/data/build-index-state", "/poe2/pob/raw/overview/code"])
+def test_character_challenge_returns_player_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked_path: str
+) -> None:
+    from typer.testing import CliRunner
+
+    from poe2brain import mcp_server
+    from poe2brain.cli import app
+
+    normal, _ = _mock_ninja_handler_factory("")
+    requests = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(blocked_path):
+            requests.append(request)
+            return httpx.Response(200, headers={"cf-mitigated": "challenge"}, text="<html/>")
+        return normal(request)
+
+    url = "https://poe.ninja/poe2/builds/forbiddenrites/character/acct-1234/TestChar?timemachine=day-2"
+    client = _make_mock_http_client(upstream)
+    with NinjaBuildsService(http_client=client, cache_dir=tmp_path) as svc:
+        monkeypatch.setattr(mcp_server, "get_ninja_service", lambda: svc)
+        result = CliRunner().invoke(app, ["ninja", "character", url, "--json"])
+        assert result.exit_code == 1
+        error = json.loads(result.stdout)
+        assert error["error_type"] == "BrowserVerificationRequired"
+        assert error["browser_url"] == url
+        assert "poe2 pob load" in error["hint"]
+        assert mcp_server.poe2_ninja_character(account_or_url=url) == error
+        assert len(requests) == 2

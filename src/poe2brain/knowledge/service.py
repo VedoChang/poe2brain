@@ -19,7 +19,7 @@ from poe2brain.knowledge.meta import (
     ClassSummary,
     MetaService,
 )
-from poe2brain.knowledge.zh_aliases import translate_zh_query
+from poe2brain.knowledge.zh_aliases import require_text_for_socket_query, translate_zh_query
 from poe2brain.models.common import Poe2Model
 from poe2brain.models.knowledge import (
     BaseItemSummary,
@@ -613,6 +613,7 @@ class KnowledgeService:
     ) -> list[KnowledgeRecord]:
         if limit <= 0:
             return []
+        require_text_for_socket_query(query)
         query = translate_zh_query(query)
         q_raw = query.strip()
         if not q_raw:

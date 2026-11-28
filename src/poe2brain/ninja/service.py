@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import httpx
 
+from poe2brain.browser_handoff import BrowserVerificationRequired, check_browser_challenge
 from poe2brain.config import (
     DEFAULT_LEAGUE,
     POE2_PATCH,
@@ -706,6 +707,7 @@ class NinjaBuildsService:
         params: Mapping[str, Any] | None = None,
         ttl_seconds: float = DEFAULT_CHAR_POB_TTL_SECONDS,
         pace_on_miss: bool = True,
+        browser_url: str | None = None,
         force_refresh: bool = False,
     ) -> str:
         self._assert_not_protected_url(url)
@@ -718,6 +720,7 @@ class NinjaBuildsService:
                 params=params,
                 headers={"Accept": "text/plain, */*"},
             )
+            check_browser_challenge(resp, browser_url=browser_url)
             resp.raise_for_status()
             body = resp.text.strip()
             if not body:
@@ -753,6 +756,7 @@ class NinjaBuildsService:
 
         def _fetch_b64() -> dict[str, str]:
             resp = self.http_client.sync_client.get(url)
+            check_browser_challenge(resp)
             resp.raise_for_status()
             return {"b64": base64.b64encode(resp.content).decode("ascii")}
 
@@ -1692,6 +1696,7 @@ class NinjaBuildsService:
         character: str,
         timemachine: str | None,
         force_refresh: bool = False,
+        browser_url: str | None = None,
     ) -> tuple[str | None, int]:
         """Return `(pob_code_or_none, http_status_code)` with negative 404 memoization."""
         tm_key = (timemachine or "current").lower()
@@ -1712,6 +1717,7 @@ class NinjaBuildsService:
             code = self._cached_get_text(
                 self.char_pob_raw_url,
                 params=params,
+                browser_url=browser_url,
                 pace_on_miss=True,
                 force_refresh=force_refresh,
             )
@@ -2041,7 +2047,17 @@ class NinjaBuildsService:
             resolved_acct, resolved_char, league_hint, _ = self._parse_character_target(
                 raw_input, character, default_league=league
             )
-            snap_rep = self.get_snapshot_state(league_hint, force_refresh=force_refresh)
+            snapshot_query = "?timemachine=" + quote(resolved_tm, safe="") if resolved_tm else ""
+            try:
+                snap_rep = self.get_snapshot_state(league_hint, force_refresh=force_refresh)
+            except BrowserVerificationRequired as exc:
+                mode, family = _league_family_specs(league_hint)
+                exc.browser_url = (
+                    f"{POENINJA_ORIGIN}/poe2/builds/{family[mode][1]}/character/"
+                    f"{quote(resolved_acct, safe='')}/{quote(resolved_char, safe='')}"
+                    f"{snapshot_query}"
+                )
+                raise
             p_snap = snap_rep.primary
             disp_league = p_snap.league_name
             league_url_slug = p_snap.league_url
@@ -2070,6 +2086,7 @@ class NinjaBuildsService:
             source_kind = "poeninja_live_pob"
 
             code_try, status_try = self._try_fetch_char_pob(
+                browser_url=ninja_url + snapshot_query,
                 ov_slug=ov_slug,
                 account=resolved_acct,
                 character=resolved_char,
@@ -2145,14 +2162,18 @@ class NinjaBuildsService:
             resolved_url = f"{POENINJA_SHARE_POB_RAW_BASE_URL}/{paste_id}"
             source_kind = "poeninja_share_pob"
             pob_code = self._cached_get_text(
-                resolved_url, pace_on_miss=True, force_refresh=force_refresh
+                resolved_url,
+                browser_url=f"{POENINJA_ORIGIN}/poe2/pob/{paste_id}",
+                force_refresh=force_refresh,
             )
         elif cn_name:
             resolved_char = cn_name
             resolved_url = cn_export_url(cn_name)
             source_kind = "poe2db_pob"
             page = self._cached_get_text(
-                resolved_url, pace_on_miss=False, force_refresh=force_refresh
+                resolved_url, pace_on_miss=False,
+                browser_url=resolved_url,
+                force_refresh=force_refresh,
             )
             pob_code = read_cn_export_code(page)
         elif m_poe2db:
@@ -2160,21 +2181,27 @@ class NinjaBuildsService:
             resolved_url = f"https://poe2db.tw/pob/{paste_id}/raw"
             source_kind = "poe2db_pob"
             pob_code = self._cached_get_text(
-                resolved_url, pace_on_miss=False, force_refresh=force_refresh
+                resolved_url, pace_on_miss=False,
+                browser_url=f"https://poe2db.tw/pob/{paste_id}",
+                force_refresh=force_refresh,
             )
         elif m_maxroll:
             paste_id = m_maxroll.group(1)
             resolved_url = f"https://maxroll.gg/poe2/api/pob/{paste_id}"
             source_kind = "maxroll_pob"
             pob_code = self._cached_get_text(
-                resolved_url, pace_on_miss=False, force_refresh=force_refresh
+                resolved_url, pace_on_miss=False,
+                browser_url=f"https://maxroll.gg/poe2/pob/{paste_id}",
+                force_refresh=force_refresh,
             )
         elif m_pobbin:
             paste_id = m_pobbin.group(1)
             resolved_url = f"https://pobb.in/{paste_id}/raw"
             source_kind = "pobbin_pob"
             pob_code = self._cached_get_text(
-                resolved_url, pace_on_miss=False, force_refresh=force_refresh
+                resolved_url, pace_on_miss=False,
+                browser_url=f"https://pobb.in/{paste_id}",
+                force_refresh=force_refresh,
             )
         else:
             raise ValueError(
@@ -2289,6 +2316,7 @@ class NinjaBuildsService:
             weapon_types=insp.weapon_types,
             keystones=insp.keystones,
             ascendancy_notables=insp.ascendancy_notables,
+            class_notables=insp.class_notables,
             anoints=insp.anoints,
             equipped_items=insp.equipped_items,
             skill_groups=insp.skill_groups,

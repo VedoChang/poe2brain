@@ -188,6 +188,7 @@ class NinjaCharacterImport(Poe2Model):
     weapon_types: list[str] = Field(default_factory=list)
     keystones: list[str] = Field(default_factory=list)
     ascendancy_notables: list[str] = Field(default_factory=list)
+    class_notables: list[str] = Field(default_factory=list)
     anoints: list[str] = Field(default_factory=list)
     equipped_items: list[NinjaEquippedItemSummary] = Field(default_factory=list)
     skill_groups: list[NinjaSkillGroupSummary] = Field(default_factory=list)

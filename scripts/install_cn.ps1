@@ -194,10 +194,11 @@ Write-Step "5/5 运行环境自检"
 & $uvExe run poe2 doctor
 
 Write-Host "`n============================================================" -ForegroundColor Green
-Write-Host "  安装完成！下一步：一行命令零 JSON 接入你的 AI 客户端：" -ForegroundColor Green
-Write-Host "  - 国产免费客户端 (Cherry Studio + DeepSeek/豆包/Qwen)：" -ForegroundColor White
+Write-Host "  PoB2 runtime 和 Gamedata DB 都显示 ready 后，选一个客户端接入：" -ForegroundColor Green
+Write-Host "  - Cherry Studio（模型 API 使用服务商账号额度）：" -ForegroundColor White
 Write-Host "      uv run poe2 setup-mcp --client cherry --profile core --copy" -ForegroundColor Yellow
 Write-Host "  - Trae / Cursor / Claude / Codex 一键写入：" -ForegroundColor White
 Write-Host "      uv run poe2 setup-mcp --client trae --profile core" -ForegroundColor Yellow
 Write-Host "      uv run poe2 setup-mcp --client cursor" -ForegroundColor Yellow
+Write-Host "  配置步骤与第一次提问：https://cn.poe2brain.clifan.com/windows.html#clients"
 Write-Host "============================================================" -ForegroundColor Green

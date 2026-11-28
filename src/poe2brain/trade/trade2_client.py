@@ -14,6 +14,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import Field
 
+from poe2brain.browser_handoff import BrowserVerificationRequired
 from poe2brain.config import (
     DEFAULT_LEAGUE,
     GGG_TRADE2_BASE_URL,
@@ -1000,11 +1001,15 @@ class Trade2Client:
             )
 
         rates_map, div_ex = self._resolve_currency_rates(league)
-        raw_fetched = self.fetch(
-            search_res.result,
-            query_id=search_res.id,
-            max_items=fetch_cap,
-        )
+        try:
+            raw_fetched = self.fetch(
+                search_res.result,
+                query_id=search_res.id,
+                max_items=fetch_cap,
+            )
+        except BrowserVerificationRequired as exc:
+            exc.browser_url = search_res.trade_url
+            raise
         listings = self._priced_matches(
             raw_fetched,
             league=league,
@@ -1051,11 +1056,15 @@ class Trade2Client:
             )
 
         rates_map, div_ex = self._resolve_currency_rates(league)
-        raw_fetched = await self.afetch(
-            search_res.result,
-            query_id=search_res.id,
-            max_items=fetch_cap,
-        )
+        try:
+            raw_fetched = await self.afetch(
+                search_res.result,
+                query_id=search_res.id,
+                max_items=fetch_cap,
+            )
+        except BrowserVerificationRequired as exc:
+            exc.browser_url = search_res.trade_url
+            raise
         listings = self._priced_matches(
             raw_fetched,
             league=league,

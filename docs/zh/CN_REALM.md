@@ -10,11 +10,14 @@
 
 ```sh
 uv run poe2 init cn
-uv run poe2 pob import-character "https://poe2db.tw/cn/qq_build?name=游侠005" --json
-uv run poe2 pob audit --json
+uv run poe2 pob import-character "https://poe2db.tw/cn/qq_build?name=游侠005" --lang zh --json
+uv run poe2 pob stats --lang zh
+uv run poe2 pob audit --lang zh --json
 ```
 
 2026-11-27 用一个公开国服导出码实测，项目的本地引擎识别出 96 级锐眼、冰霜射击、1,416 生命和 1,172 能量护盾。同页的 `.build` 是规划器文件；在这个样本中，用它导入后护盾为 0，主技能也不同。做装备和伤害分析应选 **PoB Code**，并核对珠宝、装备和主技能。输入原始 WeGame 分享链接时，工具会提示先到 PoE2DB 转换。[测试角色的两种导出](https://poe2db.tw/cn/qq_build?name=%E6%B8%B8%E4%BE%A0005)
+
+国际服玩家也可以用中文读档。MCP 读档时传 `lang="zh"`，结构化结果中的 `names_zh` 给出本次报告用到的技能、天赋、职业和升华中英文对照。词表从固定版本的 Exiled Exchange 2 生成，转为简体并校对常用国服名称。缺少对应词条时保留 PoB 原名。[词表生成与更新](../../scripts/sync_build_names_zh.py) · [上游许可](../../data/ee2/LICENSE.Exiled-Exchange-2)
 
 ## 从现有过滤器开始
 

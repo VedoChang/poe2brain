@@ -14,6 +14,8 @@ from rich.console import Console
 from rich.table import Table
 
 from poe2brain.config import DEFAULT_LEAGUE, GameRealm, get_game_realm
+from poe2brain.knowledge.build_names import BuildLanguage, chinese_build_report
+from poe2brain.knowledge.zh_aliases import require_text_for_socket_query
 from poe2brain.mcp_server import (
     close_pob_services,
     collect_engine_status,
@@ -62,6 +64,7 @@ from poe2brain.mcp_server import (
     run_with_service_cleanup,
     save_pob_slot_snapshot,
 )
+from poe2brain.pob.audit_zh import format_audit_zh
 from poe2brain.pob.budget import BudgetObjective, BudgetOffer
 from poe2brain.trade import parse_clipboard_item, parsed_item_to_pob2_text
 
@@ -126,6 +129,9 @@ JsonOpt = Annotated[
 ]
 
 
+BuildLangOpt = Annotated[BuildLanguage, typer.Option("--lang", help="Game name language (en, zh).")]
+
+
 def _emit_json(data: Any) -> None:
     typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
 
@@ -134,12 +140,16 @@ def _run_cli(
     json_output: bool,
     compute_fn: Callable[[], Any],
     render_fn: Callable[[Any], None],
+    *,
+    lang: BuildLanguage = "en",
 ) -> None:
     try:
         try:
             if not json_output:
                 _choose_first_realm()
             result = compute_fn()
+            if lang == "zh":
+                result = chinese_build_report(result, display=not json_output)
         except typer.Exit:
             raise
         except Exception as exc:
@@ -151,6 +161,8 @@ def _run_cli(
                     f"[bold red]Error ({err_payload['error_type']}):[/bold red] "
                     f"{err_payload['error']}"
                 )
+                if "browser_url" in err_payload:
+                    typer.echo(err_payload["browser_url"], err=True)
                 if err_payload.get("hint"):
                     err_console.print(f"[yellow]Hint:[/yellow] {err_payload['hint']}")
             raise typer.Exit(code=1) from None
@@ -274,6 +286,12 @@ def version_cmd(json_output: JsonOpt = False) -> None:
         console.print(f"  PoB2 runtime : {pob_label}")
         console.print(f"  Gamedata DB  : {db_label}")
         console.print(f"  Cache dir    : {status.cache_dir}")
+        if status.pob2_runtime_ready and status.gamedata_db_ready:
+            console.print("  Connect your AI / 接入客户端（在项目目录执行）")
+            console.print("    Cherry Studio")
+            console.print("      uv run poe2 setup-mcp --client cherry --profile core --copy")
+            console.print("    Trae: uv run poe2 setup-mcp --client trae --profile core")
+            console.print("    Windows 中文教程: https://cn.poe2brain.clifan.com/windows.html#clients")
 
     _run_cli(json_output, collect_engine_status, _render)
 
@@ -794,21 +812,102 @@ def _display_effective_dps(stats: dict[str, Any]) -> str:
     return f"{label} {stats['effective_dps']:,.1f}"
 
 
-def _render_build_stats(data: dict[str, Any], title: str = "PoB2 Build Stats") -> None:
+def _display_pob_selection(stats: dict[str, Any], lang: BuildLanguage = "en") -> str:
+    if lang == "zh":
+        line = (
+            f"PoB 计算使用武器组 {stats['weapon_set'] or '?'}、"
+            f"技能组 {stats['calculated_skill_group'] or '?'}"
+            f"（{stats['main_skill'] or '未知技能'}）"
+        )
+        if stats["source_skill_group"] != stats["calculated_skill_group"]:
+            line += (
+                f"，存档选择技能组 {stats['source_skill_group']}"
+                f"（{stats['source_main_skill'] or '未知技能'}）"
+            )
+        if stats["item_tab_weapon_set"] != stats["weapon_set"]:
+            line += f"，装备页选择武器组 {stats['item_tab_weapon_set']}"
+        return line
+    line = (
+        f"PoB2 calculated skill group #{stats['calculated_skill_group'] or '?'} "
+        f"({stats['main_skill'] or 'unknown skill'}), Weapon Set {stats['weapon_set'] or '?'}"
+    )
+    if stats["source_skill_group"] != stats["calculated_skill_group"]:
+        line += f" | Saved group #{stats['source_skill_group']} ({stats['source_main_skill']})"
+    if stats["item_tab_weapon_set"] != stats["weapon_set"]:
+        line += f" | Items tab selected Weapon Set {stats['item_tab_weapon_set']}"
+    return line
+
+
+def _render_audited_spirit(audit: dict[str, Any]) -> None:
+    active = audit["sustainable_pinnacle_stats"]
+    if active["spirit_calculated"]:
+        console.print(
+            f"  Spirit on Weapon Set {active['weapon_set']}: "
+            f"{active['spirit_reserved']}/{active['spirit_total']} reserved "
+            f"({active['spirit_unreserved']:+d} free)"
+        )
+    swap = audit.get("weapon_swap_audit")
+    if swap and swap["alternate_spirit_calculated"]:
+        console.print(
+            f"  Spirit on Weapon Set {swap['alternate_set']}, skill group "
+            f"#{swap['alternate_skill_group']} ({swap['alternate_main_skill']}): "
+            f"{swap['alternate_spirit_reserved']}/{swap['alternate_spirit_total']} reserved "
+            f"({swap['alternate_spirit_unreserved']:+d} free)",
+            markup=False,
+        )
+
+
+def _render_build_stats(
+    data: dict[str, Any], title: str = "PoB2 Build Stats", lang: BuildLanguage = "en"
+) -> None:
+    if lang == "zh":
+        cls = " / ".join(filter(None, (data["class_name"], data["ascendancy_name"])))
+        typer.echo(f"{data['level']} 级 {cls}（{data.get('slot', 'main')}）")
+        typer.echo(_display_pob_selection(data, lang))
+        typer.echo(f"有效每秒伤害 {data['effective_dps']:,.1f}，有效生命 {data['total_ehp']:,.1f}")
+        typer.echo(
+            f"生命 {data['life']:,.0f}，能量护盾 {data['energy_shield']:,.0f}，"
+            f"魔力 {data['mana']:,.0f}"
+        )
+        if data["spirit_calculated"]:
+            typer.echo(
+                f"精魂保留 {data['spirit_reserved']}/{data['spirit_total']}，"
+                f"剩余 {data['spirit_unreserved']}"
+            )
+        else:
+            typer.echo("精魂尚无计算结果")
+        chaos = "免疫" if data["chaos_immune"] else f"{data['chaos_resist']:.0f}%"
+        typer.echo(
+            f"抗性　火焰 {data['fire_resist']:.0f}%　冰霜 {data['cold_resist']:.0f}%　"
+            f"闪电 {data['lightning_resist']:.0f}%　混沌 {chaos}"
+        )
+        if data["active_skills"]:
+            typer.echo("主动技能　" + "、".join(data["active_skills"]))
+        if data["keystones"]:
+            typer.echo("核心天赋　" + "、".join(data["keystones"]))
+        if data["ascendancy_notables"]:
+            typer.echo("升华天赋　" + "、".join(data["ascendancy_notables"]))
+        return
     cls_str = f"{data.get('class_name') or 'Unknown'}/{data.get('ascendancy_name') or 'None'}"
     console.print(
         f"[bold cyan]{title}[/bold cyan] [{data.get('slot', 'main')}] — "
-        f"Lv{data.get('level')} {cls_str} (Main: {data.get('main_skill') or 'None'})"
+        f"Lv{data.get('level')} {cls_str}"
     )
+    console.print(_display_pob_selection(data), markup=False)
     console.print(
         f"  [bold green]{_display_effective_dps(data)}[/bold green] | "
         f"Player TotalDPS: {data['total_dps']:,.1f} | "
         f"TotalEHP: [bold]{data['total_ehp']:,.1f}[/bold]"
     )
+    spirit = (
+        f"{data['spirit_reserved']}/{data['spirit_total']} reserved "
+        f"({data['spirit_unreserved']:+d} free)"
+        if data["spirit_calculated"]
+        else "unavailable"
+    )
     console.print(
         f"  Pools  : Life {data['life']:,.0f} | ES {data['energy_shield']:,.0f} | "
-        f"Mana {data['mana']:,.0f} | "
-        f"Spirit {data['spirit_unreserved']}/{data['spirit_total']} unreserved"
+        f"Mana {data['mana']:,.0f} | Spirit {spirit}"
     )
     chaos_lbl = "Immune (CI)" if data.get("chaos_immune") else f"{data['chaos_resist']:.0f}%"
     console.print(
@@ -848,6 +947,7 @@ def pob_load_cmd(
         typer.Option("--level", help="Optional character level override for GGG .build JSON."),
     ] = None,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Load a PoB2 share code, pobb.in URL, XML, or GGG .build JSON into a persistent named slot."""
 
@@ -860,13 +960,19 @@ def pob_load_cmd(
         out["snapshot_path"] = str(snap)
         return out
 
-    _run_cli(json_output, _compute, lambda d: _render_build_stats(d, "Loaded PoB2 Build"))
+    _run_cli(
+        json_output,
+        _compute,
+        lambda d: _render_build_stats(d, "Loaded PoB2 Build", lang),
+        lang=lang,
+    )
 
 
 @pob_app.command("stats")
 def pob_stats_cmd(
     slot: Annotated[str, typer.Option("--slot", help="Named PoB2 build slot.")] = "main",
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Extract FullDPS, TotalEHP, Life/ES/Mana, Spirit, resistances, Block, and Deflection."""
 
@@ -877,7 +983,7 @@ def pob_stats_cmd(
         out["slot"] = slot
         return out
 
-    _run_cli(json_output, _compute, _render_build_stats)
+    _run_cli(json_output, _compute, lambda d: _render_build_stats(d, lang=lang), lang=lang)
 
 
 @pob_app.command("audit")
@@ -891,6 +997,7 @@ def pob_audit_cmd(
         typer.Option("--apply", help="Persistently strip inflated PoB-warrior flags on the slot."),
     ] = False,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Dewatering audit: strip unsustainable config inflation vs Pinnacle Boss baseline."""
 
@@ -909,18 +1016,20 @@ def pob_audit_cmd(
     def _render(data: dict[str, Any]) -> None:
         raw_s = data["raw_stats"]
         sus_s = data["sustainable_pinnacle_stats"]
-        use_total = (raw_s["full_dps"] <= 0.0) and (raw_s["total_dps"] > 0.0)
-        dps_label = "TotalDPS" if use_total else "FullDPS"
-        raw_dps = raw_s["total_dps"] if use_total else raw_s["full_dps"]
-        sus_dps = sus_s["total_dps"] if use_total else sus_s["full_dps"]
+        console.print(_display_pob_selection(sus_s, lang), markup=False)
+        if lang == "zh":
+            typer.echo(format_audit_zh(data))
+            return
         console.print(
-            f"[bold cyan]Dewatering Audit[/bold cyan] [{data['slot_name']}]: "
-            f"{dps_label} {raw_dps:,.1f} -> "
-            f"[bold green]{sus_dps:,.1f}[/bold green] "
-            f"(inflation +{data['dps_inflation_pct']:.1f}%) | "
+            f"[bold cyan]Dewatering Audit[/bold cyan] ({data['slot_name']}) "
+            f"Enemy {data['configured_boss']} -> {data['audited_boss']} | "
+            f"{_display_effective_dps(raw_s)} -> "
+            f"[bold green]{_display_effective_dps(sus_s)}[/bold green] "
+            f"(inflation {data['dps_inflation_pct']:+.1f}%) | "
             f"TotalEHP {raw_s['total_ehp']:,.1f} -> [bold]{sus_s['total_ehp']:,.1f}[/bold] "
-            f"(inflation +{data['ehp_inflation_pct']:.1f}%)"
+            f"(inflation {data['ehp_inflation_pct']:+.1f}%)"
         )
+        _render_audited_spirit(data)
         for sf in data.get("stripped_flags", []):
             console.print(
                 f"  • Stripped [bold]{sf['flag']}[/bold]={sf['raw_value']!r} "
@@ -931,7 +1040,7 @@ def pob_audit_cmd(
         for bn in data.get("bottlenecks", []):
             console.print(f"  [magenta]Bottleneck:[/magenta] {bn}")
 
-    _run_cli(json_output, _compute, _render)
+    _run_cli(json_output, _compute, _render, lang=lang)
 
 
 @pob_app.command("compare")
@@ -947,6 +1056,7 @@ def pob_compare_cmd(
         typer.Option("--dewater", help="Compare sustainable Pinnacle Boss dewatered stats."),
     ] = False,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Compare two persisted PoB2 slots across DPS/EHP, gear, skills, passives, and Gold respec."""
 
@@ -976,7 +1086,7 @@ def pob_compare_cmd(
             f"{respec['refunded_ascendancy_points']} Ascendancy)"
         )
 
-    _run_cli(json_output, _compute, _render)
+    _run_cli(json_output, _compute, _render, lang=lang)
 
 
 @pob_app.command("hc-audit")
@@ -993,6 +1103,7 @@ def pob_hc_audit_cmd(
         typer.Option("--apply", help="Persistently strip inflated PoB-warrior flags on the slot."),
     ] = False,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Audit HC Pinnacle Boss Max Hits, Bleed/Poison ES bypass, Chaos 2x ES, & Gold respecs."""
 
@@ -1027,7 +1138,7 @@ def pob_hc_audit_cmd(
                 f"{nd['ehp_pct']:+.2f}% EHP, {nd['respec_gold_cost']:,} Gold)"
             )
 
-    _run_cli(json_output, _compute, _render)
+    _run_cli(json_output, _compute, _render, lang=lang)
 
 
 @pob_app.command("eval-item")
@@ -1173,6 +1284,7 @@ def pob_nodes_cmd(
     ] = True,
     league: Annotated[str, typer.Option("--league", help="PoE2 league name.")] = DEFAULT_LEAGUE,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Rank reachable notables, Amulet anoints (anoint), or Megalomaniac combos + Trade2 URL."""
 
@@ -1240,7 +1352,7 @@ def pob_nodes_cmd(
             )
         console.print(table)
 
-    _run_cli(json_output, _compute, _render)
+    _run_cli(json_output, _compute, _render, lang=lang)
 
 
 @pob_app.command("runes")
@@ -1329,6 +1441,7 @@ def pob_calc_breakdown_cmd(
         int, typer.Option("--max-mods", help="Maximum modifier provenance rows to return.")
     ] = 40,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Explain exact PoB2 calculation formulas & modifier provenance (BASE/INC/MORE/FLAG)."""
 
@@ -1371,7 +1484,7 @@ def pob_calc_breakdown_cmd(
                 )
             console.print(table)
 
-    _run_cli(json_output, _compute, _render)
+    _run_cli(json_output, _compute, _render, lang=lang)
 
 
 @pob_app.command("supports")
@@ -1425,6 +1538,7 @@ def pob_supports_cmd(
         int, typer.Option("--top", help="Number of top support gem candidates to return.")
     ] = 15,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Rank compatible PoE2 0.5.5 Support Gems (Tier I-III + Lineage) with Mana/Spirit checks."""
 
@@ -1483,7 +1597,7 @@ def pob_supports_cmd(
             )
         console.print(table)
 
-    _run_cli(json_output, _compute, _render)
+    _run_cli(json_output, _compute, _render, lang=lang)
 
 
 @pob_app.command("radius-jewels")
@@ -1689,6 +1803,7 @@ def pob_import_local_cmd(
         typer.Option("--list", help="List detected local PoB2 .xml builds without loading."),
     ] = False,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Discover or load saved local Path of Building (PoE2) .xml builds (zero-auth)."""
 
@@ -1720,6 +1835,9 @@ def pob_import_local_cmd(
             console.print(table)
             return
         st = data["stats"]
+        if lang == "zh":
+            _render_build_stats({**st, "slot": data["slot"]}, lang=lang)
+            return
         console.print(
             f"[bold green]Loaded local PoB2 build[/bold green] {data['build_name']} -> "
             f"[{data['slot']}] ({st.get('ascendancy_name') or st.get('class_name')} "
@@ -1727,7 +1845,7 @@ def pob_import_local_cmd(
             f"EHP={st.get('total_ehp', 0):,.1f})"
         )
 
-    _run_cli(json_output, _compute, _render)
+    _run_cli(json_output, _compute, _render, lang=lang)
 
 
 @pob_app.command("import-character")
@@ -1743,6 +1861,7 @@ def pob_import_character_cmd(
         typer.Option("--list", help="List characters on your GGG OAuth account."),
     ] = False,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Import a 国服 PoE2DB export or an international GGG account character."""
 
@@ -1769,6 +1888,9 @@ def pob_import_character_cmd(
             console.print(table)
             return
         st = data["stats"]
+        if lang == "zh":
+            _render_build_stats({**st, "slot": data["slot"]}, lang=lang)
+            return
         console.print(
             f"[bold green]Imported character[/bold green] ({data['realm']}) -> "
             f"[{data['slot']}] ({st.get('ascendancy_name') or st.get('class_name')} "
@@ -1776,7 +1898,7 @@ def pob_import_character_cmd(
             f"EHP={st.get('total_ehp', 0):,.1f})"
         )
 
-    _run_cli(json_output, _compute, _render)
+    _run_cli(json_output, _compute, _render, lang=lang)
 
 
 @auth_app.command("login")
@@ -2047,6 +2169,7 @@ def econ_price_cmd(
     """Look up live PoE2 CurrencyQuote normalized to {exalted, chaos, divine} (Exalted = 1.0)."""
 
     def _compute() -> dict[str, Any]:
+        require_text_for_socket_query(query)
         econ = get_economy_service()
         rates = econ.get_reference_rates(league)
         quote = econ.get_price(query, league=league, category=category)
@@ -2556,6 +2679,7 @@ def trade_check_cmd(
     def _compute() -> dict[str, Any]:
         raw_txt = _read_item_input(file_path=file_path, text=text, positional=positional)
         assert raw_txt is not None
+        require_text_for_socket_query(raw_txt)
         res = get_trade_advisor().price_check_item(
             raw_txt,
             league=league,
@@ -3376,6 +3500,7 @@ def ninja_character_cmd(
         bool, typer.Option("--refresh", help="Bypass 30-minute character PoB cache.")
     ] = False,
     json_output: JsonOpt = False,
+    lang: BuildLangOpt = "en",
 ) -> None:
     """Import a live poe.ninja character, probe time-machine timeline, or load/audit in PoB2."""
 
@@ -3417,9 +3542,29 @@ def ninja_character_cmd(
             if data.get("character")
             else data["requested_source"]
         )
+        if lang == "zh":
+            typer.echo(ident)
+            if data.get("pob_stats"):
+                _render_build_stats({**data["pob_stats"], "slot": slot}, lang=lang)
+            else:
+                cls = " / ".join(filter(None, (data["class_name"], data["ascendancy_name"])))
+                typer.echo(f"{data['level']} 级 {cls}，存档技能 {data['main_skill'] or '未知'}")
+                for key, label in (
+                    ("active_skills", "主动技能"), ("keystones", "核心天赋"),
+                    ("ascendancy_notables", "升华天赋"),
+                ):
+                    if data[key]:
+                        typer.echo(f"{label}　" + "、".join(data[key]))
+            if data.get("class_notables"):
+                typer.echo("职业天赋　" + "、".join(data["class_notables"]))
+            if data.get("unique_items"):
+                typer.echo("传奇装备　" + "、".join(data["unique_items"]))
+            if data.get("dewatered_audit"):
+                typer.echo(format_audit_zh(data["dewatered_audit"]))
+            return
         console.print(
             f"[bold cyan]{ident}[/bold cyan] — Lv{data['level']} {cls_lbl} "
-            f"(Main: {data.get('main_skill') or 'None'} | src: {data['source_kind']})"
+            f"(Saved skill: {data.get('main_skill') or 'None'} | src: {data['source_kind']})"
         )
         if data.get("unique_items"):
             console.print(f"  Uniques  : {', '.join(data['unique_items'][:8])}")
@@ -3429,15 +3574,17 @@ def ninja_character_cmd(
             _render_build_stats(
                 {**data["pob_stats"], "slot": data.get("pob_slot") or slot},
                 "Headless PoB2 Stats",
+                lang,
             )
         if data.get("dewatered_audit"):
             aud = data["dewatered_audit"]
+            _render_audited_spirit(aud)
             console.print(
                 f"  Audit    : DPS inflation +{aud['dps_inflation_pct']:.1f}% | "
                 f"EHP inflation +{aud['ehp_inflation_pct']:.1f}%"
             )
 
-    _run_cli(json_output, _compute, _render)
+    _run_cli(json_output, _compute, _render, lang=lang)
 
 
 # ---------------------------------------------------------------------------

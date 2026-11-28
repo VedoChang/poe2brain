@@ -952,6 +952,11 @@ def build_item_trade_query(
         else:
             extra_stat_groups.append(built["group"])
 
+    if item.rune_sockets:
+        _set_filter(
+            "equipment_filters", "total_augment_sockets",
+            {"min": item.rune_sockets, "max": item.rune_sockets},
+        )
     cap_unauth_stat_groups(and_filters, extra_stat_groups)
     query["stats"].extend(extra_stat_groups)
     if filters_block:

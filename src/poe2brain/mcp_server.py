@@ -20,6 +20,7 @@ from typing import Any, Literal
 import httpx
 
 from poe2brain import ATTRIBUTION, LICENSE_SPDX, LICENSE_SUMMARY, __version__
+from poe2brain.browser_handoff import BrowserVerificationRequired
 from poe2brain.config import (
     BUNDLED_DATA_DIR,
     CN_FILTER_DIR_HELP,
@@ -70,6 +71,8 @@ from poe2brain.filters.preview import resolve_filter_install_dir
 from poe2brain.filters.soundpacks import SCALE_INTERVALS
 from poe2brain.filters.themes import parse_look_intent
 from poe2brain.knowledge import KnowledgeService, MetaService, build_waystone_regex_plan
+from poe2brain.knowledge.build_names import BuildLanguage, chinese_build_report
+from poe2brain.knowledge.zh_aliases import SocketedItemTextRequired, require_text_for_socket_query
 from poe2brain.models.common import AffixSide, EngineStatus
 from poe2brain.models.filters import (
     BuildFilterContext,
@@ -133,7 +136,10 @@ def get_mcp_server(profile: str = "full") -> Any:
         instructions=(
             f"{ATTRIBUTION}. License: {LICENSE_SUMMARY}. "
             "Check poe2_status first. If game_realm is null, ask the player to choose "
-            "国服 (cn) or 国际服 (international), then call poe2_init with their choice."
+            "国服 (cn) or 国际服 (international), then call poe2_init with their choice. "
+            "For Chinese build conversations pass lang='zh' to the PoB and character tools. "
+            "Write in Chinese using names_zh for gems, passives, classes and ascendancies. "
+            "Keep the source name for unlisted terms."
         ),
         website_url=REPO_URL,
     )
@@ -470,10 +476,20 @@ def resolve_live_crafting_prices(
 
 
 def format_domain_error(exc: Exception) -> dict[str, Any]:
+    if isinstance(exc, BrowserVerificationRequired):
+        return {
+            "ok": False, "error_type": "BrowserVerificationRequired", "error": str(exc),
+            "browser_url": exc.browser_url, "hint": exc.hint,
+        }
     if isinstance(exc, RealmUnavailableError):
         return {
             "ok": False, "game_realm": "cn", "error_type": "RealmUnavailableError",
             "error": str(exc), "hint": exc.hint,
+        }
+    if isinstance(exc, SocketedItemTextRequired):
+        return {
+            "ok": False, "error_type": "SocketedItemTextRequired", "error": str(exc),
+            "item_name": exc.item_name, "socket_count": exc.socket_count,
         }
     if isinstance(exc, RemovedLeverError):
         return {
@@ -532,9 +548,12 @@ def format_domain_error(exc: Exception) -> dict[str, Any]:
     }
 
 
-def _safe_tool_call(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+def _safe_tool_call(
+    fn: Callable[[], dict[str, Any]], *, lang: BuildLanguage = "en"
+) -> dict[str, Any]:
     try:
-        return fn()
+        result = fn()
+        return chinese_build_report(result) if lang == "zh" else result
     except Exception as exc:
         return format_domain_error(exc)
 
@@ -1204,6 +1223,7 @@ def poe2_pob_load(
     source: str,
     slot: str = "main",
     level: int | None = None,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Load a PoB code, converted 国服 PoE2DB page, share URL, XML, or GGG .build JSON."""
 
@@ -1215,11 +1235,11 @@ def poe2_pob_load(
         out["slot"] = slot
         return out
 
-    return _safe_tool_call(_run)
+    return _safe_tool_call(_run, lang=lang)
 
 
 @_mcp_tool
-def poe2_pob_stats(slot: str = "main") -> dict[str, Any]:
+def poe2_pob_stats(slot: str = "main", lang: BuildLanguage = "en") -> dict[str, Any]:
     """Extract FullDPS, TotalEHP, Life/ES/Mana, Spirit, resists, Block, Deflection, and Armour."""
 
     def _run() -> dict[str, Any]:
@@ -1229,7 +1249,7 @@ def poe2_pob_stats(slot: str = "main") -> dict[str, Any]:
         out["slot"] = slot
         return out
 
-    return _safe_tool_call(_run)
+    return _safe_tool_call(_run, lang=lang)
 
 
 @_mcp_tool
@@ -1237,6 +1257,7 @@ def poe2_pob_audit(
     source: str | None = None,
     slot: str = "main",
     apply_dewater: bool = False,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Dewatering audit: strip PoB-warrior config inflation vs sustainable Pinnacle stats."""
 
@@ -1252,7 +1273,7 @@ def poe2_pob_audit(
             save_pob_slot_snapshot(svc, slot)
         return audit.model_dump(mode="json")
 
-    return _safe_tool_call(_run)
+    return _safe_tool_call(_run, lang=lang)
 
 
 @_mcp_tool
@@ -1318,6 +1339,7 @@ def poe2_pob_suggest_nodes(
     max_exalted: float | None = None,
     securable_only: bool = True,
     league: str = DEFAULT_LEAGUE,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Rank reachable notables, Amulet anoints (anoint), or Megalomaniac combos + Trade2 search."""
 
@@ -1353,7 +1375,7 @@ def poe2_pob_suggest_nodes(
             "upgrades": [n.model_dump(mode="json") for n in nodes],
         }
 
-    return _safe_tool_call(_run)
+    return _safe_tool_call(_run, lang=lang)
 
 
 @_mcp_tool
@@ -1422,6 +1444,7 @@ def poe2_pob_compare(
     slot_a: str = "early",
     slot_b: str = "main",
     dewater: bool = False,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Compare two loaded PoB2 slots across DPS/EHP, gear, skills, passives, and Gold respec."""
     return _safe_tool_call(
@@ -1429,7 +1452,8 @@ def poe2_pob_compare(
             slot_a=slot_a,
             slot_b=slot_b,
             dewater=dewater,
-        )
+        ),
+        lang=lang,
     )
 
 
@@ -1439,6 +1463,7 @@ def poe2_pob_hc_audit(
     slot: str = "main",
     top_nodes: int = 5,
     apply_dewater: bool = False,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Audit Hardcore Pinnacle Boss one-shot Max Hits, Bleed/Poison ES bypass, & Gold respecs."""
     return _safe_tool_call(
@@ -1447,7 +1472,8 @@ def poe2_pob_hc_audit(
             slot=slot,
             top_nodes=top_nodes,
             apply_dewater=apply_dewater,
-        )
+        ),
+        lang=lang,
     )
 
 
@@ -1611,6 +1637,7 @@ def poe2_pob_calc_breakdown(
     slot: str = "main",
     skill_group: int | None = None,
     max_mods: int = 40,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Explain exact PoB2 calculation formulas & modifier provenance (BASE/INC/MORE/FLAG)."""
     return _safe_tool_call(
@@ -1619,7 +1646,8 @@ def poe2_pob_calc_breakdown(
             slot=slot,
             skill_group=skill_group,
             max_mods=max_mods,
-        )
+        ),
+        lang=lang,
     )
 
 
@@ -1635,6 +1663,7 @@ def poe2_pob_supports(
     include_lineage: bool = True,
     exclude_lineage_conflicts: bool = False,
     top_n: int = 15,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Rank compatible PoE2 0.5.5 Support Gems (Tier I-III + Lineage) with Mana/Spirit checks."""
     return _safe_tool_call(
@@ -1649,7 +1678,8 @@ def poe2_pob_supports(
             include_lineage=include_lineage,
             exclude_lineage_conflicts=exclude_lineage_conflicts,
             top_n=top_n,
-        )
+        ),
+        lang=lang,
     )
 
 
@@ -1791,6 +1821,7 @@ def poe2_pob_import_local(
     builds_dir: str | None = None,
     slot: str = "main",
     list_only: bool = False,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Discover or load saved local Path of Building (PoE2) .xml builds without OAuth."""
     return _safe_tool_call(
@@ -1799,7 +1830,8 @@ def poe2_pob_import_local(
             builds_dir=builds_dir,
             slot=slot,
             list_only=list_only,
-        )
+        ),
+        lang=lang,
     )
 
 
@@ -1809,6 +1841,7 @@ def poe2_pob_import_character(
     realm: str = "poe2",
     slot: str = "main",
     list_only: bool = False,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Import a converted 国服 character page, PoB Code, or GGG account character."""
     return _safe_tool_call(
@@ -1817,7 +1850,8 @@ def poe2_pob_import_character(
             realm=realm,
             slot=slot,
             list_only=list_only,
-        )
+        ),
+        lang=lang,
     )
 
 
@@ -1855,6 +1889,7 @@ def poe2_currency_price(
     """Get live PoE2 CurrencyQuote in {exalted, chaos, divine} (Exalted=1.0) with trend & volume."""
 
     def _run() -> dict[str, Any]:
+        require_text_for_socket_query(query)
         econ = get_economy_service()
         rates = econ.get_reference_rates(league)
         if query.strip().lower() in ("rates", "reference", "all"):
@@ -2140,6 +2175,7 @@ def poe2_price_check(
     """Price-check a PoE2 item across live exchange and trade2 listings with fixer warnings."""
 
     def _run() -> dict[str, Any]:
+        require_text_for_socket_query(item_text)
         res = get_trade_advisor().price_check_item(
             item_text,
             league=league,
@@ -3218,6 +3254,7 @@ def poe2_ninja_character(
     slot: str = "main",
     audit: bool = False,
     force_refresh: bool = False,
+    lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
     """Import a live poe.ninja character, probe time-machine timeline, or load/audit in PoB2."""
     return _safe_tool_call(
@@ -3231,7 +3268,8 @@ def poe2_ninja_character(
             slot=slot,
             audit=audit,
             force_refresh=force_refresh,
-        )
+        ),
+        lang=lang,
     )
 
 
