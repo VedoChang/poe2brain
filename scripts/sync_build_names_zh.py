@@ -10,6 +10,7 @@ Tencent and international trade2 stat IDs identify the same modifier in both lan
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 from collections import defaultdict
@@ -17,7 +18,6 @@ from contextlib import closing
 from html.parser import HTMLParser
 from urllib.parse import unquote
 
-from opencc import OpenCC
 from sync_gamedata import parse_pob_gems
 
 from poe2brain.config import BUNDLED_DATA_DIR, POE2_PATCH, get_pob2_paths
@@ -100,7 +100,7 @@ def trade_modifier_templates(http: Poe2HttpClient) -> dict[str, str]:
     candidates: dict[str, set[str]] = defaultdict(set)
     for stat in english.keys() & chinese.keys():
         en, zh = english[stat], chinese[stat]
-        if en.count("#") != zh.count("#") or en.count("#") > 1:
+        if en.count("#") != zh.count("#") or (en.count("#") > 1 and "\n" in zh):
             continue
         candidates[zh].add(en)
         if stat.startswith("skill.") and zh.startswith("获得技能: 等级 # "):
@@ -109,6 +109,8 @@ def trade_modifier_templates(http: Poe2HttpClient) -> dict[str, str]:
 
 
 def main() -> None:
+    from opencc import OpenCC
+
     ee2 = BUNDLED_DATA_DIR / "ee2"
     rev = json.loads((ee2 / "ee2_manifest.json").read_text())["commit"]
     base = f"https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/{rev}/renderer/public/data/cmn-Hant"
@@ -164,9 +166,6 @@ def main() -> None:
             )
     skills.update({en: next(iter(zh)) for en, zh in official_grants.items() if len(zh) == 1})
     passives.update(catalog["passive"])
-    (BUNDLED_DATA_DIR / f"item_modifiers_zh_{POE2_PATCH}.json").write_text(
-        json.dumps(templates, sort_keys=True, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
     src = get_pob2_paths().src_dir
     classes = json.loads((src / "TreeData" / "0_5" / "tree.json").read_text())["classes"]
     catalog["class"] = {c["name"]: catalog["class"][c["name"]] for c in classes}
@@ -178,10 +177,14 @@ def main() -> None:
         if len(translations) == 1:
             skills.setdefault(name, next(iter(translations)))
     data = {**catalog, "passive": passives, "skill": skills}
-    path = BUNDLED_DATA_DIR / f"build_names_zh_{POE2_PATCH}.json"
-    path.write_text(
-        json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    seed_path = BUNDLED_DATA_DIR / f"zh_localization_{POE2_PATCH}.json.gz"
+    with gzip.open(seed_path, "wt", encoding="utf-8") as gz:
+        json.dump(
+            {"patch": POE2_PATCH, "build_names": data, "item_modifiers": templates},
+            gz,
+            sort_keys=True,
+            ensure_ascii=False,
+        )
 
 
 if __name__ == "__main__":

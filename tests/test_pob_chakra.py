@@ -2,10 +2,7 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from xml.etree import ElementTree as ET
 
-import pytest
-
-from poe2brain.pob import BuildService, Pob2Bridge
-from poe2brain.pob.bridge import Pob2BridgeError
+from poe2brain.pob import BuildService
 
 
 def _build(*bindings: tuple[str, str]) -> str:
@@ -31,7 +28,10 @@ def _build(*bindings: tuple[str, str]) -> str:
     return ET.tostring(root, encoding="unicode")
 
 
-def test_chakra_import_uses_pob_rune_effects_and_survives_reopen() -> None:
+def test_chakra_import_uses_pob_rune_effects_and_survives_reopen(
+    build_service: BuildService,
+) -> None:
+    slot = "chakra_reopen"
     native = [
         ("Boots Rune #1", "Farrul's Rune of the Chase"),
         ("Helmet Rune #1", "Saqawal's Rune of Memory"),
@@ -39,37 +39,49 @@ def test_chakra_import_uses_pob_rune_effects_and_survives_reopen() -> None:
         ("Body Armour Rune #2", "Greater Desert Rune"),
         ("Gloves Rune #1", "Rune of Culmination"),
     ]
-    with BuildService(bridge=Pob2Bridge(use_daemon=False), owns_bridge=True) as service:
-        empty = service.load_build(_build())
-        expected = service.load_build(_build(*native))
-        assert expected.movement_speed_mod > empty.movement_speed_mod
-        loose = [("Chakra", name) for _, name in reversed(native)]
-        assert service.load_build(_build(*loose)) == expected
-        saved = service.export_build(fmt="xml")
-        assert "Rune: Greater Iron Rune" in saved
-        assert {
-            (slot.get("slotName"), slot.get("runeName"))
-            for slot in ET.fromstring(saved).findall("Items/ItemSet/RuneSlot")
-        } == set(native)
-        assert service.load_build(saved) == expected
+    empty = build_service.load_build(_build(), slot=slot)
+    expected = build_service.load_build(_build(*native), slot=slot)
+    assert expected.movement_speed_mod > empty.movement_speed_mod
+    loose = [("Chakra", name) for _, name in reversed(native)]
+    assert build_service.load_build(_build(*loose), slot=slot) == expected
+    saved = build_service.export_build(slot=slot, fmt="xml")
+    assert "Rune: Greater Iron Rune" in saved
+    assert {
+        (s.get("slotName"), s.get("runeName"))
+        for s in ET.fromstring(saved).findall("Items/ItemSet/RuneSlot")
+    } == set(native)
+    assert build_service.load_build(saved, slot=slot) == expected
 
 
-def test_chakra_import_requires_determinate_effects_and_preserves_previous_slot() -> None:
+def test_chakra_import_surfaces_ambiguous_or_overflow_runes_without_aborting(
+    build_service: BuildService,
+) -> None:
+    slot = "chakra_ambiguous"
     occupied = [
         ("Body Armour Rune #1", "Greater Desert Rune"),
         ("Body Armour Rune #2", "Greater Storm Rune"),
         ("Gloves Rune #1", "Rune of Culmination"),
     ]
-    with BuildService(bridge=Pob2Bridge(use_daemon=False), owns_bridge=True) as service:
-        expected = service.load_build(_build(*occupied, ("Helmet Rune #1", "Emergent Instinct")))
-        assert service.load_build(_build(*occupied, ("Chakra", "Emergent Instinct"))) == expected
-        with pytest.raises(Pob2BridgeError, match="positions are missing"):
-            service.load_build(_build(("Chakra", "Emergent Instinct")))
-        with pytest.raises(Pob2BridgeError, match="do not fit"):
-            service.load_build(
-                _build(
-                    ("Chakra", "Farrul's Rune of the Chase"),
-                    ("Chakra", "Farrul's Rune of the Chase"),
-                )
-            )
-        assert service.get_stats() == expected
+    expected = build_service.load_build(
+        _build(*occupied, ("Helmet Rune #1", "Emergent Instinct")), slot=slot
+    )
+    assert (
+        build_service.load_build(_build(*occupied, ("Chakra", "Emergent Instinct")), slot=slot)
+        == expected
+    )
+
+    ambiguous = build_service.load_build(_build(("Chakra", "Emergent Instinct")), slot=slot)
+    assert any("Emergent Instinct" in w for w in ambiguous.import_warnings)
+    audit = build_service.audit_build(slot)
+    assert any(
+        m.source == "Chakra" and m.line == "Emergent Instinct" for m in audit.unparsed_modifiers
+    )
+
+    overflow = build_service.load_build(
+        _build(
+            ("Chakra", "Farrul's Rune of the Chase"),
+            ("Chakra", "Farrul's Rune of the Chase"),
+        ),
+        slot=slot,
+    )
+    assert any("Farrul's Rune of the Chase" in w for w in overflow.import_warnings)

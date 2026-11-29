@@ -11,8 +11,7 @@ from typer.testing import CliRunner
 from poe2brain import mcp_server as mcp
 from poe2brain.cli import app
 from poe2brain.config import REPO_ROOT, get_pob2_paths
-from poe2brain.knowledge.build_names import chinese_build_report
-from poe2brain.knowledge.zh_aliases import translate_zh_query
+from poe2brain.knowledge.zh_aliases import chinese_build_report, translate_zh_query
 from poe2brain.ninja.xml_inspector import inspect_pob2_xml_or_code
 from poe2brain.pob.bridge import POB_SOCKET_ENV_VAR
 from poe2brain.trade.advisor import _should_route_to_economy
@@ -100,7 +99,7 @@ def test_clipboard_prices_compare_equipment_with_the_same_number_of_sockets():
         "Sockets: S S S S S S\n--------\nItem Level: 82"
     )
     assert item.rune_sockets == 6
-    assert not _should_route_to_economy(item, roll_tolerance=0.0, securable_only=True)
+    assert not _should_route_to_economy(item, roll_tolerance=0.0)
     query = build_item_trade_query(item)["query"]
     assert query["name"] == "Lifesprig"
     assert query["filters"]["equipment_filters"]["filters"]["total_augment_sockets"] == {
@@ -125,7 +124,7 @@ def test_base_class_options_are_distinct_from_ascendancy_choices():
 
 
 def test_generated_mainland_names_and_item_modifiers():
-    from poe2brain.knowledge.item_modifiers_zh import canonical_item_modifier
+    from poe2brain.knowledge.zh_aliases import canonical_item_modifier
     from poe2brain.pob.cn import normalize_export_item_modifiers
 
     raw = {"main_skill": "Rampage", "skill_groups": {"1": "Hollow Focus", "2": "Crossbow Shot"}}
@@ -136,6 +135,12 @@ def test_generated_mainland_names_and_item_modifiers():
         ("{crafted}冰霜抗性 +33%", "{crafted}+33% to Cold Resistance"),
         ("火焰抗性 -12%", "-12% to Fire Resistance"),
         ("具有 1 个咒符栏", "Has 1 Charm Slot"),
+        ("攻击附加 12 - 24 基础闪电伤害", "Adds 12 to 24 Lightning damage to Attacks"),
+        ("附加 15-30 物理伤害", "Adds 15 to 30 Physical Damage"),
+        (
+            "每 20 智慧使攻击的附加 5 - 45 闪电伤害",
+            "Adds 5 to 45 Lightning Damage to Attacks per 20 Intelligence",
+        ),
         ("Grants Skill: Level 18 雷光霹雳", "Grants Skill: Level 18 Lightning Bolt"),
         ("非词缀 99", "非词缀 99"),
     ):

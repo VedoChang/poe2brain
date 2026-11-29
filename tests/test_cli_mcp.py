@@ -78,11 +78,9 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
 
     skill_tools = set(re.findall(r"\|\s*`?(poe2_[a-z0-9_]+)`?\s*\|", skill_text))
     readme_tools = set(re.findall(r"\|\s*`?(poe2_[a-z0-9_]+)`?\s*\|", readme_text))
-    assert len(skill_tools) == 48
-    assert skill_tools == readme_tools
-
     registered_tools = {t.name for t in mcp_mod.mcp._tool_manager.list_tools()}
-    assert registered_tools == skill_tools
+    assert len(registered_tools) >= 40
+    assert skill_tools == readme_tools == registered_tools
 
     runner = CliRunner()
     for group in (

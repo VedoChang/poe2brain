@@ -1284,12 +1284,12 @@ class WaystoneRegexEngine:
                     ("cold_resist", "cold res"),
                     ("lightning_resist", "light.*res"),
                 ):
-                    val = (
-                        getattr(stats_obj, res_attr, 75.0)
-                        if not isinstance(stats_obj, Mapping)
-                        else float(stats_obj.get(res_attr, 75.0) or 75.0)
+                    raw_val = (
+                        stats_obj.get(res_attr)
+                        if isinstance(stats_obj, Mapping)
+                        else getattr(stats_obj, res_attr, None)
                     )
-                    if val < 75.0 and res_tok not in clauses:
+                    if raw_val is not None and float(raw_val) < 75.0 and res_tok not in clauses:
                         clauses.append(res_tok)
                         break
 

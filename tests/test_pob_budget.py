@@ -2,14 +2,13 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
-from collections.abc import Iterator
 from fractions import Fraction
 from xml.etree import ElementTree as ET
 
 import pytest
 from pydantic import ValidationError
 
-from poe2brain.pob import BuildService, Pob2Bridge, Pob2BridgeError
+from poe2brain.pob import BuildService, Pob2BridgeError
 from poe2brain.pob.budget import BudgetOffer, plan_budget_upgrades
 from poe2brain.trade import budget_offers
 
@@ -19,17 +18,16 @@ def ring(name: str, *mods: str) -> str:
 
 
 @pytest.fixture(scope="module")
-def buyer() -> Iterator[BuildService]:
-    with BuildService(bridge=Pob2Bridge(use_daemon=False), owns_bridge=True) as svc:
-        svc.create_character("Sorceress", "Stormweaver", level=85, slot="buyer")
-        svc.set_gem_links(["Spark 1/0"], slot="buyer", label="Spark")
-        svc.equip_item(
-            ring("Ember Band", "+30% to Fire Resistance"), slot="buyer", target_slot="Ring 1"
-        )
-        svc.equip_item(
-            ring("Rime Band", "+30% to Cold Resistance"), slot="buyer", target_slot="Ring 2"
-        )
-        yield svc
+def buyer(shared_pob_service: BuildService) -> BuildService:
+    shared_pob_service.create_character("Sorceress", "Stormweaver", level=85, slot="buyer")
+    shared_pob_service.set_gem_links(["Spark 1/0"], slot="buyer", label="Spark")
+    shared_pob_service.equip_item(
+        ring("Ember Band", "+30% to Fire Resistance"), slot="buyer", target_slot="Ring 1"
+    )
+    shared_pob_service.equip_item(
+        ring("Rime Band", "+30% to Cold Resistance"), slot="buyer", target_slot="Ring 2"
+    )
+    return shared_pob_service
 
 
 def offer(slot: str, name: str, price: float, *mods: str) -> BudgetOffer:

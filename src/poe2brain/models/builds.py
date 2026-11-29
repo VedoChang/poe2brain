@@ -220,11 +220,14 @@ class BuildStats(Poe2Model):
     keystones: list[str] = Field(default_factory=list)
     notables: list[str] = Field(default_factory=list)
     ascendancy_notables: list[str] = Field(default_factory=list)
+    unresolved_equipment_slots: list[str] = Field(default_factory=list)
+    import_warnings: list[str] = Field(default_factory=list)
 
 
 class StrippedPobFlag(Poe2Model):
     flag: str
     raw_value: Any = None
+    sustainable_value: Any = None
     dps_inflation_pct: float = 0.0
     ehp_inflation_pct: float = 0.0
     reason: str = ""
@@ -278,7 +281,9 @@ class DewateredAudit(Poe2Model):
     stripped_flags: list[StrippedPobFlag] = Field(default_factory=list)
     unparsed_modifiers: list[UnparsedModifier] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    warning_codes: list[str] = Field(default_factory=list)
     bottlenecks: list[str] = Field(default_factory=list)
+    bottleneck_codes: list[str] = Field(default_factory=list)
     hc_rip_risks: list[HcRipRisk] = Field(default_factory=list)
     attribute_margins: dict[str, int] = Field(default_factory=dict)
     weapon_swap_audit: WeaponSwapAudit | None = None
@@ -380,7 +385,7 @@ class EquipmentSlotDiff(Poe2Model):
     after_name: str | None = None
     after_base: str | None = None
     after_rarity: str | None = None
-    change_type: Literal["added", "removed", "upgraded", "unchanged"]
+    change_type: Literal["added", "removed", "replaced", "modified", "unchanged"]
 
 
 class SkillGroupDiff(Poe2Model):
@@ -615,12 +620,19 @@ class RadiusJewelRankingReport(Poe2Model):
     jewel_name: str
     stat: str = "FullDPS"
     base_value: float = 0.0
+    measurement: Literal["example_jewel_swap", "passive_allocation"]
+    sample_rolls: list[str] = Field(default_factory=list)
     candidates: list[RadiusJewelCandidate] = Field(default_factory=list)
+
+
+WhatIfPieceKind = Literal[
+    "equipment_slot", "main_skill_group", "edited_item", "passive_tree", "config"
+]
 
 
 class WhatIfPieceAttribution(Poe2Model):
     label: str
-    kind: Literal["equipment_slot", "main_skill_group", "edited_item", "passive_tree"]
+    kind: WhatIfPieceKind
     effective_dps_delta: float = 0.0
     effective_dps_pct: float = 0.0
     total_ehp_delta: float = 0.0
@@ -653,6 +665,14 @@ class WhatIfReport(Poe2Model):
     edited_equipment_slot: str | None = None
     edited_item_text: str | None = None
     borrowed_from_slot: str | None = None
-    piece_attributions: list[WhatIfPieceAttribution] = Field(default_factory=list)
+    piece_attributions: list[WhatIfPieceAttribution] = Field(
+        default_factory=list, description="Each change measured alone on the original target build."
+    )
+    interaction_effective_dps_delta: float | None = Field(
+        default=None, description="Combined DPS change minus the sum of the isolated changes."
+    )
+    interaction_total_ehp_delta: float | None = Field(
+        default=None, description="Combined EHP change minus the sum of the isolated changes."
+    )
     scenario_matrix: list[WhatIfScenarioPoint] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

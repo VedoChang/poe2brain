@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import base64
+import hashlib
 import logging
 import os
 import re
@@ -20,7 +21,6 @@ from typing import Any, Literal
 import httpx
 
 from poe2brain import ATTRIBUTION, LICENSE_SPDX, LICENSE_SUMMARY, __version__
-from poe2brain.browser_handoff import BrowserVerificationRequired
 from poe2brain.config import (
     BUNDLED_DATA_DIR,
     CN_FILTER_DIR_HELP,
@@ -70,9 +70,14 @@ from poe2brain.filters import (
 from poe2brain.filters.preview import resolve_filter_install_dir
 from poe2brain.filters.soundpacks import SCALE_INTERVALS
 from poe2brain.filters.themes import parse_look_intent
+from poe2brain.http import BrowserVerificationRequired
 from poe2brain.knowledge import KnowledgeService, MetaService, build_waystone_regex_plan
-from poe2brain.knowledge.build_names import BuildLanguage, chinese_build_report
-from poe2brain.knowledge.zh_aliases import SocketedItemTextRequired, require_text_for_socket_query
+from poe2brain.knowledge.zh_aliases import (
+    BuildLanguage,
+    SocketedItemTextRequired,
+    chinese_build_report,
+    require_text_for_socket_query,
+)
 from poe2brain.models.common import AffixSide, EngineStatus
 from poe2brain.models.filters import (
     BuildFilterContext,
@@ -93,7 +98,7 @@ from poe2brain.pob import (
 )
 from poe2brain.pob.budget import BudgetObjective, BudgetOffer, plan_budget_upgrades
 from poe2brain.pob.local_sync import build_input_file
-from poe2brain.pob.service import IncompletePlannerEquipment, _close_default_build_service
+from poe2brain.pob.service import _close_default_build_service
 from poe2brain.trade import (
     ArbitrageScanner,
     EconomyService,
@@ -332,10 +337,17 @@ def _write_pob_slot_xml_atomic(xml_text: str, slot: str = "main") -> Path:
     return snap_path
 
 
+def _slot_xml_tag(xml_text: str) -> str:
+    return hashlib.sha256(xml_text.encode("utf-8")).hexdigest()
+
+
 def save_pob_slot_snapshot(svc: BuildService, slot: str = "main") -> Path:
     xml_text = svc.export_build(slot=slot, fmt="xml")
+    tag = _slot_xml_tag(xml_text)
     snap_path = _write_pob_slot_xml_atomic(xml_text, slot=slot)
-    _slot_hydration_bucket(svc)[slot] = xml_text
+    _slot_hydration_bucket(svc)[slot] = tag
+    if svc.bridge.socket_path is not None:
+        svc.bridge.call("slot_sync_tag", {"slot": slot, "setTag": tag})
     return snap_path
 
 
@@ -357,10 +369,18 @@ def ensure_pob_slot_loaded(
     snap_path = get_pob_slot_snapshot_path(slot)
     if snap_path.is_file():
         xml_text = snap_path.read_text(encoding="utf-8")
-        # Another client of the shared daemon can replace a live slot without changing this file.
-        if hydrated.get(slot) != xml_text or svc.bridge.socket_path is not None:
-            svc.load_build(xml_text, slot=slot, name=slot)
-            hydrated[slot] = xml_text
+        tag = _slot_xml_tag(xml_text)
+        if svc.bridge.socket_path is not None:
+            state = svc.bridge.call("slot_sync_tag", {"slot": slot})
+            if state.get("exists") and state.get("syncTag") == tag:
+                hydrated[slot] = tag
+                return True
+        elif hydrated.get(slot) == tag:
+            return True
+        svc.bridge.call(
+            "load_build_xml", {"slot": slot, "xml": xml_text, "name": slot, "syncTag": tag}
+        )
+        hydrated[slot] = tag
         return True
 
     if require_existing:
@@ -470,31 +490,19 @@ def resolve_live_crafting_prices(
             prices["Chaos Orb"] = float(rates.chaos_exalted)
         if prices:
             return prices, f"live_economy:{league}"
-    except Exception:
+    except (httpx.HTTPError, OSError):
         pass
     return None, "fallback_reference_0.5.5"
 
 
 def format_domain_error(exc: Exception, *, lang: BuildLanguage = "en") -> dict[str, Any]:
-    if isinstance(exc, IncompletePlannerEquipment):
-        return {
-            "ok": False,
-            "error_type": "IncompletePlannerEquipment",
-            "unresolved_slots": exc.slots,
-            "error": (
-                f"这份规划器文件有 {len(exc.slots)} 个装备槽缺少可还原的物品资料。"
-                if lang == "zh" else str(exc)
-            ),
-            "hint": (
-                "请从角色页复制 PoB 码，或导入编年史角色链接、PoB XML 存档。"
-                if lang == "zh"
-                else "Import a PoB code, a converted PoE2DB character URL, or a PoB XML save."
-            ),
-        }
     if isinstance(exc, BrowserVerificationRequired):
         return {
-            "ok": False, "error_type": "BrowserVerificationRequired", "error": str(exc),
-            "browser_url": exc.browser_url, "hint": exc.hint,
+            "ok": False,
+            "error_type": "BrowserVerificationRequired",
+            "error": str(exc),
+            "browser_url": exc.browser_url,
+            "hint": exc.hint_zh if lang == "zh" else exc.hint,
         }
     if isinstance(exc, RealmUnavailableError):
         return {
@@ -760,15 +768,17 @@ def execute_craft_odds(
         from poe2brain.models.crafting import CraftActionEval
 
         pb = PriceBook.build(prices, use_fallback_prices=True)
-        cost_f = pb.action_cost(res_f.lever, res_f.omens, use_category_fallback=True) or 180.0
+        cost_f = pb.action_cost(res_f.lever, res_f.omens, use_category_fallback=True)
         exp_att = (1.0 / res_f.hit_probability) if res_f.hit_probability > 0 else None
         ev_obj = CraftActionEval(
             lever_id=res_f.lever.lever_id,
             action_label=res_f.lever.name,
-            step_cost_exalted=round(cost_f, 4),
+            step_cost_exalted=round(cost_f, 4) if cost_f is not None else None,
             hit_probability=round(res_f.hit_probability, 6),
             expected_attempts_to_hit=round(exp_att, 3) if exp_att else None,
-            expected_cost_to_hit_exalted=round(cost_f * exp_att, 3) if exp_att else None,
+            expected_cost_to_hit_exalted=(
+                round(cost_f * exp_att, 3) if (cost_f is not None and exp_att) else None
+            ),
             eligible_pool_weight=res_f.eligible_pool_weight,
             target_weight=res_f.target_weight,
             notes=res_f.notes,
@@ -1980,6 +1990,58 @@ def poe2_boss_ev(
     return _safe_tool_call(_run)
 
 
+def execute_farming_strategy(
+    *,
+    stage: str = "early",
+    budget: str | float | int | None = None,
+    focus: str = "balanced",
+    slot: str | None = None,
+    league: str = DEFAULT_LEAGUE,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    from poe2brain.trade.farming import recommend_farming_strategies
+
+    norm_stage = stage.strip().lower()
+    if norm_stage not in ("day1", "early", "mid", "endgame"):
+        raise ValueError(f"Unsupported stage {stage!r}; expected day1|early|mid|endgame.")
+    norm_focus = focus.strip().lower()
+    if norm_focus not in ("balanced", "steady", "jackpot", "speed"):
+        raise ValueError(
+            f"Unsupported focus {focus!r}; expected balanced|steady|jackpot|speed."
+        )
+
+    econ = get_economy_service()
+    budget_ex: float | None = None
+    if budget is not None:
+        parsed = parse_unified_budget(budget)
+        if parsed is not None:
+            amt, unit = parsed
+            if unit == "div":
+                rates = econ.get_reference_rates(league, force_refresh=force_refresh)
+                if rates.divine_exalted <= 0:
+                    raise ValueError(f"Divine Orb rate is unavailable for {league!r}.")
+                budget_ex = amt * float(rates.divine_exalted)
+            else:
+                budget_ex = amt
+
+    b_stats = None
+    if slot:
+        b_svc = get_build_service()
+        ensure_pob_slot_loaded(b_svc, slot=slot, require_existing=True)
+        b_stats = b_svc.audit_build(slot=slot).sustainable_pinnacle_stats
+
+    return recommend_farming_strategies(
+        econ,
+        league=league,
+        stage=norm_stage,  # type: ignore[arg-type]
+        budget_exalted=budget_ex,
+        focus=norm_focus,  # type: ignore[arg-type]
+        build_stats=b_stats,
+        slot_name=slot,
+        force_refresh=force_refresh,
+    )
+
+
 @_mcp_tool
 def poe2_farming_strategy(
     stage: Literal["day1", "early", "mid", "endgame"] = "early",
@@ -1992,40 +2054,16 @@ def poe2_farming_strategy(
     """Rank Patch 0.5.5 league-start & endgame Atlas farming loops with live prices,
     Atlas Masters, Tablet/Waystone setups, and optional PoB2 build-fit scoring.
     """
-
-    def _run() -> dict[str, Any]:
-        from poe2brain.trade.farming import recommend_farming_strategies
-
-        econ = get_economy_service()
-        budget_ex: float | None = None
-        if budget is not None:
-            parsed = parse_unified_budget(budget)
-            if parsed is not None:
-                amt, unit = parsed
-                if unit == "div":
-                    rates = econ.get_reference_rates(league, force_refresh=force_refresh)
-                    budget_ex = amt * max(1.0, float(rates.divine_exalted or 450.0))
-                else:
-                    budget_ex = amt
-
-        b_stats = None
-        if slot:
-            b_svc = get_build_service()
-            ensure_pob_slot_loaded(b_svc, slot=slot, require_existing=True)
-            b_stats = b_svc.audit_build(slot=slot).sustainable_pinnacle_stats
-
-        return recommend_farming_strategies(
-            econ,
-            league=league,
+    return _safe_tool_call(
+        lambda: execute_farming_strategy(
             stage=stage,
-            budget_exalted=budget_ex,
+            budget=budget,
             focus=focus,
-            build_stats=b_stats,
-            slot_name=slot,
+            slot=slot,
+            league=league,
             force_refresh=force_refresh,
         )
-
-    return _safe_tool_call(_run)
+    )
 
 
 _BUDGET_AMOUNT_RE = re.compile(
@@ -2150,6 +2188,7 @@ def poe2_scan_arbitrage(
     include_encounter_gated: bool = True,
     limit: int = 25,
     league: str = DEFAULT_LEAGUE,
+    force_refresh: bool = False,
 ) -> dict[str, Any]:
     """Scan PoE2 0.5.5 arbitrage plays or build a Gold ladder (unified budget '500'/'5d' + gold)."""
     return _safe_tool_call(
@@ -2167,6 +2206,7 @@ def poe2_scan_arbitrage(
             include_encounter_gated=include_encounter_gated,
             limit=limit,
             league=league,
+            force_refresh=force_refresh,
         )
     )
 

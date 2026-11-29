@@ -1606,7 +1606,7 @@ class MetaService:
                 div_val = (
                     uq.divine
                     if (uq.divine is not None and uq.divine > 0)
-                    else (uq.exalted / divine_exalted)
+                    else (uq.exalted / divine_exalted if divine_exalted > 0 else 0.0)
                 )
                 if qty < 5 or div_val < 3.0:
                     continue
@@ -1633,33 +1633,17 @@ class MetaService:
         # 2. Endgame Lineage Support Gems, Soul Cores & Runes via EconomyService
         for cat_name in ("lineagesupportgems", "ultimatum", "runes"):
             try:
-                quotes = self.economy_service.search_prices(
-                    "a",
-                    league=league,
-                    category=cat_name,
-                    limit=50,
-                    force_refresh=False,
+                cand_quotes = self.economy_service.get_currencies_by_category(
+                    cat_name, league=league, force_refresh=force_refresh
                 )
-            except httpx.HTTPError:
-                quotes = []
-
-            # Also pull full snapshot entries for the category if EconomyService already loaded it
-            snap = self.economy_service._snapshots.get(league)
-            cand_quotes = (
-                [
-                    e.quote
-                    for e in snap.entries_by_id.values()
-                    if e.category == cat_name and e.quote is not None
-                ]
-                if snap is not None
-                else quotes
-            )
+            except (httpx.HTTPError, OSError):
+                cand_quotes = []
             for q in cand_quotes:
                 vol = float(q.volume_primary or 0.0)
                 div_val = (
                     q.divine
                     if (q.divine is not None and q.divine > 0)
-                    else (q.exalted / divine_exalted)
+                    else (q.exalted / divine_exalted if divine_exalted > 0 else 0.0)
                 )
                 if vol < 25.0 or div_val < 15.0:
                     continue
@@ -1860,7 +1844,7 @@ class MetaService:
                     divine_exalted=rates.divine_exalted,
                     force_refresh=force_refresh,
                 )
-            except Exception as exc:
+            except (httpx.HTTPError, OSError) as exc:
                 notes.append(f"Economy demand enrichment skipped ({type(exc).__name__}).")
 
         rankings = self._compute_ascendancy_rankings(mode_breakdown)

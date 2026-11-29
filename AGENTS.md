@@ -33,7 +33,8 @@ Pull requests back to this repository are welcome.
 
 ## Core Repo Invariants
 
-1. **Patch-Stamping & Zero Prose Rot**:
+1. **Agent-Native Primitives & Zero Prose Rot**:
+   - Expose verified gamedata, exact PoB2/mod-pool calculations, and explicit structured gaps (`None` = unavailable quote, `unresolved_equipment_slots` / `import_warnings` on partial character or `.build` exports) so the AI agent reasons over real game state — never fabricate fallback prices, hardcode narrow Q&A regexes, or abort valid partial imports.
    - Every static gamedata artifact and mechanics rule is explicitly stamped to `POE2_PATCH` (`data/poe2_0.5.5.sqlite`). Rebuild via `scripts/sync_gamedata.py` on patch bumps rather than hand-editing ad-hoc markdown guides or committing hourly market snapshots to git.
    - All mutable runtime caches (`http/`, `pob2/`) live under `get_cache_dir()` (`~/.cache/poe2brain`), never inside tracked repository directories.
 2. **Domain Correctness**:

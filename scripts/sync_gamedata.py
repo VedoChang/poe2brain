@@ -745,6 +745,24 @@ def build_database(
             category TEXT NOT NULL
         );
 
+        CREATE TABLE zh_build_names (
+            category TEXT NOT NULL,
+            en_name TEXT NOT NULL,
+            zh_name TEXT NOT NULL,
+            PRIMARY KEY (category, en_name)
+        );
+
+        CREATE TABLE zh_item_modifiers (
+            zh_template TEXT PRIMARY KEY,
+            en_template TEXT NOT NULL
+        );
+
+        CREATE TABLE reference_crafting_prices (
+            key TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            exalted REAL NOT NULL
+        );
+
         CREATE VIRTUAL TABLE knowledge_fts USING fts5(
             doc_type,
             doc_id,
@@ -1419,6 +1437,33 @@ def build_database(
             rf_rows.append((f"remnant:{rkey}", payload, output_reward, "kalguuran_remnant_recipe"))
     cur.executemany("INSERT OR REPLACE INTO runeforge_recipes VALUES (?, ?, ?, ?)", rf_rows)
 
+    zh_loc_path = bundled_dir / f"zh_localization_{POE2_PATCH}.json.gz"
+    zh_name_rows: list[tuple[str, str, str]] = []
+    zh_mod_rows: list[tuple[str, str]] = []
+    if zh_loc_path.is_file():
+        with gzip.open(zh_loc_path, "rt", encoding="utf-8") as gz:
+            zh_loc = json.loads(gz.read())
+        for cat, mapping in sorted((zh_loc.get("build_names") or {}).items()):
+            for en_nm, zh_nm in sorted(mapping.items()):
+                zh_name_rows.append((str(cat), str(en_nm), str(zh_nm)))
+        for zh_tpl, en_tpl in sorted((zh_loc.get("item_modifiers") or {}).items()):
+            zh_mod_rows.append((str(zh_tpl), str(en_tpl)))
+    cur.executemany("INSERT OR REPLACE INTO zh_build_names VALUES (?, ?, ?)", zh_name_rows)
+    cur.executemany("INSERT OR REPLACE INTO zh_item_modifiers VALUES (?, ?)", zh_mod_rows)
+
+    ref_price_rows: list[tuple[str, str, float]] = [
+        (str(k), "item", float(v))
+        for k, v in sorted((overrides.get("reference_crafting_prices_ex") or {}).items())
+        if float(v) > 0
+    ] + [
+        (str(k), "category", float(v))
+        for k, v in sorted((overrides.get("reference_category_floors_ex") or {}).items())
+        if float(v) > 0
+    ]
+    cur.executemany(
+        "INSERT OR REPLACE INTO reference_crafting_prices VALUES (?, ?, ?)", ref_price_rows
+    )
+
     cur.executemany("INSERT INTO knowledge_fts VALUES (?, ?, ?, ?, ?)", fts_rows)
 
     counts = {
@@ -1434,6 +1479,9 @@ def build_database(
         "mod_tiers_count": str(len(mod_tier_rows)),
         "crafting_levers_count": str(len(lever_rows)),
         "runeforge_recipes_count": str(len(rf_rows)),
+        "zh_build_names_count": str(len(zh_name_rows)),
+        "zh_item_modifiers_count": str(len(zh_mod_rows)),
+        "reference_crafting_prices_count": str(len(ref_price_rows)),
         "fts_docs_count": str(len(fts_rows)),
     }
     cur.executemany("INSERT INTO meta VALUES (?, ?)", list(counts.items()))

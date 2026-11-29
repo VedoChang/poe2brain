@@ -20,7 +20,6 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import httpx
 
-from poe2brain.browser_handoff import BrowserVerificationRequired, check_browser_challenge
 from poe2brain.config import (
     DEFAULT_LEAGUE,
     POE2_PATCH,
@@ -28,7 +27,12 @@ from poe2brain.config import (
     get_build_index_manifest_url,
     get_build_store_path,
 )
-from poe2brain.http import Poe2HttpClient, get_cached_json
+from poe2brain.http import (
+    BrowserVerificationRequired,
+    Poe2HttpClient,
+    check_browser_challenge,
+    get_cached_json,
+)
 from poe2brain.knowledge.meta import (
     ASCENDANCY_SHORTHAND_ALIASES,
     POE1_OR_UNRELEASED_TRAP_CLASSES,

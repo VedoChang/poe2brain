@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 from poe2brain.config import DEFAULT_LEAGUE
@@ -18,6 +19,7 @@ from poe2brain.crafting.pool import (
     TargetSpec,
     _norm_key,
 )
+from poe2brain.knowledge.db import GamedataDB
 from poe2brain.models.crafting import (
     CraftActionEval,
     CraftPlanResult,
@@ -26,76 +28,28 @@ from poe2brain.models.crafting import (
 )
 from poe2brain.models.items import ItemRarity, ParsedItem
 
-# Reference Patch 0.5.5 Exalted-equivalent baseline prices used ONLY when live quotes omit an item
-# and `use_fallback_prices=True`. Every price is strictly > 0.0 (never free!).
-DEFAULT_CRAFTING_PRICES_EX: dict[str, float] = {
-    "Exalted Orb": 1.0,
-    "Greater Exalted Orb": 4.5,
-    "Perfect Exalted Orb": 38.0,
-    "Orb of Transmutation": 0.02,
-    "Greater Orb of Transmutation": 0.25,
-    "Perfect Orb of Transmutation": 2.5,
-    "Orb of Augmentation": 0.02,
-    "Greater Orb of Augmentation": 0.25,
-    "Perfect Orb of Augmentation": 2.5,
-    "Regal Orb": 0.15,
-    "Greater Regal Orb": 0.9,
-    "Perfect Regal Orb": 6.5,
-    "Chaos Orb": 12.0,
-    "Greater Chaos Orb": 30.0,
-    "Perfect Chaos Orb": 95.0,
-    "Orb of Alchemy": 0.25,
-    "Orb of Annulment": 18.0,
-    "Fracturing Orb": 180.0,
-    "Divine Orb": 450.0,
-    "Vaal Orb": 0.5,
-    # Omens
-    "Omen of Sinistral Exaltation": 14.0,
-    "Omen of Dextral Exaltation": 14.0,
-    "Omen of Greater Exaltation": 22.0,
-    "Omen of Catalysing Exaltation": 16.0,
-    "Omen of Sinistral Coronation": 6.0,
-    "Omen of Dextral Coronation": 6.0,
-    "Omen of Sinistral Annulment": 40.0,
-    "Omen of Dextral Annulment": 40.0,
-    "Omen of Sinistral Erasure": 35.0,
-    "Omen of Dextral Erasure": 35.0,
-    "Omen of Whittling": 140.0,
-    "Omen of Sinistral Crystallisation": 32.0,
-    "Omen of Dextral Crystallisation": 32.0,
-    "Omen of Sinistral Necromancy": 18.0,
-    "Omen of Dextral Necromancy": 18.0,
-    "Omen of Light": 45.0,
-    "Omen of Abyssal Echoes": 55.0,
-    "Omen of the Liege": 65.0,
-    "Omen of the Blackblooded": 65.0,
-    "Omen of the Sovereign": 65.0,
-    "Omen of Sanctification": 90.0,
-    "Omen of Corruption": 12.0,
-    # Abyssal Desecration Bones
-    "Gnawed Jawbone": 0.5,
-    "Preserved Jawbone": 4.0,
-    "Ancient Jawbone": 32.0,
-    "Gnawed Rib": 0.5,
-    "Preserved Rib": 3.5,
-    "Ancient Rib": 28.0,
-    "Gnawed Collarbone": 0.8,
-    "Preserved Collarbone": 5.0,
-    "Ancient Collarbone": 36.0,
-    # Corrupted Essences
-    "Essence of the Abyss": 45.0,
-    "Essence of Horror": 80.0,
-    "Essence of Hysteria": 80.0,
-    "Essence of Insanity": 80.0,
-    "Essence of Delirium": 80.0,
-    "Essence of the Breach": 65.0,
-}
+
+@cache
+def load_reference_crafting_prices() -> tuple[dict[str, float], dict[str, float]]:
+    items: dict[str, float] = {}
+    categories: dict[str, float] = {}
+    with GamedataDB() as db:
+        for row in db.query_all("SELECT key, kind, exalted FROM reference_crafting_prices"):
+            target = categories if str(row["kind"]) == "category" else items
+            target[str(row["key"])] = float(row["exalted"])
+    return items, categories
+
+
+def get_reference_crafting_prices() -> dict[str, float]:
+    items, _ = load_reference_crafting_prices()
+    return dict(items)
 
 
 @dataclass(slots=True)
 class PriceBook:
     prices_by_key: dict[str, float]
-    divine_rate_ex: float
+    category_floors_ex: dict[str, float]
+    divine_rate_ex: float | None
     used_fallback: bool = False
 
     @classmethod
@@ -106,11 +60,14 @@ class PriceBook:
         use_fallback_prices: bool = True,
     ) -> PriceBook:
         table: dict[str, float] = {}
+        cat_floors: dict[str, float] = {}
         used_fb = False
         if use_fallback_prices:
-            for k, v in DEFAULT_CRAFTING_PRICES_EX.items():
+            ref_items, ref_cats = load_reference_crafting_prices()
+            for k, v in ref_items.items():
                 if v > 0:
                     table[_norm_key(k)] = float(v)
+            cat_floors = dict(ref_cats)
             used_fb = currency_prices_ex is None or len(currency_prices_ex) < 10
 
         if currency_prices_ex:
@@ -120,8 +77,13 @@ class PriceBook:
 
         table.setdefault("exalted_orb", 1.0)
         table.setdefault("exalted", 1.0)
-        div_rate = table.get("divine_orb") or table.get("divine") or 450.0
-        return cls(prices_by_key=table, divine_rate_ex=div_rate, used_fallback=used_fb)
+        div_rate = table.get("divine_orb") or table.get("divine")
+        return cls(
+            prices_by_key=table,
+            category_floors_ex=cat_floors,
+            divine_rate_ex=div_rate if (div_rate and div_rate > 0) else None,
+            used_fallback=used_fb,
+        )
 
     def price_of(self, lever: LeverEntry, *, use_category_fallback: bool = True) -> float | None:
         direct = self.prices_by_key.get(lever.lever_id) or self.prices_by_key.get(
@@ -129,22 +91,17 @@ class PriceBook:
         )
         if direct is not None and direct > 0:
             return direct
-        if not use_category_fallback:
+        if not use_category_fallback or not self.category_floors_ex:
             return None
 
-        # Conservative positive category fallbacks so Essences / Alloys never price at 0!
         if lever.category == "essence":
             if lever.name.startswith("Lesser "):
-                return 0.2
+                return self.category_floors_ex.get("essence_lesser")
             if lever.name.startswith("Greater "):
-                return 3.5
-            return 1.0
-        if lever.category == "perfect_or_corrupted_essence":
-            return 42.0
-        if lever.category == "alloy":
-            return 55.0
-        if lever.category == "liquid_emotion":
-            return 15.0
+                return self.category_floors_ex.get("essence_greater")
+            return self.category_floors_ex.get("essence_normal")
+        if lever.category in ("perfect_or_corrupted_essence", "alloy", "liquid_emotion"):
+            return self.category_floors_ex.get(lever.category)
         return None
 
     def action_cost(

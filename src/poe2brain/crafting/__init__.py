@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from poe2brain.crafting.planner import (
-    DEFAULT_CRAFTING_PRICES_EX,
     CraftingPlanner,
     PriceBook,
+    get_reference_crafting_prices,
 )
 from poe2brain.crafting.pool import (
     BaseItemEntry,
@@ -45,7 +45,6 @@ __all__ = [
     "CraftingMod",
     "CraftingPlanner",
     "CraftingState",
-    "DEFAULT_CRAFTING_PRICES_EX",
     "LeverEntry",
     "MarketQuerySpec",
     "MarketQuoteSummary",
@@ -60,4 +59,5 @@ __all__ = [
     "build_trade_query_from_market_spec",
     "default_curated_recipes",
     "exact_three_choice_unveil_prob",
+    "get_reference_crafting_prices",
 ]

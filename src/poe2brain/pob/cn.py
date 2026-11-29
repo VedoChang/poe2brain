@@ -11,8 +11,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from xml.etree import ElementTree
 
 from poe2brain.config import CN_IMPORT_HELP
-from poe2brain.knowledge.item_modifiers_zh import canonical_item_modifier
-from poe2brain.knowledge.zh_aliases import contains_cjk
+from poe2brain.knowledge.zh_aliases import canonical_item_modifier, contains_cjk
 
 
 def cn_export_name(url: str) -> str | None:
@@ -195,9 +194,13 @@ def read_cn_export_code(html: str, *, notes: list[str] | None = None) -> str:
     return code
 
 
+_ITEMS_SECTION_RE = re.compile(r"<Items\b.*?</Items>", re.DOTALL)
+
+
 def normalize_export_item_modifiers(xml: str) -> str:
     """Translate recognized modifiers in PoB item records."""
-    if not contains_cjk(xml):
+    items_match = _ITEMS_SECTION_RE.search(xml)
+    if not items_match or not contains_cjk(items_match.group(0)):
         return xml
     root = ElementTree.fromstring(xml)
     changed = False

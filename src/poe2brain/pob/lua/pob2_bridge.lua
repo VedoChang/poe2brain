@@ -596,20 +596,49 @@ local function resetEngineToNewBuild(buildName)
 	collectgarbage("collect")
 end
 
+local function splitPipeList(raw)
+	if not raw or raw == "" then return nil end
+	local out = {}
+	for part in tostring(raw):gmatch("[^|]+") do
+		out[#out + 1] = part
+	end
+	return #out > 0 and out or nil
+end
+
+local function joinPipeList(list)
+	if type(list) ~= "table" or #list == 0 then return nil end
+	return table.concat(list, "|")
+end
+
+local function setPoe2BrainMeta(fields)
+	local cur = build.savers.Poe2Brain or {}
+	for k, v in pairs(fields) do
+		cur[k] = v
+	end
+	cur.Save = function(self, node)
+		node.attrib = {
+			sourceSocketGroup = self.sourceSocketGroup and tostring(self.sourceSocketGroup) or nil,
+			confirmed = self.confirmed and "true" or nil,
+			unresolvedEquipment = joinPipeList(self.unresolvedEquipment),
+			unplacedChakraRunes = joinPipeList(self.unplacedChakraRunes),
+			ambiguousGrantedSkills = joinPipeList(self.ambiguousGrantedSkills),
+		}
+	end
+	if cur.sourceSocketGroup or cur.confirmed or cur.unresolvedEquipment or cur.unplacedChakraRunes or cur.ambiguousGrantedSkills then
+		build.savers.Poe2Brain = cur
+	else
+		build.savers.Poe2Brain = nil
+	end
+end
+
 local function rememberSourceSkillGroup(index, confirmed)
-	build.savers.Poe2Brain = {
-		sourceSocketGroup = index,
-		confirmed = confirmed,
-		Save = function(self, node)
-			node.attrib = { sourceSocketGroup = tostring(self.sourceSocketGroup), confirmed = self.confirmed and "true" or nil }
-		end,
-	}
+	setPoe2BrainMeta({ sourceSocketGroup = index, confirmed = confirmed })
 end
 
 local function bindImportedGrantedSkills()
 	local skills = build.skillsTab
 	local groups = skills.socketGroupList
-	local grants, claimed = {}, {}
+	local grants, claimed, ambiguousNames, ambiguousSeen = {}, {}, {}, {}
 	for _, group in ipairs(groups) do
 		if group.sourceItem or group.sourceNode then
 			local name = group.gemList[1].nameSpec
@@ -617,34 +646,48 @@ local function bindImportedGrantedSkills()
 			table.insert(grants[name], group)
 		end
 	end
-	local function ambiguous(name)
-		error("Ambiguous granted skill '" .. name .. "': export from PoB2 with its granting item or passive selected for the linked supports.", 0)
+	local function recordAmbiguous(name)
+		if not ambiguousSeen[name] then
+			ambiguousSeen[name] = true
+			ambiguousNames[#ambiguousNames + 1] = name
+		end
 	end
 	for _, group in ipairs(groups) do
 		local gem = group.gemList[1]
 		local effect = gem and data.skills[gem.skillId]
 		if not group.source and gem and grants[gem.nameSpec] and (not gem.skillId or effect and (effect.fromItem or effect.fromTree)) then
-			local matched
+			local matched, isAmbiguous = nil, false
 			for _, source in ipairs(grants[gem.nameSpec]) do
 				if (not gem.skillId or gem.skillId == source.gemList[1].skillId) and (not group.slot or group.slot == source.slot)
 					and ((group.set1 ~= false and source.set1 ~= false) or (group.set2 ~= false and source.set2 ~= false)) then
-					if matched then ambiguous(gem.nameSpec) end
+					if matched then
+						isAmbiguous = true
+						break
+					end
 					matched = source
 				end
 			end
-			if matched then
-				-- A name-only group can also be a regular, independently socketed gem.
+			if matched and not isAmbiguous then
 				if not gem.skillId then
 					for _, entry in pairs(data.gems) do
 						if entry.name == gem.nameSpec and not (entry.grantedEffect.fromItem or entry.grantedEffect.fromTree) then
-							ambiguous(gem.nameSpec)
+							isAmbiguous = true
+							break
 						end
 					end
 				end
-				if claimed[matched] or #matched.gemList ~= 1 then ambiguous(gem.nameSpec) end
-				claimed[matched] = group
+				if isAmbiguous or claimed[matched] or #matched.gemList ~= 1 then
+					recordAmbiguous(gem.nameSpec)
+				else
+					claimed[matched] = group
+				end
+			elseif isAmbiguous then
+				recordAmbiguous(gem.nameSpec)
 			end
 		end
+	end
+	if #ambiguousNames > 0 then
+		setPoe2BrainMeta({ ambiguousGrantedSkills = ambiguousNames })
 	end
 	if not next(claimed) then return end
 	local originals = {}
@@ -675,18 +718,31 @@ local function loadEngineFromXML(xmlText, buildName)
 	build = mainObj.modes["BUILD"]
 	build.viewMode = "NOTES"
 	local remap = bindImportedGrantedSkills()
-	local savedGroup, sourceGroup, confirmed
+	local savedGroup, sourceGroup, confirmed, unresolvedEq, unplacedChakra, ambiguousGrants
 	for _, node in ipairs(build.xmlSectionList) do
 		if node.elem == "Build" then
 			savedGroup = tonumber(node.attrib.mainSkillIndex) or tonumber(node.attrib.mainSocketGroup)
 		elseif node.elem == "Poe2Brain" then
 			sourceGroup = tonumber(node.attrib.sourceSocketGroup)
 			confirmed = node.attrib.confirmed == "true"
+			unresolvedEq = splitPipeList(node.attrib.unresolvedEquipment)
+			unplacedChakra = splitPipeList(node.attrib.unplacedChakraRunes)
+			ambiguousGrants = splitPipeList(node.attrib.ambiguousGrantedSkills)
 		end
 	end
 	sourceGroup = sourceGroup or savedGroup
 	if remap and sourceGroup then sourceGroup = remap[sourceGroup] end
-	if sourceGroup and (confirmed or sourceGroup ~= build.mainSocketGroup) then rememberSourceSkillGroup(sourceGroup, confirmed) end
+	local keepSource = (sourceGroup and (confirmed or sourceGroup ~= build.mainSocketGroup)) and sourceGroup or nil
+	if keepSource or unresolvedEq or unplacedChakra or ambiguousGrants then
+		local cur = build.savers.Poe2Brain or {}
+		setPoe2BrainMeta({
+			sourceSocketGroup = keepSource,
+			confirmed = confirmed or nil,
+			unresolvedEquipment = unresolvedEq or cur.unresolvedEquipment,
+			unplacedChakraRunes = unplacedChakra or cur.unplacedChakraRunes,
+			ambiguousGrantedSkills = ambiguousGrants or cur.ambiguousGrantedSkills,
+		})
+	end
 	collectgarbage("collect")
 end
 
@@ -712,8 +768,9 @@ slots["main"] = {
 	redoStack = {},
 }
 
-local function setSlotXml(slotEntry, xmlText)
+local function setSlotXml(slotEntry, xmlText, syncTag)
 	slotEntry.packed = packXml(xmlText)
+	slotEntry.syncTag = syncTag
 end
 
 local function getSlotXml(slotEntry)
@@ -738,7 +795,7 @@ local function ensureSlot(slotName, createIfMissing)
 	end
 	-- Save outgoing active slot as compact compressed XML before tearing down active Build
 	if activeSlot and slots[activeSlot] then
-		setSlotXml(slots[activeSlot], saveEngineToXML())
+		setSlotXml(slots[activeSlot], saveEngineToXML(), slots[activeSlot].syncTag)
 	end
 	if not slots[slotName] then
 		if createIfMissing == false then
@@ -977,10 +1034,14 @@ local function extractSkillsInfo()
 			gems = gems,
 		}
 	end
+	local meta = build.savers.Poe2Brain or {}
 	return {
 		mainSocketGroup = build.mainSocketGroup or 1,
-		skillGroupConfirmed = build.savers.Poe2Brain and build.savers.Poe2Brain.confirmed or false,
-		sourceSocketGroup = build.savers.Poe2Brain and build.savers.Poe2Brain.sourceSocketGroup or build.mainSocketGroup,
+		skillGroupConfirmed = meta.confirmed or false,
+		sourceSocketGroup = meta.sourceSocketGroup or build.mainSocketGroup,
+		unresolvedEquipment = meta.unresolvedEquipment or {},
+		unplacedChakraRunes = meta.unplacedChakraRunes or {},
+		ambiguousGrantedSkills = meta.ambiguousGrantedSkills or {},
 		itemTabWeaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1,
 		socketGroups = groups,
 	}
@@ -1299,9 +1360,13 @@ local function isQuestVar(varName)
 end
 
 local function isSuspectConfigEntry(varName, val, rawOut)
-	if val == nil or val == false or val == "" or val == 0 or val == "None" then
+	if val == nil or val == false or val == "" or val == "None" then
 		return false
 	end
+	if ENEMY_FAVORABLE_OVERRIDE_VARS[varName] then
+		return true
+	end
+	if val == 0 then return false end
 	if isQuestVar(varName) or PERMANENT_CONFIG_VARS[varName] then
 		return false
 	end
@@ -1315,9 +1380,6 @@ local function isSuspectConfigEntry(varName, val, rawOut)
 	local ct = build and build.configTab
 	if ct and ct.defaultState and ct.defaultState[varName] ~= nil and val == ct.defaultState[varName] then
 		return false
-	end
-	if ENEMY_FAVORABLE_OVERRIDE_VARS[varName] then
-		return true
 	end
 	local meta = configMetaByVar[varName]
 	if meta then
@@ -1469,9 +1531,21 @@ end
 
 -- ---- Capability 1: Slot Management ----
 
+methods.slot_sync_tag = function(params)
+	local s = normalizeSlotName(params, "slot")
+	local entry = slots[s]
+	if entry and params and params.setTag then
+		entry.syncTag = tostring(params.setTag)
+	end
+	return {
+		exists = entry ~= nil,
+		syncTag = (entry and entry.syncTag) or dkjson.null,
+	}
+end
+
 methods.list_slots = function()
 	if activeSlot and slots[activeSlot] then
-		setSlotXml(slots[activeSlot], saveEngineToXML())
+		setSlotXml(slots[activeSlot], saveEngineToXML(), slots[activeSlot].syncTag)
 	end
 	local out = {}
 	for name, entry in pairs(slots) do
@@ -1628,63 +1702,30 @@ methods.copy_main_skill_from_slot = function(params)
 	local dstName = normalizeSlotName(params, "target")
 	ensureSlot(srcName, false)
 	local srcIdx = tonumber(build.mainSocketGroup) or 1
-	local srcGroup = build.skillsTab and build.skillsTab.socketGroupList[srcIdx]
-	if not srcGroup or type(srcGroup.gemList) ~= "table" or #srcGroup.gemList == 0 then
-		error("Source slot '" .. srcName .. "' has no main socket group gems", 0)
+	local saved = {}
+	build.skillsTab:Save(saved)
+	local srcGroup
+	for _, skillSet in ipairs(saved) do
+		if tonumber(skillSet.attrib.id) == build.skillsTab.activeSkillSetId then
+			srcGroup = skillSet[srcIdx]
+			break
+		end
 	end
-	local copiedGems = {}
-	local srcLabel = srcGroup.label or ""
-	for _, g in ipairs(srcGroup.gemList) do
-		copiedGems[#copiedGems + 1] = {
-			nameSpec = g.nameSpec or (g.gemData and g.gemData.name) or "",
-			gemId = g.gemId,
-			skillId = g.skillId,
-			level = tonumber(g.level) or 20,
-			quality = tonumber(g.quality) or 20,
-			qualityId = g.qualityId or "Default",
-			enabled = g.enabled ~= false,
-			count = tonumber(g.count) or 1,
-		}
+	if not srcGroup or srcGroup.attrib.removed or #srcGroup == 0 then
+		error("Source slot '" .. srcName .. "' has no main socket group gems", 0)
 	end
 
 	local dstEntry = ensureSlot(dstName, true)
 	pushUndoSnapshot(dstEntry)
+	local skills = build.skillsTab
+	local groups = skills.socketGroupList
 	local dstIdx = tonumber(build.mainSocketGroup) or 1
-	local dstGroup = build.skillsTab.socketGroupList[dstIdx]
-	if not dstGroup then
-		dstIdx = 1
-		dstGroup = {
-			label = srcLabel,
-			enabled = true,
-			includeInFullDPS = true,
-			gemList = {},
-			mainActiveSkill = 1,
-			mainActiveSkillCalcs = 1,
-		}
-		build.skillsTab.socketGroupList[1] = dstGroup
-		build.mainSocketGroup = 1
-	end
-	dstGroup.gemList = {}
-	for _, cg in ipairs(copiedGems) do
-		local resolved = findGemDataByIdentifier(cg.gemId) or findGemDataByIdentifier(cg.nameSpec)
-		dstGroup.gemList[#dstGroup.gemList + 1] = {
-			nameSpec = (resolved and resolved.name) or cg.nameSpec,
-			gemId = (resolved and resolved.id) or cg.gemId,
-			gemData = resolved,
-			skillId = cg.skillId or (resolved and resolved.grantedEffectId),
-			level = cg.level,
-			quality = cg.quality,
-			qualityId = cg.qualityId,
-			enabled = cg.enabled,
-			enableGlobal1 = true,
-			enableGlobal2 = true,
-			count = cg.count,
-		}
-	end
-	dstGroup.enabled = true
-	dstGroup.includeInFullDPS = true
+	if not groups[dstIdx] then dstIdx = 1 end
+	skills:LoadSkill(srcGroup, skills.activeSkillSetId)
+	local graft = table.remove(groups)
+	groups[dstIdx] = graft
+	build.mainSocketGroup = dstIdx
 	build.savers.Poe2Brain = nil
-	build.skillsTab:ProcessSocketGroup(dstGroup)
 	finalizeSlotMutation(dstEntry)
 	return {
 		ok = true,
@@ -1917,13 +1958,15 @@ local function autoResolveMainSocketGroupIfZeroDps()
 		end
 	end
 	if bestIdx and bestIdx ~= build.mainSocketGroup then
-		if not build.savers.Poe2Brain then rememberSourceSkillGroup(build.mainSocketGroup) end
+		if not (build.savers.Poe2Brain and build.savers.Poe2Brain.sourceSocketGroup) then
+			rememberSourceSkillGroup(build.mainSocketGroup)
+		end
 		build.mainSocketGroup = bestIdx
 		refreshBuild()
 	end
 end
 
-local function replaceSlotBuild(slotName, loadBuild, errorPrefix)
+local function replaceSlotBuild(slotName, loadBuild, errorPrefix, syncTag)
 	local previousXml, previousName = saveEngineToXML(), build.buildName
 	local ok, importedXml = pcall(function()
 		loadBuild()
@@ -1933,7 +1976,7 @@ local function replaceSlotBuild(slotName, loadBuild, errorPrefix)
 		loadEngineFromXML(previousXml, previousName)
 		error(errorPrefix .. ": " .. tostring(importedXml), 0)
 	end
-	if activeSlot ~= slotName then setSlotXml(slots[activeSlot], previousXml) end
+	if activeSlot ~= slotName then setSlotXml(slots[activeSlot], previousXml, slots[activeSlot] and slots[activeSlot].syncTag) end
 	local entry = slots[slotName]
 	if entry then
 		local prevPacked = (activeSlot == slotName) and packXml(previousXml) or entry.packed
@@ -1956,7 +1999,7 @@ local function replaceSlotBuild(slotName, loadBuild, errorPrefix)
 		slots[slotName] = entry
 	end
 	activeSlot = slotName
-	setSlotXml(entry, importedXml)
+	setSlotXml(entry, importedXml, syncTag)
 	collectgarbage("collect")
 	return {
 		slot = slotName,
@@ -1967,7 +2010,8 @@ local function replaceSlotBuild(slotName, loadBuild, errorPrefix)
 end
 
 -- Some character exporters retain the rune item IDs but omit the Chakra coordinates.
--- Recover native RuneSlots only when every legal placement gives the same modifiers.
+-- Recover native RuneSlots when every legal placement gives the same modifiers; otherwise
+-- preserve the character import and surface the unplaced Chakra runes for confirmation.
 local function restoreChakraRunes(itemSet, items, runeItems, itemsTab)
 	local runes, occupied = {}, {}
 	for index = #itemSet, 1, -1 do
@@ -1975,60 +2019,73 @@ local function restoreChakraRunes(itemSet, items, runeItems, itemsTab)
 		local attr = node.attrib
 		if node.elem == "Slot" and attr.name == "Chakra" and attr.itemId ~= "0" then
 			local item = items[attr.itemId]
-			if not item then error("Missing Chakra rune item " .. tostring(attr.itemId), 0) end
 			local runeName
-			for line in item[1]:gmatch("[^\r\n]+") do
-				local name = line:match("^%s*(.-)%s*$")
-				if data.itemMods.Runes[name] then runeName = name break end
+			if item and item[1] then
+				for line in item[1]:gmatch("[^\r\n]+") do
+					local name = line:match("^%s*(.-)%s*$")
+					if data.itemMods.Runes[name] then runeName = name break end
+				end
 			end
-			if not runeName then error("Unknown Chakra rune in item " .. attr.itemId, 0) end
-			table.insert(runes, 1, runeName)
-			runeItems[item] = true
+			table.insert(runes, 1, runeName or ("Chakra item #" .. tostring(attr.itemId)))
+			if item then runeItems[item] = true end
 			table.remove(itemSet, index)
 		elseif node.elem == "RuneSlot" and itemsTab.runeSlots[attr.slotName] then
 			occupied[attr.slotName] = (attr.runeName or "None") ~= "None"
 		end
 	end
-	if #runes == 0 then return false end
+	if #runes == 0 then return false, nil end
+
+	for _, name in ipairs(runes) do
+		if not data.itemMods.Runes[name] then
+			return true, runes
+		end
+	end
 
 	local assignment, effects = {}, {}
-	local solution, signature
+	local solution, signature, ambiguous = nil, nil, false
 	local function place(index)
+		if ambiguous then return end
 		if index > #runes then
 			local sorted = { unpack(effects) }
 			table.sort(sorted)
 			local key = table.concat(sorted, "\n")
 			if signature and signature ~= key then
-				error("Chakra rune positions are missing and would change their effects. Import a native PoB2 export with the rune slots selected.", 0)
+				ambiguous = true
+				return
 			end
 			if not solution then solution, signature = { unpack(assignment) }, key end
 			return
 		end
+		local triedGroup = {}
 		for _, slotName in ipairs(itemsTab.runeSlotOrder) do
-			if not occupied[slotName] then
+			local slotGroup = slotName:gsub(" #%d+$", "")
+			if not occupied[slotName] and not triedGroup[slotGroup] then
 				for _, rune in ipairs(itemsTab.runeSlots[slotName].list) do
 					if rune.name == runes[index] then
+						triedGroup[slotGroup] = true
 						assignment[index], effects[index] = slotName, rune.name .. ":" .. rune.slot
 						occupied[slotName] = true
 						place(index + 1)
 						occupied[slotName] = nil
+						if ambiguous then return end
 					end
 				end
 			end
 		end
 	end
 	place(1)
-	if not solution then
-		error("The exported Chakra runes do not fit the available character rune slots. Import a native PoB2 export with the rune slots selected.", 0)
+	if ambiguous or not solution then
+		return true, runes
 	end
 	for index, name in ipairs(runes) do
 		table.insert(itemSet, { elem = "RuneSlot", attrib = { slotName = solution[index], runeName = name } })
 	end
-	return true
+	return true, nil
 end
 
 local function normalizeCharacterRunes(document)
 	local changed = false
+	local unplaced = {}
 	for _, section in ipairs(document[1]) do
 		if section.elem == "Items" then
 			local items, runeItems = {}, {}
@@ -2036,14 +2093,20 @@ local function normalizeCharacterRunes(document)
 				if node.elem == "Item" then items[node.attrib.id] = node end
 			end
 			for _, node in ipairs(section) do
-				if node.elem == "ItemSet" and restoreChakraRunes(node, items, runeItems, build.itemsTab) then changed = true end
+				if node.elem == "ItemSet" then
+					local didChange, skipped = restoreChakraRunes(node, items, runeItems, build.itemsTab)
+					if didChange then changed = true end
+					if skipped then
+						for _, r in ipairs(skipped) do unplaced[#unplaced + 1] = r end
+					end
+				end
 			end
 			for index = #section, 1, -1 do
 				if runeItems[section[index]] then table.remove(section, index) end
 			end
 		end
 	end
-	return changed
+	return changed, (#unplaced > 0 and unplaced or nil)
 end
 
 methods.load_build_xml = function(params)
@@ -2059,15 +2122,19 @@ methods.load_build_xml = function(params)
 	end
 	local slotName = normalizeSlotName(params, "slot")
 	local xml = params.xml
-	if normalizeCharacterRunes(document) then xml = assert(common.xml.ComposeXML(document[1])) end
+	local didNormalize, unplacedChakra = normalizeCharacterRunes(document)
+	if didNormalize then xml = assert(common.xml.ComposeXML(document[1])) end
 	return replaceSlotBuild(slotName, function()
 		loadEngineFromXML(xml, params.name or slotName)
+		if unplacedChakra then
+			setPoe2BrainMeta({ unplacedChakraRunes = unplacedChakra })
+		end
 		if params.skillGroup then
 			selectImportedSkillGroup(params.skillGroup)
 		elseif not (build.savers.Poe2Brain and build.savers.Poe2Brain.confirmed) then
 			autoResolveMainSocketGroupIfZeroDps()
 		end
-	end, "Could not load PoB2 build")
+	end, "Could not load PoB2 build", params.syncTag)
 end
 
 methods.export_build_xml = function(params)
@@ -2312,18 +2379,19 @@ methods.load_ggg_build = function(params)
 	end
 
 	local gear, unresolved = parsePlannerEquipment(doc)
-	if #unresolved > 0 then
-		return { ok = false, unresolvedEquipment = unresolved }
-	end
 	local slotName = normalizeSlotName(params, "slot")
 	local importedPassives, importedSkills
 	local result = replaceSlotBuild(slotName, function()
 		importedPassives, importedSkills = loadPlannerBuild(doc, params, slotName, gear)
+		if #unresolved > 0 then
+			setPoe2BrainMeta({ unresolvedEquipment = unresolved })
+		end
 		if params.skillGroup then selectImportedSkillGroup(params.skillGroup) end
 	end, "Could not load planner build")
 	result.importedPassives = importedPassives
 	result.importedSkills = importedSkills
 	result.importedItems = #gear
+	result.unresolvedEquipment = unresolved
 	return result
 end
 
@@ -2867,6 +2935,12 @@ local function unparsedBuildModifiers()
 			end
 		end
 	end
+	local meta = build.savers.Poe2Brain
+	if meta and meta.unplacedChakraRunes then
+		for _, runeName in ipairs(meta.unplacedChakraRunes) do
+			lines[#lines + 1] = {source = "Chakra", line = runeName}
+		end
+	end
 	for line in getActiveCustomModsText():gmatch("[^\r\n]+") do
 		local trimmed = StripEscapes(line):match("^%s*(.-)%s*$")
 		if trimmed ~= "" then
@@ -3020,7 +3094,7 @@ methods.audit_build = function(params)
 		end
 
 		-- E. Active Flasks & Charms
-		if not keepSet["flasks"] and not keepSet["charms"] then
+		if not keepSet["flasks"] or not keepSet["charms"] then
 			for _, slotCtrl in ipairs(build.itemsTab.orderedSlots or {}) do
 				local sName = slotCtrl.slotName
 				if slotCtrl.active and (slotCtrl.selItemId or 0) ~= 0 and not keepSet[sName] then
@@ -3059,27 +3133,26 @@ methods.audit_build = function(params)
 			local ehpDropPct = rawEhp > 0 and ((rawEhp - stepEhp) / rawEhp * 100.0) or 0.0
 			local ehpInflationPct = stepEhp > 0 and ((rawEhp - stepEhp) / stepEhp * 100.0) or (rawEhp > 0 and 100.0 or 0.0)
 
-			if math.abs(dpsInflationPct) >= 0.05 or math.abs(ehpInflationPct) >= 0.05 then
-				culprits[#culprits + 1] = {
-					id = act.id,
-					category = act.category,
-					key = act.key,
-					label = act.label,
-					originalValue = act.originalValue,
-					sustainableValue = act.sustainableValue,
-					dpsWithout = stepDps,
-					ehpWithout = stepEhp,
-					dpsDropPct = dpsDropPct,
-					dpsInflationPct = dpsInflationPct,
-					ehpDropPct = ehpDropPct,
-					ehpInflationPct = ehpInflationPct,
-				}
-			end
+			culprits[#culprits + 1] = {
+				id = act.id,
+				category = act.category,
+				key = act.key,
+				label = act.label,
+				originalValue = act.originalValue,
+				sustainableValue = act.sustainableValue,
+				dpsWithout = stepDps,
+				ehpWithout = stepEhp,
+				dpsDropPct = dpsDropPct,
+				dpsInflationPct = dpsInflationPct,
+				ehpDropPct = ehpDropPct,
+				ehpInflationPct = ehpInflationPct,
+			}
 		end
 
 		table.sort(culprits, function(a, b)
 			local ma = math.max(math.abs(a.dpsInflationPct), math.abs(a.ehpInflationPct))
 			local mb = math.max(math.abs(b.dpsInflationPct), math.abs(b.ehpInflationPct))
+			if ma == mb then return a.id < b.id end
 			return ma > mb
 		end)
 
@@ -4489,14 +4562,25 @@ methods.rank_radius_jewel_sockets = function(params)
 	local maxSocketDist = tonumber(params and params.maxPathDist) or 10
 	local jewelQuery = tostring((params and params.jewelName) or "Controlled Metamorphosis")
 	local jLow = jewelQuery:lower()
-	local isAgainstDarkness = jLow:find("against", 1, true) ~= nil or jLow:find("darkness", 1, true) ~= nil
+	local isAgainstDarkness = jLow == "against the darkness" or jLow == "darkness" or jLow == "against"
+	if not isAgainstDarkness and jLow ~= "controlled metamorphosis" then
+		error("Unsupported radius jewel '" .. jewelQuery .. "'. Choose Against the Darkness or Controlled Metamorphosis.", 0)
+	end
+	local sampleRolls = { "Small Passive Skills in Radius also grant 1% increased maximum Life",
+		"Notable Passive Skills in Radius also grant Gain 4% of Damage as Extra Lightning Damage" }
+	local sampleJewel, sampleText
+	if isAgainstDarkness then
+		sampleText = "Rarity: UNIQUE\nAgainst the Darkness\nTime-Lost Diamond\nRadius: Small\nImplicits: 0\n" .. table.concat(sampleRolls, "\n")
+		sampleJewel = new("Item"):Item(sampleText)
+	end
 
 	local calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
 	local baseStats = extractStatsTable(baseOut)
 	if (statName == "FullDPS" or statName == "EffectiveDPS") and safeNum(baseStats.FullDPS, 0) <= 0 and safeNum(baseStats.EffectiveDPS, 0) > 0 then
 		statName = "EffectiveDPS"
 	end
-	local baseVal = safeNum(baseStats[statName], baseStats.EffectiveDPS)
+	if type(baseStats[statName]) ~= "number" then error("Unknown PoB2 stat: " .. statName, 0) end
+	local baseVal = baseStats[statName]
 	local useFullDPS = (statName == "FullDPS") and (safeNum(baseStats.FullDPS, 0) > 0)
 	local prepassStat = (useFullDPS and safeNum(baseStats.CombinedDPS, 0) > 0) and "CombinedDPS" or statName
 	local basePrepassVal = safeNum(baseStats[prepassStat], baseVal)
@@ -4519,7 +4603,7 @@ methods.rank_radius_jewel_sockets = function(params)
 			if sockDist <= maxSocketDist then
 				checkParentAlive()
 				if isAgainstDarkness then
-					local inLarge = sockNode.nodesInRadius[3] or {}
+					local inRadius = sockNode.nodesInRadius[sampleJewel.jewelRadiusIndex] or {}
 					local pathNodeIds = {}
 					if not sockAlloc and sockNode.path then
 						for _, pNode in ipairs(sockNode.path) do
@@ -4530,9 +4614,7 @@ methods.rank_radius_jewel_sockets = function(params)
 					local pathNotables = {}
 					local allocSmalls = 0
 					local nearUnallocNotables = {}
-					local bestUnallocNode = nil
-					local bestUnallocDist = 9999
-					for rId, rawNode in pairs(inLarge) do
+					for rId, rawNode in pairs(inRadius) do
 						local rNode = (build.spec.nodes and build.spec.nodes[rId]) or rawNode
 						if not rNode.ascendancyName then
 							if rNode.alloc then
@@ -4549,11 +4631,6 @@ methods.rank_radius_jewel_sockets = function(params)
 								end
 							elseif rNode.type == "Notable" then
 								nearUnallocNotables[#nearUnallocNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
-								local rDist = tonumber(rNode.pathDist) or 9999
-								if rDist < bestUnallocDist then
-									bestUnallocDist = rDist
-									bestUnallocNode = rNode
-								end
 							end
 						end
 					end
@@ -4561,53 +4638,31 @@ methods.rank_radius_jewel_sockets = function(params)
 					table.sort(pathNotables)
 					table.sort(nearUnallocNotables)
 					local effectiveNotables = #allocNotables + #pathNotables
-					if effectiveNotables > 0 or #nearUnallocNotables > 0 then
+					if effectiveNotables > 0 or allocSmalls > 0 then
 						local addSet = {}
-						local extraPts = 0
 						if not sockAlloc and sockNode.path then
 							for _, pNode in ipairs(sockNode.path) do
 								if not pNode.alloc then addSet[pNode] = true end
 							end
 						end
-						if effectiveNotables == 0 and bestUnallocNode ~= nil then
-							effectiveNotables = 1
-							addSet[bestUnallocNode] = true
-							extraPts = 1
-						end
-						-- Evaluate representative Against the Darkness bonus per allocated notable in Large radius
-						local bonusLine = isOffenceOnly
-							and string.format("Gain %d%% of Damage as Extra Lightning Damage", effectiveNotables * 4)
-							or string.format("%d%% increased maximum Life\n%d%% increased maximum Energy Shield", effectiveNotables * 4, effectiveNotables * 4)
-						local simItem = nil
-						pcall(function()
-							simItem = new("Item"):Item("Rarity: UNIQUE\nAgainst the Darkness\nTime-Lost Diamond\nImplicits: 0\n" .. bonusLine)
-						end)
-						local calcArgs = {}
-						if next(addSet) ~= nil then calcArgs.addNodes = addSet end
-						if simItem then
-							calcArgs.repSlotName = "Jewel " .. tostring(nodeId)
-							calcArgs.repItem = simItem
-						end
+						local calcArgs = { addNodes = addSet, repSlotName = "Jewel " .. tostring(nodeId), repItem = sampleJewel }
 						local simStats = extractStatsTable(calcFunc(calcArgs, useFullDPS))
 						local newVal = safeNum(simStats[statName], simStats.EffectiveDPS)
 						local delta = newVal - baseVal
 						local pct = baseVal > 0 and (delta / baseVal * 100.0) or 0.0
-						local totalSpent = sockDist + extraPts
+						local totalSpent = sockDist
 						local pts = math.max(1, totalSpent)
 						local activeRingNotables = {}
 						for _, nm in ipairs(allocNotables) do activeRingNotables[#activeRingNotables + 1] = nm end
 						for _, nm in ipairs(pathNotables) do activeRingNotables[#activeRingNotables + 1] = nm end
-						if #activeRingNotables == 0 and bestUnallocNode ~= nil then
-							activeRingNotables[1] = stripPobColorCodes(bestUnallocNode.dn or tostring(bestUnallocNode.id))
-						end
 						candidates[#candidates + 1] = {
 							jewelName = "Against the Darkness",
 							socketNodeId = nodeId,
 							socketName = stripPobColorCodes(sockNode.dn or ("Jewel Socket #" .. tostring(nodeId))),
 							socketAllocated = sockAlloc,
 							socketPathDist = sockDist,
-							ringIndex = 3,
-							ringLabel = "Large Radius (0-1300)",
+							ringIndex = sampleJewel.jewelRadiusIndex,
+							ringLabel = "Small Radius",
 							allocatedNotablesInRadius = #allocNotables + #pathNotables,
 							allocatedSmallsInRadius = allocSmalls,
 							ringNotables = activeRingNotables,
@@ -4685,6 +4740,20 @@ methods.rank_radius_jewel_sockets = function(params)
 		end
 	end
 
+	if isAgainstDarkness then
+		for _, c in ipairs(candidates) do
+			local slotName = "Jewel " .. tostring(c.socketNodeId)
+			local slot = build.itemsTab.slots[slotName]
+			if c.socketAllocated and slot.selItemId ~= 0 then
+				-- Replacing a socketed jewel can change passive connectivity and conquered nodes.
+				local measured = extractStatsTable(measureEquippedReplacement(slotName, new("Item"):Item(sampleText)))
+				c.after = measured[statName]
+				c.delta = c.after - baseVal
+				c.pct = baseVal > 0 and c.delta / baseVal * 100 or 0
+				c.perPointDelta, c.perPointPct = c.delta, c.pct
+			end
+		end
+	end
 	table.sort(candidates, function(a, b)
 		if math.abs(a.perPointDelta - b.perPointDelta) > 1e-4 then
 			return a.perPointDelta > b.perPointDelta
@@ -4736,6 +4805,7 @@ methods.rank_radius_jewel_sockets = function(params)
 		jewelName = isAgainstDarkness and "Against the Darkness" or "Controlled Metamorphosis",
 		stat = statName,
 		baseValue = baseVal,
+		sampleRolls = isAgainstDarkness and sampleRolls or nil,
 		count = #trimmed,
 		candidates = trimmed,
 	}
@@ -4751,39 +4821,34 @@ methods.import_ggg_character_json = function(params)
 		error("Invalid GGG character JSON: " .. tostring(decErr or "decode failed"), 0)
 	end
 	local charData = type(decoded.character) == "table" and decoded.character or decoded
-	if type(charData.passives) ~= "table" and type(charData.equipment) ~= "table" then
-		error("GGG character JSON is missing passives/equipment fields", 0)
+	if type(charData.class) ~= "string" or type(charData.level) ~= "number" then
+		error("GGG character JSON is missing its class or level", 0)
 	end
-
-	local entry = ensureSlot(slotName, true)
-	local charName = tostring((params and params.name) or charData.name or slotName)
-	local blankXml = '<PathOfBuilding2><Build level="' .. tostring(tonumber(charData.level) or 1) .. '" className="Witch" ascendClassName="None" mainSocketGroup="1"/><Tree activeSpec="1"><Spec treeVersion="0_5" classId="0" ascendClassId="0" nodes=""/></Tree><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Items activeItemSet="1"><ItemSet id="1"/></Items><Config><ConfigSet id="1"/></Config></PathOfBuilding2>'
-	loadXMLIntoBuild(blankXml, charName)
-
-	if build.importTab then
-		if type(charData.passives) == "table" and build.importTab.ImportPassiveTreeAndJewels then
-			build.importTab:ImportPassiveTreeAndJewels(charData)
-		end
-		if build.calcsTab and build.calcsTab.BuildOutput then
-			build.calcsTab:BuildOutput()
-		end
-		if type(charData.equipment) == "table" and build.importTab.ImportItemsAndSkills then
-			build.importTab:ImportItemsAndSkills(charData)
-		end
-	else
-		error("PoB2 build.importTab is unavailable", 0)
-	end
-
-	local lv = tonumber(charData.level)
-	if lv and lv >= 1 and lv <= 100 then
-		build.characterLevel = lv
-		build.characterLevelAutoMode = false
-		if build.controls and build.controls.characterLevelInput then
-			build.controls.characterLevelInput:SetText(tostring(lv))
+	-- GGG omits empty character sections; the native importer iterates those tables.
+	charData.jewels = charData.jewels or {}
+	charData.equipment = charData.equipment or {}
+	charData.skills = charData.skills or {}
+	charData.league = charData.league or ""
+	charData.passives = charData.passives or { hashes = {}, specialisations = {}, skill_overrides = {}, jewel_data = {} }
+	charData.passives.quest_stats = charData.passives.quest_stats or {}
+	-- PoB's ImportItem consumes the deprecated numeric frame, including for socketed jewels.
+	local frameTypes = { Normal = 0, Magic = 1, Rare = 2, Unique = 3, Relic = 9 }
+	local function setItemFrames(items)
+		for _, item in ipairs(items) do
+			item.frameType = item.frameType or frameTypes[item.frameTypeId] or frameTypes[item.rarity]
+			if item.socketedItems then setItemFrames(item.socketedItems) end
 		end
 	end
-	rebuildAndSnapshot(entry)
-	return extractStatsTable()
+	setItemFrames(charData.equipment)
+	setItemFrames(charData.jewels)
+	local result = replaceSlotBuild(slotName, function()
+		resetEngineToNewBuild(params.name or charData.name or slotName)
+		build.importTab:ImportPassiveTreeAndJewels(charData)
+		build.calcsTab:BuildOutput()
+		build.importTab:ImportItemsAndSkills(charData)
+		refreshBuild()
+	end, "Could not import GGG character")
+	return result.stats
 end
 
 local shouldExit = false

@@ -14,8 +14,12 @@ from rich.console import Console
 from rich.table import Table
 
 from poe2brain.config import DEFAULT_LEAGUE, GameRealm, get_game_realm
-from poe2brain.knowledge.build_names import BuildLanguage, chinese_build_report
-from poe2brain.knowledge.zh_aliases import require_text_for_socket_query
+from poe2brain.knowledge.zh_aliases import (
+    BuildLanguage,
+    chinese_build_report,
+    format_audit_zh,
+    require_text_for_socket_query,
+)
 from poe2brain.mcp_server import (
     close_pob_services,
     collect_engine_status,
@@ -64,7 +68,6 @@ from poe2brain.mcp_server import (
     run_with_service_cleanup,
     save_pob_slot_snapshot,
 )
-from poe2brain.pob.audit_zh import format_audit_zh
 from poe2brain.pob.budget import BudgetObjective, BudgetOffer
 from poe2brain.trade import parse_clipboard_item, parsed_item_to_pob2_text
 
@@ -1034,9 +1037,12 @@ def pob_audit_cmd(
         )
         _render_audited_spirit(data)
         for sf in data.get("stripped_flags", []):
+            value = sf["sustainable_value"]
+            target = repr(value) if value is not None else "default"
             console.print(
-                f"  • Stripped [bold]{sf['flag']}[/bold]={sf['raw_value']!r} "
-                f"(+{sf['dps_inflation_pct']:.1f}% DPS, +{sf['ehp_inflation_pct']:.1f}% EHP)"
+                f"  • {sf['flag']} {sf['raw_value']!r} -> {target} "
+                f"({sf['dps_inflation_pct']:+.1f}% DPS, {sf['ehp_inflation_pct']:+.1f}% EHP)",
+                markup=False,
             )
         for mod in data["unparsed_modifiers"]:
             source = mod["source"] + (f" ({mod['item_name']})" if mod["item_name"] else "")
@@ -1072,7 +1078,7 @@ def pob_compare_cmd(
     def _render(data: dict[str, Any]) -> None:
         respec = data["respec_estimate"]
         console.print(
-            f"[bold cyan]PoB2 Slot Comparison[/bold cyan] [{data['slot_a']} -> {data['slot_b']}] "
+            f"[bold cyan]PoB2 Slot Comparison[/bold cyan]  {data['slot_a']} -> {data['slot_b']} "
             f"(Lv Δ={data['level_delta']:+d} | dewatered={data['dewatered']})"
         )
         console.print(
@@ -1084,6 +1090,13 @@ def pob_compare_cmd(
             f"  Total EHP     : {data['total_ehp_before']:,.1f} -> "
             f"[bold]{data['total_ehp_after']:,.1f}[/bold] ({data['total_ehp_pct']:+.1f}%)"
         )
+        changed_gear = [
+            f"{change['equipment_slot']} ({change['change_type']})"
+            for change in data["equipment_changes"]
+            if change["change_type"] != "unchanged"
+        ]
+        if changed_gear:
+            console.print("  Gear  " + ", ".join(changed_gear), markup=False)
         if data.get("added_uniques"):
             console.print(f"  Added Uniques : {', '.join(data['added_uniques'])}")
         console.print(
@@ -1643,6 +1656,12 @@ def pob_radius_jewels_cmd(
         )
 
     def _render(data: dict[str, Any]) -> None:
+        if data["measurement"] == "passive_allocation":
+            console.print(
+                "Projected gain from the listed passives, before replacing the socketed jewel."
+            )
+        for roll in data["sample_rolls"]:
+            console.print(f"Sample roll: {roll}")
         table = Table(title=f"Radius Jewel Optimizer — {data['jewel_name']} ({data['stat']})")
         table.add_column("Socket", style="bold cyan")
         table.add_column("Ring")
@@ -1765,26 +1784,33 @@ def pob_what_if_cmd(
         sp_delta = int(after_st["spirit_unreserved"]) - int(base_st["spirit_unreserved"])
         console.print(
             f"[bold cyan]PoB2 What-If Simulation[/bold cyan] "
-            f"[{data['slot']} | applied={data['applied']}]"
+            f" {data['slot']} ({'applied' if data['applied'] else 'preview'})"
         )
         console.print(
-            f"  Full DPS  : {base_st['full_dps']:,.1f} -> "
-            f"[bold green]{after_st['full_dps']:,.1f}[/bold green] "
+            f"  Effective DPS  {base_st['effective_dps']:,.1f} -> "
+            f"[bold green]{after_st['effective_dps']:,.1f}[/bold green] "
             f"({data['effective_dps_pct']:+.2f}%)"
         )
         console.print(
-            f"  Total EHP : {base_st['total_ehp']:,.1f} -> "
+            f"  Total EHP  {base_st['total_ehp']:,.1f} -> "
             f"[bold]{after_st['total_ehp']:,.1f}[/bold] "
             f"({data['total_ehp_pct']:+.2f}%) | Spirit Δ={sp_delta:+d}"
         )
         for attr in data.get("piece_attributions", []):
             console.print(
-                f"    • {attr['label']}: DPS {attr['effective_dps_pct']:+.2f}%, "
+                f"    • {attr['label']} alone  DPS {attr['effective_dps_pct']:+.2f}%, "
                 f"EHP {attr['total_ehp_pct']:+.2f}%"
             )
+        if data["interaction_effective_dps_delta"] is not None:
+            console.print(
+                f"  Interaction  DPS {data['interaction_effective_dps_delta']:+,.2f}, "
+                f"EHP {data['interaction_total_ehp_delta']:+,.2f}"
+            )
+        for warning in data["warnings"]:
+            console.print(warning, markup=False)
         for sc in data.get("scenario_matrix", []):
             console.print(
-                f"    [{sc['scenario']}] DPS={sc['effective_dps']:,.1f} | "
+                f"    {sc['scenario']}  DPS={sc['effective_dps']:,.1f} | "
                 f"EHP={sc['total_ehp']:,.1f}"
             )
 
@@ -2390,44 +2416,14 @@ def econ_farming_cmd(
     """Rank Patch 0.5.5 league-start & Atlas farming loops with live prices & optional PoB2 fit."""
 
     def _compute() -> dict[str, Any]:
-        from poe2brain.mcp_server import parse_unified_budget
-        from poe2brain.trade.farming import recommend_farming_strategies
+        from poe2brain.mcp_server import execute_farming_strategy
 
-        norm_stage = stage.strip().lower()
-        if norm_stage not in ("day1", "early", "mid", "endgame"):
-            raise ValueError(f"Unsupported --stage {stage!r}; expected day1|early|mid|endgame.")
-        norm_focus = focus.strip().lower()
-        if norm_focus not in ("balanced", "steady", "jackpot", "speed"):
-            raise ValueError(
-                f"Unsupported --focus {focus!r}; expected balanced|steady|jackpot|speed."
-            )
-
-        econ = get_economy_service()
-        budget_ex: float | None = None
-        if budget is not None:
-            parsed = parse_unified_budget(budget)
-            if parsed is not None:
-                amt, unit = parsed
-                if unit == "div":
-                    rates = econ.get_reference_rates(league, force_refresh=force_refresh)
-                    budget_ex = amt * max(1.0, float(rates.divine_exalted or 450.0))
-                else:
-                    budget_ex = amt
-
-        b_stats = None
-        if slot:
-            b_svc = get_build_service()
-            ensure_pob_slot_loaded(b_svc, slot=slot, require_existing=True)
-            b_stats = b_svc.audit_build(slot=slot).sustainable_pinnacle_stats
-
-        return recommend_farming_strategies(
-            econ,
+        return execute_farming_strategy(
+            stage=stage,
+            budget=budget,
+            focus=focus,
+            slot=slot,
             league=league,
-            stage=norm_stage,  # type: ignore[arg-type]
-            budget_exalted=budget_ex,
-            focus=norm_focus,  # type: ignore[arg-type]
-            build_stats=b_stats,
-            slot_name=slot,
             force_refresh=force_refresh,
         )
 
@@ -3090,10 +3086,15 @@ def craft_odds_cmd(
                 if ev.get("expected_cost_to_hit_exalted") is not None
                 else "-"
             )
+            sc = (
+                f"{ev['step_cost_exalted']:,.2f}"
+                if ev.get("step_cost_exalted") is not None
+                else "-"
+            )
             table.add_row(
                 ev["action_label"],
                 f"{ev['hit_probability'] * 100:.2f}%",
-                f"{ev['step_cost_exalted']:,.2f}",
+                sc,
                 ec,
                 f"{ev['target_weight']}/{ev['eligible_pool_weight']}",
                 str(ev.get("notes") or ""),

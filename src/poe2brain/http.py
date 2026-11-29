@@ -17,17 +17,77 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 
-from poe2brain.browser_handoff import check_browser_challenge
-from poe2brain.config import USER_AGENT, get_http_cache_dir
+from poe2brain.config import GGG_TRADE2_WEB_BASE_URL, USER_AGENT, get_http_cache_dir
 
 RATE_LIMIT_SAFETY_BUFFER_SECONDS: float = 1.0
+MAX_QUERY_PARAM_BYTES: int = 4096
 
 _LOG = logging.getLogger(__name__)
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9._-]+")
+
+
+class BrowserVerificationRequired(RuntimeError):
+    def __init__(self, browser_url: str, hint: str, *, hint_zh: str | None = None):
+        super().__init__("Cloudflare requires verification in your browser. 请在浏览器中完成验证。")
+        self.browser_url = browser_url
+        self.hint = hint
+        self.hint_zh = hint_zh or hint
+
+
+def check_browser_challenge(
+    response: httpx.Response, *, browser_url: str | None = None
+) -> None:
+    if response.headers.get("cf-mitigated", "").lower() != "challenge":
+        return
+
+    request = (response.history[0] if response.history else response).request
+    url = request.url
+    ggg_host = url.host in {"www.pathofexile.com", "pathofexile.com"}
+    if ggg_host and url.path.startswith("/api/trade2/"):
+        page = browser_url or "https://www.pathofexile.com/trade2"
+        if browser_url is None and url.path.startswith("/api/trade2/search/poe2/"):
+            league = url.path.removeprefix("/api/trade2/search/poe2/")
+            page = f"{GGG_TRADE2_WEB_BASE_URL}/{quote(league, safe='')}"
+            if request.method == "POST" and 0 < len(request.content) <= MAX_QUERY_PARAM_BYTES:
+                page += "?" + urlencode({"q": request.content.decode("utf-8", errors="replace")})
+        elif url.path.startswith("/api/trade2/exchange/poe2/"):
+            league = url.path.removeprefix("/api/trade2/exchange/poe2/")
+            page = f"https://www.pathofexile.com/trade2/exchange/poe2/{quote(league, safe='')}"
+            raise BrowserVerificationRequired(
+                page,
+                "Open the official currency exchange in your browser, complete verification, "
+                "and paste the pair, ratio, and stock back into the chat.",
+                hint_zh="打开官方通货交易页，完成验证后把两种通货、兑换比例和数量贴回对话。",
+            )
+        raise BrowserVerificationRequired(
+            page,
+            "Open the official trade search in your browser, complete verification, and paste "
+            "the item text (Ctrl+C) and asking price back into the chat.",
+            hint_zh=(
+                "打开官方市集，完成验证后复制装备文本和标价回到对话。"
+                "装备文本可用 poe2 trade parse 解析。"
+            ),
+        )
+    if browser_url is not None:
+        raise BrowserVerificationRequired(
+            browser_url,
+            "Open the page in your browser, copy the PoB export code, and paste it back or run "
+            "poe2 pob load <code_or_file>.",
+            hint_zh="在原网页复制 PoB 导出码，回到对话粘贴，或运行 poe2 pob load <PoB码>。",
+        )
+    ninja_host = url.host in {"poe.ninja", "www.poe.ninja", "poe2.ninja"}
+    build_paths = ("/poe2/api/data/", "/poe2/pob/", "/api/lookup/poe2/builds/")
+    if ninja_host and url.path.startswith(build_paths):
+        raise BrowserVerificationRequired(
+            "https://poe.ninja/poe2/builds",
+            "Open the character page on poe.ninja, copy the PoB export code, and paste it back "
+            "or run poe2 pob load <code_or_file>.",
+            hint_zh="打开玩家角色页，复制 PoB 导出码回到对话，或运行 poe2 pob load <PoB码>。",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,6 +453,7 @@ class Poe2HttpClient:
         json_body: Any = None,
         headers: Mapping[str, str] | None = None,
         retry_on_429: bool = True,
+        browser_url: str | None = None,
     ) -> Any:
         is_ggg = _is_ggg_url(url)
         bucket = infer_ggg_bucket(url) if is_ggg else ""
@@ -416,14 +477,16 @@ class Poe2HttpClient:
                 raise
             if is_ggg:
                 self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
-            check_browser_challenge(resp)
+            check_browser_challenge(resp, browser_url=browser_url)
             if retry_on_429 and resp.status_code == 429 and attempt + 1 < attempts:
                 if not is_ggg:
-                    wait_s = compute_rate_limit_delay(
-                        resp.headers, safety_buffer=self.rate_limiter.safety_buffer
+                    wait_s = max(
+                        1.0,
+                        compute_rate_limit_delay(
+                            resp.headers, safety_buffer=self.rate_limiter.safety_buffer
+                        ),
                     )
-                    if wait_s > 0:
-                        self.rate_limiter._sleep_sync(wait_s)
+                    self.rate_limiter._sleep_sync(wait_s)
                 continue
             resp.raise_for_status()
             return resp.json()
@@ -438,6 +501,7 @@ class Poe2HttpClient:
         json_body: Any = None,
         headers: Mapping[str, str] | None = None,
         retry_on_429: bool = True,
+        browser_url: str | None = None,
     ) -> Any:
         is_ggg = _is_ggg_url(url)
         bucket = infer_ggg_bucket(url) if is_ggg else ""
@@ -461,14 +525,16 @@ class Poe2HttpClient:
                 raise
             if is_ggg:
                 self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
-            check_browser_challenge(resp)
+            check_browser_challenge(resp, browser_url=browser_url)
             if retry_on_429 and resp.status_code == 429 and attempt + 1 < attempts:
                 if not is_ggg:
-                    wait_s = compute_rate_limit_delay(
-                        resp.headers, safety_buffer=self.rate_limiter.safety_buffer
+                    wait_s = max(
+                        1.0,
+                        compute_rate_limit_delay(
+                            resp.headers, safety_buffer=self.rate_limiter.safety_buffer
+                        ),
                     )
-                    if wait_s > 0:
-                        await self.rate_limiter._sleep_async(wait_s)
+                    await self.rate_limiter._sleep_async(wait_s)
                 continue
             resp.raise_for_status()
             return resp.json()
@@ -480,8 +546,11 @@ class Poe2HttpClient:
         *,
         params: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
+        browser_url: str | None = None,
     ) -> Any:
-        return self.request_json("GET", url, params=params, headers=headers)
+        return self.request_json(
+            "GET", url, params=params, headers=headers, browser_url=browser_url
+        )
 
     def get_text(
         self,
@@ -567,8 +636,11 @@ class Poe2HttpClient:
         *,
         params: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
+        browser_url: str | None = None,
     ) -> Any:
-        return await self.arequest_json("GET", url, params=params, headers=headers)
+        return await self.arequest_json(
+            "GET", url, params=params, headers=headers, browser_url=browser_url
+        )
 
     async def apost_json(
         self,

@@ -20,7 +20,6 @@ from poe2brain.trade.trade2_client import (
     build_trade_url,
     extract_rune_sockets,
     parse_fetch_item,
-    strip_poe2_wiki_markup,
     strip_wiki_markup,
     summarize_price_check,
 )
@@ -33,7 +32,7 @@ from poe2brain.trade.trade2_client import (
 def test_strip_poe2_wiki_markup() -> None:
     assert strip_wiki_markup("+142 to [MaximumLife|maximum Life]") == "+142 to maximum Life"
     assert (
-        strip_poe2_wiki_markup("27% increased [Physical] Damage") == "27% increased Physical Damage"
+        strip_wiki_markup("27% increased [Physical] Damage") == "27% increased Physical Damage"
     )
     assert (
         strip_wiki_markup("[ManaLeech|Leeches] 5.62% of [Physical|Physical] Damage as Mana")
@@ -1277,7 +1276,7 @@ async def test_trade_challenge_preserves_search_and_plain_forbidden() -> None:
     import json
     from urllib.parse import parse_qs, urlsplit
 
-    from poe2brain.browser_handoff import BrowserVerificationRequired
+    from poe2brain.http import BrowserVerificationRequired
 
     calls = []
 
@@ -1310,7 +1309,7 @@ async def test_trade_challenge_preserves_search_and_plain_forbidden() -> None:
 
 
 def test_price_check_challenge_opens_existing_trade_results() -> None:
-    from poe2brain.browser_handoff import BrowserVerificationRequired
+    from poe2brain.http import BrowserVerificationRequired
 
     def upstream(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":

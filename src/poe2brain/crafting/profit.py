@@ -14,10 +14,10 @@ from pydantic import Field
 
 from poe2brain.config import DEFAULT_LEAGUE
 from poe2brain.crafting.planner import (
-    DEFAULT_CRAFTING_PRICES_EX,
     CraftingPlanner,
     PriceBook,
     _percentile,
+    get_reference_crafting_prices,
 )
 from poe2brain.crafting.pool import (
     AffixSide,
@@ -227,14 +227,10 @@ def build_sanitized_crafting_prices(
     missing/unavailable items at 0.0.
     """
     anomalies: list[str] = []
-    prices: dict[str, float] = {
-        "Orb of Chance": 18.0,
-        "Omen of Chance": 1500.0,
-        "Liquid Verisium": 35.0,
-        **{k: float(v) for k, v in DEFAULT_CRAFTING_PRICES_EX.items() if v > 0},
-    }
-    div_ex = prices.get("Divine Orb", 450.0)
-    chaos_ex = prices.get("Chaos Orb", 35.0)
+    ref_prices = get_reference_crafting_prices()
+    prices: dict[str, float] = {k: float(v) for k, v in ref_prices.items() if v > 0}
+    div_ex = prices.get("Divine Orb", 1.0)
+    chaos_ex = prices.get("Chaos Orb", 1.0)
     source_label = "fallback_reference_0.5.5"
 
     vol_by_norm: dict[str, float | None] = {}
@@ -256,7 +252,7 @@ def build_sanitized_crafting_prices(
             norm_name = _norm_key(quote.name)
             vol_by_norm[norm_name] = vol
 
-            ref_ex = DEFAULT_CRAFTING_PRICES_EX.get(quote.name)
+            ref_ex = ref_prices.get(quote.name)
             is_illiquid = vol is None or vol < MIN_TRUSTED_EXCHANGE_VOLUME_DIV
 
             # Guard 1: Illiquid dust lowballs (<25% of ref baseline or <5 Ex on Alloys/Perfects)
@@ -301,9 +297,7 @@ def build_sanitized_crafting_prices(
             v_mid = vol_by_norm.get(_norm_key(mid_name))
             if p_low is not None and p_mid is not None and p_mid < p_low:
                 if v_mid is None or v_mid < 0.5:
-                    fixed = round(
-                        max(p_low * 1.15, DEFAULT_CRAFTING_PRICES_EX.get(mid_name, p_low)), 4
-                    )
+                    fixed = round(max(p_low * 1.15, ref_prices.get(mid_name, p_low)), 4)
                     anomalies.append(
                         f"Monotonicity fix {mid_name}: {p_mid:.2f} Ex < {low_name} "
                         f"({p_low:.2f} Ex, vol={v_mid}) -> {fixed:.2f} Ex"
@@ -314,9 +308,7 @@ def build_sanitized_crafting_prices(
             if p_mid is not None and p_high is not None and p_high < p_mid:
                 v_high = vol_by_norm.get(_norm_key(high_name))
                 if v_high is None or v_high < 0.5:
-                    fixed_h = round(
-                        max(p_mid * 1.5, DEFAULT_CRAFTING_PRICES_EX.get(high_name, p_mid)), 4
-                    )
+                    fixed_h = round(max(p_mid * 1.5, ref_prices.get(high_name, p_mid)), 4)
                     anomalies.append(
                         f"Monotonicity fix {high_name}: {p_high:.2f} Ex < {mid_name} "
                         f"({p_mid:.2f} Ex, vol={v_high}) -> {fixed_h:.2f} Ex"

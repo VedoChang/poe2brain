@@ -6,7 +6,7 @@ import atexit
 import json
 import re
 import uuid
-from collections.abc import Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -15,7 +15,6 @@ from urllib.parse import quote as url_quote
 import httpx
 from pydantic import Field
 
-from poe2brain.browser_handoff import check_browser_challenge
 from poe2brain.config import (
     DEFAULT_LEAGUE,
     GGG_TRADE2_WEB_BASE_URL,
@@ -23,7 +22,7 @@ from poe2brain.config import (
     get_game_realm,
     require_international,
 )
-from poe2brain.http import Poe2HttpClient
+from poe2brain.http import Poe2HttpClient, check_browser_challenge
 from poe2brain.models.builds import (
     BuildSlotComparison,
     BuildStats,
@@ -52,6 +51,7 @@ from poe2brain.models.builds import (
     SupportGemRankingReport,
     WeaponSwapAudit,
     WhatIfPieceAttribution,
+    WhatIfPieceKind,
     WhatIfReport,
     WhatIfScenarioPoint,
 )
@@ -69,13 +69,6 @@ from poe2brain.pob.local_sync import build_input_file
 _POBBIN_URL_RE = re.compile(
     r"^https?://(?:www\.)?pobb\.in/(?:u/[^/]+/)?([A-Za-z0-9_-]+)(?:/raw)?/?$"
 )
-
-
-class IncompletePlannerEquipment(ValueError):
-    def __init__(self, slots: list[str]) -> None:
-        self.slots = slots
-        super().__init__(f"The planner file cannot reconstruct equipment in {', '.join(slots)}.")
-
 
 # Exact PoE2 Patch 0.5.5 GoldRespecPrices.dat (Levels 1..100) from PoB2 v0.23.1 Data/Misc.lua.
 GOLD_RESPEC_PRICES_0_5_5: tuple[int, ...] = (
@@ -576,6 +569,26 @@ def _to_build_stats(
     else:
         iir_pct = 0.0
 
+    unresolved_eq = [str(x) for x in ((skills or {}).get("unresolvedEquipment") or [])]
+    unplaced_chakra = [str(x) for x in ((skills or {}).get("unplacedChakraRunes") or [])]
+    ambiguous_grants = [str(x) for x in ((skills or {}).get("ambiguousGrantedSkills") or [])]
+    import_warnings: list[str] = []
+    if unresolved_eq:
+        import_warnings.append(
+            f"Planner slots without full PoB item text ({', '.join(unresolved_eq)}) were left "
+            "empty; passives, skills, and valid equipment are loaded."
+        )
+    if unplaced_chakra:
+        import_warnings.append(
+            f"Chakra runes without slot coordinates ({', '.join(unplaced_chakra)}) have "
+            "slot-dependent effects or exceed open Chakra slots and were omitted from stats."
+        )
+    if ambiguous_grants:
+        import_warnings.append(
+            f"Ambiguous item/passive-granted skills ({', '.join(ambiguous_grants)}) matched "
+            "multiple sources and kept their exported socket groups."
+        )
+
     payload: dict[str, Any] = {
         **dict(stats_dict),
         "chaos_immune": chaos_immune,
@@ -630,6 +643,8 @@ def _to_build_stats(
         "keystones": keystones,
         "notables": notables,
         "ascendancy_notables": ascendancy_notables,
+        "unresolved_equipment_slots": unresolved_eq,
+        "import_warnings": import_warnings,
     }
     return BuildStats.model_validate(payload)
 
@@ -1283,7 +1298,7 @@ class BuildService:
 
         self._economy_service = economy_service or EconomyService(client=self.http_client)
         self._trade_client = trade_client or Trade2Client(
-            client=self.http_client, economy=self._economy_service
+            http_client=self.http_client, economy=self._economy_service
         )
 
     def close(self) -> None:
@@ -1460,9 +1475,7 @@ class BuildService:
             params["json"] = stripped
             if level is not None:
                 params["level"] = level
-            planner = self.bridge.call("load_ggg_build", params)
-            if planner.get("unresolvedEquipment"):
-                raise IncompletePlannerEquipment(planner["unresolvedEquipment"])
+            self.bridge.call("load_ggg_build", params)
         else:
             from poe2brain.ninja.xml_inspector import decode_pob2_code_to_xml
             from poe2brain.pob.cn import normalize_export_item_modifiers
@@ -1672,8 +1685,8 @@ class BuildService:
         """Compare two loaded PoB2 slots (e.g. early league vs current) across stats, gear,
         skills/supports, passives/keystones, and exact PoE2 0.5.5 Gold respec cost.
         """
-        insp_a = self.inspect_build(slot_a)
-        insp_b = self.inspect_build(slot_b)
+        insp_a = self.inspect_build(slot_a, include_item_raw=True)
+        insp_b = self.inspect_build(slot_b, include_item_raw=True)
 
         stats_a: BuildStats = insp_a["stats"]
         stats_b: BuildStats = insp_b["stats"]
@@ -1736,6 +1749,9 @@ class BuildService:
                 return raw_nm[: -(len(base_nm) + 2)].strip()
             return raw_nm or base_nm
 
+        def _item_lines(item: Mapping[str, Any]) -> list[str]:
+            return [line for line in item["raw"].splitlines() if not line.startswith("Unique ID:")]
+
         uniques_a = {
             _clean_item_title(it)
             for it in items_a.values()
@@ -1776,6 +1792,9 @@ class BuildService:
             elif ia is not None and ib is not None:
                 sig_a = (ia.get("name"), ia.get("baseName"), ia.get("rarity"))
                 sig_b = (ib.get("name"), ib.get("baseName"), ib.get("rarity"))
+                change_type: Literal["replaced", "modified", "unchanged"] = "replaced"
+                if sig_a == sig_b:
+                    change_type = "modified" if _item_lines(ia) != _item_lines(ib) else "unchanged"
                 equipment_changes.append(
                     EquipmentSlotDiff(
                         equipment_slot=eq_slot,
@@ -1785,7 +1804,7 @@ class BuildService:
                         after_name=str(ib.get("name") or "") or None,
                         after_base=str(ib.get("baseName") or "") or None,
                         after_rarity=str(ib.get("rarity") or "") or None,
-                        change_type="unchanged" if sig_a == sig_b else "upgraded",
+                        change_type=change_type,
                     )
                 )
 
@@ -2064,15 +2083,18 @@ class BuildService:
                 StrippedPobFlag(
                     flag=str(c.get("key") or c.get("id") or "unknown"),
                     raw_value=c.get("originalValue"),
+                    sustainable_value=c.get("sustainableValue"),
                     dps_inflation_pct=round(float(c.get("dpsInflationPct") or 0.0), 2),
                     ehp_inflation_pct=round(float(c.get("ehpInflationPct") or 0.0), 2),
                     reason=str(c.get("label") or c.get("category") or ""),
                 )
             )
 
-        warnings: list[str] = []
+        warnings: list[str] = list(sust_stats.import_warnings)
+        warning_codes: list[str] = []
         unknown_resists = unverified_item_resistances(res.get("unparsedModifiers") or [])
         if unknown_resists:
+            warning_codes.append("unverified_item_resistances")
             warnings.append(
                 "PoB could not calculate an equipment resistance modifier. Verify the source "
                 "with the original item text or a converted PoE2DB character page before "
@@ -2083,6 +2105,7 @@ class BuildService:
             and sust_stats.source_skill_group != sust_stats.calculated_skill_group
         )
         if needs_skill_confirmation:
+            warning_codes.append("skill_group_mismatch")
             warnings.append(
                 f"The saved build selected skill group #{sust_stats.source_skill_group} "
                 f"({sust_stats.source_main_skill}). PoB2 used group "
@@ -2092,16 +2115,19 @@ class BuildService:
         total_dps_inf = float(res.get("totalDpsInflationPct") or 0.0)
         total_ehp_inf = float(res.get("totalEhpInflationPct") or 0.0)
         if total_dps_inf >= 25.0:
+            warning_codes.append("dps_inflated")
             warnings.append(
                 f"Configured DPS is inflated by +{total_dps_inf:.1f}% above "
                 "sustainable Pinnacle Boss baseline."
             )
         if total_ehp_inf >= 25.0:
+            warning_codes.append("ehp_inflated")
             warnings.append(
                 f"Configured EHP is inflated by +{total_ehp_inf:.1f}% above "
                 "sustainable Pinnacle Boss baseline."
             )
         if sust_stats.spirit_calculated and sust_stats.spirit_unreserved < 0:
+            warning_codes.append("spirit_over_reserved")
             readings = [_spirit_reading(sust_stats)]
             if alt_stats and alt_stats.spirit_calculated:
                 readings.append(_spirit_reading(alt_stats))
@@ -2111,16 +2137,22 @@ class BuildService:
                 + ". Check which set and reservations you use in game."
             )
         if ws_raw.get("hasWeaponSwap") and alt_stats is None:
+            warning_codes.append("weapon_swap_same_set")
             warnings.append(
                 f"PoB2 kept skill group #{sust_stats.calculated_skill_group} on Weapon Set "
                 f"{sust_stats.weapon_set}. No separate calculation for Weapon Set "
                 f"{ws_raw['alternateSet']}."
             )
         if not apply_dewater and not res.get("restoredVerified", True):
+            warning_codes.append("snapshot_drift")
             warnings.append("Warning: Post-audit snapshot verification drifted.")
 
         support_padding_flags = _detect_conditional_support_padding(skills_info, sust_stats)
         for sp_warn in support_padding_flags:
+            if sp_warn.startswith("Conditional support"):
+                warning_codes.append("conditional_support_padding")
+            elif sp_warn.startswith("Inflated attack/cast speed"):
+                warning_codes.append("unsustainable_speed_padding")
             warnings.append(f"[PADDING] {sp_warn}")
 
         summary_items = res.get("items") or (
@@ -2228,10 +2260,13 @@ class BuildService:
                 warnings.append(f"[WEAPON SWAP] {sw}")
 
         bottlenecks: list[str] = []
+        bottleneck_codes: list[str] = []
         if weapon_swap_audit and weapon_swap_audit.swap_warnings:
+            bottleneck_codes.append("weapon_swap_trap")
             bottlenecks.append(f"Weapon Swap Trap: {weapon_swap_audit.swap_warnings[0]}")
         tight_attrs = [f"{k.upper()} +{v}" for k, v in attr_margins.items() if 0 <= v <= 10]
         if tight_attrs:
+            bottleneck_codes.append("thin_attribute_margin")
             bottlenecks.append(
                 f"Razor-thin attribute margin ({', '.join(tight_attrs)}) — "
                 "swapping jewelry/weapons may silently disable gems or armour."
@@ -2242,6 +2277,7 @@ class BuildService:
             if missing > 0 and rn not in unknown_resists
         ]
         if uncapped_ele:
+            bottleneck_codes.append("uncapped_elemental_resistances")
             bottlenecks.append(
                 f"Cap Elemental Resistances first ({', '.join(uncapped_ele)}) "
                 "via equipment or runes."
@@ -2252,39 +2288,46 @@ class BuildService:
             and sust_stats.level >= 75
             and sust_stats.chaos_resist < 50.0
         ):
+            bottleneck_codes.append("low_chaos_resist")
             bottlenecks.append(
                 f"Low Chaos Resistance ({sust_stats.chaos_resist:.0f}%) — Chaos deals 2x to ES; "
                 "prioritize Chaos Res on Amethyst Ring / Belt / Soul Cores."
             )
         if not sust_stats.mana_sustainable and sust_stats.mana_per_second_cost > 0:
+            bottleneck_codes.append("unsustainable_mana")
             bottlenecks.append(
                 f"Unsustainable Mana ({sust_stats.mana_regen:.0f}/s vs "
                 f"{sust_stats.mana_per_second_cost:.0f}/s cost) — check `poe2 pob calc-breakdown "
                 "ManaCost` or Mana Remnants / Efficiency support."
             )
         if sust_stats.level >= 75 and sust_stats.phys_max_hit < 6000.0:
+            bottleneck_codes.append("low_phys_max_hit")
             bottlenecks.append(
                 f"Low Pinnacle Physical Max Hit ({sust_stats.phys_max_hit:,.0f} < 6,000) — "
                 "run `poe2 pob hc-audit` for highest-EHP defensive passives/gear."
             )
         if sust_stats.level >= 70 and 0.0 < sust_stats.movement_speed_mod < 1.2:
+            bottleneck_codes.append("slow_mobility")
             bottlenecks.append(
                 f"Slow map mobility ({(sust_stats.movement_speed_mod - 1.0) * 100:+.0f}% MS) — "
                 "upgrade Boots MS (30–35%) or add a travel skill (Blink/Shattering Palm/Pounce)."
             )
         if sust_stats.level >= 78 and sust_stats.item_rarity_pct > 165.0:
+            bottleneck_codes.append("over_invested_iir")
             bottlenecks.append(
                 f"Over-invested Player IIR ({sust_stats.item_rarity_pct:.0f}% > 150% soft cap) — "
                 "PoE2 Item Rarity hits steep diminishing returns past ~125–150%; "
                 "reclaim suffixes for DPS/EHP/MS."
             )
         elif sust_stats.level >= 78 and 0.0 <= sust_stats.item_rarity_pct < 35.0:
+            warning_codes.append("low_player_iir")
             warnings.append(
                 f"Low Player Item Rarity ({sust_stats.item_rarity_pct:.0f}% IIR) — "
                 "for endgame mapping (Breach/Wildwood/Expedition), targeting ~100–125% IIR "
                 "on rings/helm gives the steepest drop-tier gain."
             )
         elif sust_stats.item_rarity_pct < 0.0:
+            warning_codes.append("negative_player_iir")
             warnings.append(
                 f"Negative Player Item Rarity ({sust_stats.item_rarity_pct:+.0f}% IIR) — "
                 "configured for white/Exceptional ilvl 82 crafting-base farming "
@@ -2292,11 +2335,13 @@ class BuildService:
             )
         if total_dps_inf >= 30.0:
             top_culprit = stripped[0].flag if stripped else "config"
+            bottleneck_codes.append("high_pob_inflation")
             bottlenecks.append(
                 f"High PoB inflation (+{total_dps_inf:.0f}%, top culprit: {top_culprit}) — "
                 "evaluate upgrades against sustainable Pinnacle DPS rather than padded tooltip."
             )
         if support_padding_flags:
+            bottleneck_codes.append("support_padding")
             bottlenecks.append(support_padding_flags[0])
 
         return DewateredAudit(
@@ -2310,7 +2355,9 @@ class BuildService:
             stripped_flags=stripped,
             unparsed_modifiers=res.get("unparsedModifiers") or [],
             warnings=warnings,
+            warning_codes=list(dict.fromkeys(warning_codes)),
             bottlenecks=[] if needs_skill_confirmation else bottlenecks[:6],
+            bottleneck_codes=[] if needs_skill_confirmation else bottleneck_codes[:6],
             hc_rip_risks=hc_risks,
             attribute_margins=attr_margins,
             weapon_swap_audit=weapon_swap_audit,
@@ -3226,6 +3273,8 @@ class BuildService:
             jewel_name=str(res.get("jewelName") or jewel_name),
             stat=str(res.get("stat") or stat),
             base_value=float(res.get("baseValue") or 0.0),
+            measurement="example_jewel_swap" if res.get("sampleRolls") else "passive_allocation",
+            sample_rolls=res.get("sampleRolls") or [],
             candidates=cands,
         )
 
@@ -3250,177 +3299,159 @@ class BuildService:
         """Run an atomic, rollback-safe multi-mutation PoB2 sandbox on `slot`:
         - In-place item mod surgery (`edit_slot` + `add_mod_lines` / `remove_mod_substrings`)
         - Direct multi-slot item swaps (`equip_items`)
-        - Piece-by-piece marginal attribution + grafting from `borrow_from_slot`
+        - Isolated piece attribution and combined effects when borrowing from `borrow_from_slot`
         - Passive tree node swaps (`alloc_node_ids` / `dealloc_node_ids`) & `set_config`
         - Optional 3-preset scenario matrix (`as_configured`, `sustainable_pinnacle`, `mapping`)
         Never mutates `slot` unless `apply=True`.
         """
-        with self._scratch_slot(slot, prefix="whatif") as work_slot:
+        with self._scratch_slot(slot, prefix="whatif", restore_slot=slot) as work_slot:
             baseline_stats = self.get_stats(slot=work_slot)
             base_dps = baseline_stats.effective_dps
             base_ehp = baseline_stats.total_ehp
-
             edited_item_text: str | None = None
-            attributions: list[WhatIfPieceAttribution] = []
             warnings: list[str] = []
+            pieces: list[tuple[str, WhatIfPieceKind, Callable[[str], object]]] = []
+            jewel_nodes: set[int] = set()
 
-            def _record_piece_probe(
-                label: str,
-                kind: Literal["equipment_slot", "main_skill_group", "edited_item", "passive_tree"],
-                mutate_fn: Any,
-            ) -> None:
-                with self._scratch_slot(slot, prefix="whatif_probe") as probe_slot:
-                    mutate_fn(probe_slot)
-                    p_stats = self.get_stats(slot=probe_slot)
-                    d_dps = p_stats.effective_dps - base_dps
-                    p_dps = (d_dps / base_dps * 100.0) if base_dps > 0 else 0.0
-                    d_ehp = p_stats.total_ehp - base_ehp
-                    p_ehp = (d_ehp / base_ehp * 100.0) if base_ehp > 0 else 0.0
-                    attributions.append(
-                        WhatIfPieceAttribution(
-                            label=label,
-                            kind=kind,
-                            effective_dps_delta=round(d_dps, 2),
-                            effective_dps_pct=round(p_dps, 2),
-                            total_ehp_delta=round(d_ehp, 2),
-                            total_ehp_pct=round(p_ehp, 2),
-                            spirit_unreserved_after=p_stats.spirit_unreserved,
-                            mana_sustainable_after=p_stats.mana_sustainable,
-                        )
-                    )
+            def equip(equipment_slot: str, item_text: str) -> Callable[[str], object]:
+                if match := re.fullmatch(r"Jewel (\d+)", equipment_slot):
+                    jewel_nodes.add(int(match[1]))
+                return lambda target: self.bridge.call(
+                    "equip_item",
+                    {"slot": target, "targetSlot": equipment_slot, "itemText": item_text},
+                )
 
-            # 1. Borrow equipment slots and/or main skill from a reference slot (`ref`)
             if borrow_from_slot:
                 ref_summary = self.bridge.call(
-                    "get_build_summary",
-                    {"slot": borrow_from_slot, "includeItemRaw": True},
+                    "get_build_summary", {"slot": borrow_from_slot, "includeItemRaw": True}
                 )
-                ref_items_by_slot: dict[str, str] = {}
-                for it in ref_summary.get("items") or []:
-                    if isinstance(it, Mapping) and it.get("slot") and it.get("raw"):
-                        s_nm = str(it["slot"])
-                        if not s_nm.startswith("Flask") and not s_nm.startswith("Charm"):
-                            ref_items_by_slot[s_nm] = str(it["raw"])
-
-                target_borrow_slots = (
-                    [str(s) for s in borrow_slots]
-                    if borrow_slots is not None
-                    else ([] if borrow_main_skill else list(ref_items_by_slot.keys()))
-                )
-                for b_slot in target_borrow_slots:
-                    raw_it = ref_items_by_slot.get(b_slot)
-                    if not raw_it:
-                        warnings.append(
-                            f"Reference slot {borrow_from_slot!r} has no item in {b_slot!r}."
+                ref_items = {item["slot"]: item["raw"] for item in ref_summary["items"]}
+                target_slots = borrow_slots
+                if target_slots is None:
+                    target_slots = (
+                        []
+                        if borrow_main_skill
+                        else [name for name in ref_items if not name.startswith(("Flask", "Charm"))]
+                    )
+                for name in target_slots:
+                    if name in ref_items:
+                        pieces.append(
+                            (
+                                f"{borrow_from_slot}:{name}",
+                                "equipment_slot",
+                                equip(name, ref_items[name]),
+                            )
                         )
-                        continue
-                    _record_piece_probe(
-                        f"{borrow_from_slot}:{b_slot}",
-                        "equipment_slot",
-                        lambda target_s, s=b_slot, r=raw_it: self.bridge.call(
-                            "equip_item",
-                            {"slot": target_s, "targetSlot": s, "itemText": r},
-                        ),
-                    )
-                    self.bridge.call(
-                        "equip_item",
-                        {"slot": work_slot, "targetSlot": b_slot, "itemText": raw_it},
-                    )
-
+                    else:
+                        warnings.append(
+                            f"Reference slot {borrow_from_slot!r} has no item in {name!r}."
+                        )
                 if borrow_main_skill:
-                    _record_piece_probe(
-                        f"{borrow_from_slot}:Main Skill Links",
-                        "main_skill_group",
-                        lambda target_s: self.bridge.call(
-                            "copy_main_skill_from_slot",
-                            {"source": borrow_from_slot, "target": target_s},
-                        ),
-                    )
-                    self.bridge.call(
-                        "copy_main_skill_from_slot",
-                        {"source": borrow_from_slot, "target": work_slot},
+                    pieces.append(
+                        (
+                            f"{borrow_from_slot}:Main Skill Links",
+                            "main_skill_group",
+                            lambda target: self.bridge.call(
+                                "copy_main_skill_from_slot",
+                                {"source": borrow_from_slot, "target": target},
+                            ),
+                        )
                     )
 
-            # 2. In-place mod surgery on a currently equipped item
             if edit_slot:
-                cur_summary = self.bridge.call(
-                    "get_build_summary",
-                    {"slot": work_slot, "includeItemRaw": True},
-                )
-                cur_raw = ""
-                for it in cur_summary.get("items") or []:
-                    if isinstance(it, Mapping) and str(it.get("slot") or "") == edit_slot:
-                        cur_raw = str(it.get("raw") or "")
-                        break
-                if not cur_raw:
-                    raise Pob2BridgeError(
-                        f"Slot {slot!r} has no equipped item in {edit_slot!r} to edit"
-                    )
-                edited_item_text = _edit_pob_item_text(
-                    cur_raw,
-                    add_mod_lines=add_mod_lines,
-                    remove_mod_substrings=remove_mod_substrings,
-                    set_quality=set_quality,
-                )
-                if borrow_from_slot or equip_items or alloc_node_ids or dealloc_node_ids:
-                    _record_piece_probe(
-                        f"edit:{edit_slot}",
-                        "edited_item",
-                        lambda target_s, s=edit_slot, r=edited_item_text: self.bridge.call(
-                            "equip_item",
-                            {"slot": target_s, "targetSlot": s, "itemText": r},
-                        ),
-                    )
-                self.bridge.call(
-                    "equip_item",
-                    {"slot": work_slot, "targetSlot": edit_slot, "itemText": edited_item_text},
-                )
 
-            # 3. Explicit equipment swaps
-            for eq_slot, item_txt in (equip_items or {}).items():
-                if len(equip_items or {}) > 1 or borrow_from_slot or edit_slot:
-                    _record_piece_probe(
-                        f"equip:{eq_slot}",
-                        "equipment_slot",
-                        lambda target_s, s=eq_slot, r=item_txt: self.bridge.call(
-                            "equip_item",
-                            {"slot": target_s, "targetSlot": s, "itemText": r},
-                        ),
+                def edit_item(target: str) -> None:
+                    nonlocal edited_item_text
+                    summary = self.bridge.call(
+                        "get_build_summary", {"slot": target, "includeItemRaw": True}
                     )
-                self.bridge.call(
-                    "equip_item",
-                    {"slot": work_slot, "targetSlot": eq_slot, "itemText": item_txt},
-                )
+                    item = next(
+                        (item for item in summary["items"] if item["slot"] == edit_slot), None
+                    )
+                    if item is None:
+                        if target == work_slot:
+                            raise Pob2BridgeError(
+                                f"Slot {slot!r} has no equipped item in {edit_slot!r} to edit"
+                            )
+                        warnings.append(
+                            f"The isolated edit of {edit_slot!r} needs an item from another change."
+                        )
+                        return
+                    text = _edit_pob_item_text(
+                        item["raw"],
+                        add_mod_lines=add_mod_lines,
+                        remove_mod_substrings=remove_mod_substrings,
+                        set_quality=set_quality,
+                    )
+                    self.bridge.call(
+                        "equip_item", {"slot": target, "targetSlot": edit_slot, "itemText": text}
+                    )
+                    if target == work_slot:
+                        edited_item_text = text
 
-            # 4. Passive tree node allocations / removals
+                pieces.append((f"edit:{edit_slot}", "edited_item", edit_item))
+
+            for name, text in (equip_items or {}).items():
+                pieces.append((f"equip:{name}", "equipment_slot", equip(name, text)))
+
             if dealloc_node_ids or alloc_node_ids:
-                if dealloc_node_ids:
-                    self.bridge.call(
-                        "dealloc_nodes",
-                        {
-                            "slot": work_slot,
-                            "nodeIds": [int(n) for n in dealloc_node_ids],
-                            "includeDependents": False,
-                        },
-                    )
-                if alloc_node_ids:
-                    self.bridge.call(
-                        "alloc_nodes",
-                        {
-                            "slot": work_slot,
-                            "nodeIds": [int(n) for n in alloc_node_ids],
-                            "includePath": True,
-                        },
-                    )
 
-            # 5. Config overrides
+                def change_tree(target: str) -> None:
+                    if dealloc_node_ids:
+                        self.bridge.call(
+                            "dealloc_nodes", {"slot": target, "nodeIds": list(dealloc_node_ids)}
+                        )
+                    if alloc_node_ids:
+                        self.bridge.call(
+                            "alloc_nodes", {"slot": target, "nodeIds": list(alloc_node_ids)}
+                        )
+
+                pieces.append(("Passive tree", "passive_tree", change_tree))
+
             if set_config:
-                self.bridge.call(
-                    "set_config",
-                    {"slot": work_slot, "values": dict(set_config)},
+                pieces.append(
+                    (
+                        "Configuration",
+                        "config",
+                        lambda target: self.bridge.call(
+                            "set_config", {"slot": target, "values": dict(set_config)}
+                        ),
+                    )
                 )
 
-            after_stats = self.get_stats(slot=work_slot)
+            for _, _, mutate in pieces:
+                mutate(work_slot)
+            after_build = self.inspect_build(work_slot)
+            after_stats = after_build["stats"]
+            for node in sorted(jewel_nodes.difference(after_build["tree"]["allocatedNodeIds"])):
+                warnings.append(
+                    f"Jewel {node} is unallocated on the target tree. Its jewel is inactive."
+                )
+            attributions: list[WhatIfPieceAttribution] = []
+            interaction_dps = after_stats.effective_dps - base_dps
+            interaction_ehp = after_stats.total_ehp - base_ehp
+            for label, kind, mutate in pieces:
+                piece_stats = after_stats
+                if len(pieces) > 1:
+                    with self._scratch_slot(slot, prefix="whatif_probe") as probe:
+                        mutate(probe)
+                        piece_stats = self.get_stats(slot=probe)
+                dps = piece_stats.effective_dps - base_dps
+                ehp = piece_stats.total_ehp - base_ehp
+                interaction_dps -= dps
+                interaction_ehp -= ehp
+                attributions.append(
+                    WhatIfPieceAttribution(
+                        label=label,
+                        kind=kind,
+                        effective_dps_delta=round(dps, 2),
+                        effective_dps_pct=round(100 * dps / base_dps, 2) if base_dps else 0.0,
+                        total_ehp_delta=round(ehp, 2),
+                        total_ehp_pct=round(100 * ehp / base_ehp, 2) if base_ehp else 0.0,
+                        spirit_unreserved_after=piece_stats.spirit_unreserved,
+                        mana_sustainable_after=piece_stats.mana_sustainable,
+                    )
+                )
             if not after_stats.attributes_met:
                 warnings.append(
                     f"Unmet Attribute requirements after mutation "
@@ -3510,8 +3541,6 @@ class BuildService:
 
             if apply:
                 self.clone_slot(work_slot, slot, activate=True)
-            else:
-                self.bridge.call("switch_slot", {"slot": slot, "createIfMissing": False})
 
             dps_delta = after_stats.effective_dps - base_dps
             dps_pct = (dps_delta / base_dps * 100.0) if base_dps > 0 else 0.0
@@ -3532,6 +3561,10 @@ class BuildService:
                 edited_item_text=edited_item_text,
                 borrowed_from_slot=borrow_from_slot,
                 piece_attributions=attributions,
+                interaction_effective_dps_delta=round(interaction_dps, 2)
+                if len(pieces) > 1
+                else None,
+                interaction_total_ehp_delta=round(interaction_ehp, 2) if len(pieces) > 1 else None,
                 scenario_matrix=scenario_matrix,
                 warnings=warnings,
             )

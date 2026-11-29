@@ -6,7 +6,6 @@ import math
 from copy import deepcopy
 from typing import Any
 
-from poe2brain.browser_handoff import BrowserVerificationRequired
 from poe2brain.models.builds import SlotStatWeights, StatWeightEntry
 from poe2brain.models.trade import TradeListing
 from poe2brain.trade.trade2_client import TRADE2_MAX_FETCH_BATCH, Trade2Client, TradeSearchResponse
@@ -115,10 +114,10 @@ def search_upgrade_listings(
         )
         pages.append(("broad", "desc", last))
     url_by_id = {}
-    per_page = fetch_limit // len(pages)
+    per_page = max(1, fetch_limit // len(pages))
     for _, _, page in pages:
         ids = page.result[:per_page]
-        if both_price_ends and len(page.result) > per_page:
+        if both_price_ends and per_page > 1 and len(page.result) > per_page:
             ids = [
                 page.result[round(i * (len(page.result) - 1) / (per_page - 1))]
                 for i in range(per_page)
@@ -130,10 +129,6 @@ def search_upgrade_listings(
         )
         pages.append((strategy, "asc", page))
         url_by_id.update(dict.fromkeys(page.result[:TRADE2_MAX_FETCH_BATCH], page.trade_url))
-    try:
-        raw = trade.fetch(list(url_by_id)) if url_by_id else []
-    except BrowserVerificationRequired as exc:
-        exc.browser_url = first.trade_url
-        raise
+    raw = trade.fetch(list(url_by_id), browser_url=first.trade_url) if url_by_id else []
     listings = trade.parse_listings(raw, league=league) if raw else []
     return pages, url_by_id, listings, len(raw)

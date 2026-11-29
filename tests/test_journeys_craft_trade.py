@@ -340,61 +340,89 @@ def test_journey4_triage_clipboard_dump_8_items_all_4_buckets() -> None:
                 )
             return None
 
+        def get_reference_rates(self, league: str = "Forbidden Rites") -> Any:
+            return type(
+                "Rates",
+                (),
+                {
+                    "divine_exalted": 460.0,
+                    "rates_in_exalted": {"exalted": 1.0, "divine": 460.0, "chaos": 35.0},
+                },
+            )()
+
         def convert_to_exalted(
             self, amount: float, currency: str, league: str = "Forbidden Rites"
         ) -> float:
             rates = {"exalted": 1.0, "divine": 460.0, "chaos": 35.0}
             return amount * rates.get(currency, 1.0)
 
-    class StubTrade2:
-        def __init__(self) -> None:
-            self.queries: list[dict[str, Any]] = []
+    import json
 
-        def search(
-            self, payload: dict[str, Any], league: str = "Forbidden Rites"
-        ) -> dict[str, Any]:
-            self.queries.append(payload)
+    import httpx
+
+    from poe2brain.http import GGGRateLimiter, Poe2HttpClient
+    from poe2brain.trade.trade2_client import Trade2Client
+
+    queries: list[dict[str, Any]] = []
+
+    def mock_t2_transport(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            payload = json.loads(request.content)
+            queries.append(payload)
             q = payload["query"]
             if q.get("type") == "Waystone (Tier 15)" or (
                 q.get("filters", {}).get("type_filters", {}).get("filters", {}).get("category")
                 == {"option": "map.waystone"}
             ):
-                return {"id": "q_ws", "total": 25, "result": ["ws_1"]}
+                return httpx.Response(200, json={"id": "q_ws", "total": 25, "result": ["ws_1"]})
             if q.get("type") == "Spark":
-                return {"id": "q_gem", "total": 18, "result": ["gem_1"]}
+                return httpx.Response(200, json={"id": "q_gem", "total": 18, "result": ["gem_1"]})
             if q.get("type") in ("Breach Precursor Tablet", "Breach Tablet"):
-                return {"id": "q_tab", "total": 12, "result": ["tab_1"]}
+                return httpx.Response(200, json={"id": "q_tab", "total": 12, "result": ["tab_1"]})
             if q.get("name") == "Atziri's Disdain":
-                return {"id": "q_atz", "total": 6, "result": ["atz_1"]}
+                return httpx.Response(200, json={"id": "q_atz", "total": 6, "result": ["atz_1"]})
             if q.get("type") == "Hexer's Robe":
-                return {"id": "q_unid", "total": 15, "result": ["unid_1"]}
-            return {"id": "q_rare", "total": 4, "result": ["rare_1"]}
+                return httpx.Response(200, json={"id": "q_unid", "total": 15, "result": ["unid_1"]})
+            return httpx.Response(200, json={"id": "q_rare", "total": 4, "result": ["rare_1"]})
 
-        def fetch(self, ids: list[str], query_id: str = "") -> list[dict[str, Any]]:
-            price_by_qid = {
-                "q_ws": (2.0, "exalted"),
-                "q_gem": (220.0, "exalted"),
-                "q_tab": (38.0, "exalted"),
-                "q_atz": (1.5, "divine"),
-                "q_unid": (18.0, "exalted"),
-                "q_rare": (3.0, "divine"),
-            }
-            amt, curr = price_by_qid.get(query_id, (20.0, "exalted"))
-            return [
-                {
-                    "id": ids[0],
-                    "listing": {
-                        "price": {"amount": amt, "currency": curr},
-                        "fee": 4500,
-                        "account": {"name": "CleanSeller#1234", "online": None},
-                    },
-                    "item": {"baseType": "Item", "rarity": "Rare", "ilvl": 82},
-                }
-            ]
+        query_id = request.url.params.get("query", "")
+        item_id = request.url.path.rsplit("/", 1)[-1]
+        price_by_qid = {
+            "q_ws": (2.0, "exalted"),
+            "q_gem": (220.0, "exalted"),
+            "q_tab": (38.0, "exalted"),
+            "q_atz": (1.5, "divine"),
+            "q_unid": (18.0, "exalted"),
+            "q_rare": (3.0, "divine"),
+        }
+        amt, curr = price_by_qid.get(query_id, (20.0, "exalted"))
+        return httpx.Response(
+            200,
+            json={
+                "result": [
+                    {
+                        "id": item_id,
+                        "listing": {
+                            "price": {"amount": amt, "currency": curr},
+                            "fee": 4500,
+                            "account": {"name": "CleanSeller#1234", "online": None},
+                        },
+                        "item": {"baseType": "Item", "rarity": "Rare", "ilvl": 82},
+                    }
+                ]
+            },
+        )
 
-    stub_t2 = StubTrade2()
-    advisor = TradeAdvisor(economy=StubEconomy(), trade2=stub_t2)
-    report = advisor.triage_clipboard_dump(ALL_8_DUMP_ITEMS, min_sell_exalted=5.0)
+    econ = StubEconomy()
+    t2_http = Poe2HttpClient(
+        sync_transport=httpx.MockTransport(mock_t2_transport), rate_limiter=GGGRateLimiter()
+    )
+    stub_t2 = Trade2Client(http_client=t2_http, economy=econ)  # type: ignore[arg-type]
+    advisor = TradeAdvisor(economy=econ, trade2=stub_t2)  # type: ignore[arg-type]
+    try:
+        report = advisor.triage_clipboard_dump(ALL_8_DUMP_ITEMS, min_sell_exalted=5.0)
+    finally:
+        t2_http.close()
 
     assert report.total_items == 8
     by_idx = {e.index: e for e in report.entries}
@@ -425,7 +453,7 @@ def test_journey4_triage_clipboard_dump_8_items_all_4_buckets() -> None:
     assert by_idx[7].stack_size == 3
     assert by_idx[7].unit_exalted == 140.0
     assert by_idx[7].estimated_total_exalted == 420.0
-    assert len(stub_t2.queries) == 7  # Item #8 resolved via EconomyService with 0 trade2 calls!
+    assert len(queries) == 7  # Item #8 resolved via EconomyService with 0 trade2 calls!
 
     assert set(report.counts_by_bucket.keys()) == {
         "sell_instant",

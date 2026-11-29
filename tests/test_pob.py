@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import math
 import os
@@ -374,6 +375,108 @@ def test_universal_load_and_export_formats(build_service: BuildService, tmp_path
         ms_http.close()
 
 
+def test_audit_restores_boss_resistance_and_lists_unparsed_mods(
+    build_service: BuildService,
+) -> None:
+    svc = build_service
+    slot = "audit_resistance"
+    svc.create_character("Sorceress", "Stormweaver", level=83, slot=slot)
+    svc.set_gem_links(["Spark 20/20"], include_in_full_dps=False, set_main=True, slot=slot)
+    item_line = "The caster wears shoes made of test lightning"
+    custom_line = "Enemies count imaginary thunderbolts"
+    svc.equip_item(BASELINE_WAND + "\n" + item_line, target_slot="Weapon 1", slot=slot)
+    svc.set_config({"enemyIsBoss": "Pinnacle"}, slot=slot)
+    baseline = svc.audit_build(slot).sustainable_pinnacle_stats
+    boosted = svc.set_config({"enemyLightningResist": 0}, custom_mods=custom_line, slot=slot)
+    audit = svc.audit_build(slot)
+    assert boosted.effective_dps > baseline.effective_dps > 0
+    assert audit.raw_stats.effective_dps_source == "player"
+    assert audit.raw_stats.minion_skill_dps is None
+    assert audit.sustainable_pinnacle_stats.effective_dps == pytest.approx(baseline.effective_dps)
+    assert any(
+        flag.flag == "enemyLightningResist" and flag.raw_value == 0 for flag in audit.stripped_flags
+    )
+    custom = next(flag for flag in audit.stripped_flags if flag.flag == "customMods")
+    assert custom.raw_value == custom_line
+    assert custom.dps_inflation_pct == 0
+    assert [(mod.source, mod.line) for mod in audit.unparsed_modifiers] == [
+        ("Weapon 1", item_line),
+        ("Custom modifiers", custom_line),
+    ]
+    assert audit.unparsed_modifiers[0].item_name == "Storm Spire, Attuned Wand"
+    assert svc.get_stats(slot).effective_dps == pytest.approx(boosted.effective_dps)
+    svc.equip_item(
+        "Rarity: NORMAL\nGargantuan Life Flask", target_slot="Flask 1", slot=slot, active=True
+    )
+    svc.equip_item("Rarity: NORMAL\nStone Charm", target_slot="Charm 1", slot=slot, active=True)
+    for keep, stripped in [("flasks", "Charm 1"), ("charms", "Flask 1")]:
+        flags = {f.flag for f in svc.audit_build(slot, keep=[keep]).stripped_flags}
+        assert flags & {"Flask 1", "Charm 1"} == {stripped}
+
+
+@pytest.fixture(scope="module")
+def wolf_pack_code() -> str:
+    with gzip.open(Path(__file__).parent / "fixtures/sample_builds_0.5.5.json.gz", "rt") as handle:
+        return next(
+            row["pob_code"] for row in json.load(handle)["builds"] if row["fixture_id"] == "lich-05"
+        )
+
+
+def test_audit_cli_attributes_wolf_pack_damage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wolf_pack_code: str
+) -> None:
+    from typer.testing import CliRunner
+
+    from poe2brain.cli import app
+    from poe2brain.config import get_pob2_dir
+
+    monkeypatch.setenv("POE2BRAIN_POB2_DIR", str(get_pob2_dir()))
+    monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path))
+    runner = CliRunner()
+    command = ["pob", "audit", "--slot", "wolf"]
+    response = runner.invoke(app, [*command, wolf_pack_code, "--json"])
+    assert response.exit_code == 0, response.output
+    audit = json.loads(response.stdout)
+    for stats in (audit["raw_stats"], audit["sustainable_pinnacle_stats"]):
+        assert stats["main_skill"] == "Wolf Pack"
+        assert stats["effective_dps_source"] == "minion"
+        assert stats["effective_dps"] == stats["minion_skill_dps"] > 0
+        assert stats["player_skill_dps"] == stats["full_dps"] == 0
+    output = runner.invoke(app, command)
+    assert output.exit_code == 0, output.output
+    assert f"Minion skill DPS {audit['raw_stats']['effective_dps']:,.1f}" in output.stdout
+    chinese = runner.invoke(app, [*command, "--lang", "zh"])
+    assert chinese.exit_code == 0, chinese.output
+    assert "召唤物技能每秒伤害" in chinese.output and "精魂总量" in chinese.output
+    assert "Dewatering Audit" not in chinese.output and "Warning:" not in chinese.output
+
+
+def test_item_percent_and_ranking_include_minion_damage(
+    build_service: BuildService, wolf_pack_code: str
+) -> None:
+    svc = build_service
+    slot = "wolf_items"
+    baseline = svc.load_build(wolf_pack_code, slot=slot)
+    focus = (
+        "Rarity: UNIQUE\nCarrion Call\nEngraved Focus\nImplicits: 0\n"
+        "Minions deal {}% increased Damage"
+    )
+    candidates = [
+        {"id": str(roll), "targetSlot": "Weapon 2", "itemText": focus.format(roll)}
+        for roll in (20, 30)
+    ]
+    ranking = svc.bridge.call("diff_items_batch", {"slot": slot, "items": candidates})["ranking"]
+    diff = svc.diff_item(focus.format(30), target_slot="Weapon 2", slot=slot)
+    equipped = svc.equip_item(focus.format(30), target_slot="Weapon 2", slot=slot)
+    assert baseline.effective_dps_source == equipped.effective_dps_source == "minion"
+    assert diff.full_dps_delta == pytest.approx(equipped.effective_dps - baseline.effective_dps)
+    assert [row["id"] for row in ranking] == ["30", "20"]
+    assert ranking[0]["score"] == pytest.approx(diff.full_dps_delta)
+    assert ranking[0]["score"] > ranking[1]["score"] > 0
+    assert diff.full_dps_pct == pytest.approx(100 * diff.full_dps_delta / baseline.effective_dps)
+    assert ranking[0]["effectiveDpsPct"] == pytest.approx(diff.full_dps_pct)
+
+
 def test_poe2_inspection_and_dewater_audit(build_service: BuildService) -> None:
     inspected = build_service.inspect_build("main", include_item_raw=True)
     assert inspected["raw_pob_stats"]["BlockChanceMax"] == 50
@@ -400,6 +503,8 @@ def test_poe2_inspection_and_dewater_audit(build_service: BuildService) -> None:
     # Non-destructive audit (apply_dewater=False)
     audit = build_service.audit_build("warrior_slot", apply_dewater=False)
     assert audit.dps_inflation_pct > 100.0
+    assert audit.raw_stats.effective_dps_source == "full_dps"
+    assert (audit.configured_boss, audit.audited_boss) == ("None", "Pinnacle")
     assert audit.raw_stats.full_dps > audit.sustainable_pinnacle_stats.full_dps * 2.0
     stripped_names = {f.flag for f in audit.stripped_flags}
     assert "customMods" in stripped_names
@@ -809,7 +914,7 @@ def test_explain_calc_provenance_and_skill_group_warning(build_service: BuildSer
 def test_audit_tracks_saved_skill_and_spirit_on_each_weapon_set(
     build_service: BuildService,
 ) -> None:
-    from poe2brain.pob.audit_zh import format_audit_zh
+    from poe2brain.knowledge.zh_aliases import format_audit_zh
 
     slot = "skill_and_weapon_context"
     build_service.create_character("Sorceress", "Stormweaver", level=85, slot=slot)
@@ -893,8 +998,7 @@ def test_rank_support_gems_tiers_and_lineage_conflicts(build_service: BuildServi
     )
     assert all(not c.is_lineage for c in report_t2.candidates)
     assert all(
-        c.support_tier is not None and 1 <= c.support_tier <= 2
-        for c in report_t2.candidates
+        c.support_tier is not None and 1 <= c.support_tier <= 2 for c in report_t2.candidates
     )
 
     # Equip top Lineage candidate on a secondary group and verify conflict detection
@@ -930,21 +1034,42 @@ def test_rank_radius_jewels_controlled_metamorphosis_and_against_darkness(
         top_n=6,
     )
     assert cm_report.jewel_name == "Controlled Metamorphosis"
+    assert cm_report.measurement == "passive_allocation"
     assert len(cm_report.candidates) >= 1
     top = cm_report.candidates[0]
     assert top.ring_label != ""
     assert len(top.ring_notables) >= 1
     assert top.per_point_delta >= 0.0
 
+    amazon = Path(__file__).resolve().parents[1] / "benchmarks/fixtures/amazon_ice_shot_0_5_5.xml"
+    baseline = build_service.load_build(amazon, slot="socket_oracle")
     atd_report = build_service.rank_radius_jewels(
-        "Against the Darkness",
-        slot="main",
-        max_path_dist=15,
-        top_n=5,
+        "Against the Darkness", slot="socket_oracle", max_path_dist=0, top_n=5
     )
     assert atd_report.jewel_name == "Against the Darkness"
-    assert len(atd_report.candidates) >= 1
-    assert any(c.delta > 0.0 for c in atd_report.candidates)
+    assert all(c.ring_index == 1 and c.ring_label == "Small Radius" for c in atd_report.candidates)
+    leader = atd_report.candidates[0]
+    raw_item = "\n".join(
+        [
+            "Rarity: UNIQUE",
+            "Against the Darkness",
+            "Time-Lost Diamond",
+            "Radius: Small",
+            "Implicits: 0",
+            *atd_report.sample_rolls,
+        ]
+    )
+    evaluated = build_service.diff_item(
+        raw_item, target_slot=f"Jewel {leader.socket_node_id}", slot="socket_oracle"
+    )
+    assert evaluated.full_dps_delta == pytest.approx(leader.delta)
+    assert build_service.get_stats(slot="socket_oracle") == baseline
+    equipped = build_service.equip_item(
+        raw_item, target_slot=f"Jewel {leader.socket_node_id}", slot="socket_oracle"
+    )
+    assert leader.delta == pytest.approx(equipped.effective_dps - baseline.effective_dps)
+    with pytest.raises(RuntimeError, match="Unsupported radius jewel"):
+        build_service.rank_radius_jewels("Glorious Vanity", slot="main")
 
 
 def test_what_if_transactional_rollback_and_borrow_attribution(
@@ -1144,7 +1269,7 @@ def test_average_hit_skill_uses_hit_rate_in_upgrade_ranking(build_service: Build
 
 
 def test_leveling_resistance_audit_uses_equipped_caps(build_service: BuildService) -> None:
-    from poe2brain.pob.audit_zh import format_audit_zh
+    from poe2brain.knowledge.zh_aliases import format_audit_zh
 
     for level in (24, 60, 90):
         slot = f"resistance-{level}"

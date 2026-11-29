@@ -38,7 +38,7 @@ class ModTierSpec(Poe2Model):
 class CraftActionEval(Poe2Model):
     lever_id: str
     action_label: str
-    step_cost_exalted: float
+    step_cost_exalted: float | None = None
     hit_probability: float
     expected_attempts_to_hit: float | None = None
     expected_cost_to_hit_exalted: float | None = None

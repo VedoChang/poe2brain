@@ -14,7 +14,6 @@ from urllib.parse import quote
 import httpx
 from pydantic import Field
 
-from poe2brain.browser_handoff import BrowserVerificationRequired
 from poe2brain.config import (
     DEFAULT_LEAGUE,
     GGG_TRADE2_BASE_URL,
@@ -34,6 +33,7 @@ from poe2brain.trade.item_parser import (
     BASE_SKILL_LINES,
     extract_granted_skill_lines,
     extract_socketed_rune_names,
+    strip_wiki_markup,
 )
 
 DEFAULT_TRADE2_STATIC_TTL_SECONDS: float = 14400.0  # 4 hours
@@ -47,18 +47,9 @@ VALID_STATUS_OPTIONS: frozenset[str] = frozenset(
     {"available", "securable", "onlineleague", "online", "any"}
 )
 
-_WIKI_MARKUP_RE = re.compile(r"\[([^\]|]+)\|?([^\]]*)\]")
 _NUMBER_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
 
 _JEWELRY_KEYWORDS = ("amulet", "ring", "belt")
-
-
-def strip_wiki_markup(text: str) -> str:
-    """Strip PoE2 `[Target|Label]` and `[Label]` wiki markup from item/mod text."""
-    return _WIKI_MARKUP_RE.sub(lambda m: m.group(2) if m.group(2) else m.group(1), text)
-
-
-strip_poe2_wiki_markup = strip_wiki_markup
 
 
 def build_trade_url(
@@ -541,7 +532,6 @@ class Trade2Client:
         self,
         *,
         http_client: Poe2HttpClient | None = None,
-        client: Poe2HttpClient | None = None,
         rate_limiter: GGGRateLimiter | None = None,
         economy: EconomyService | None = None,
         cache_dir: Path | None = None,
@@ -550,9 +540,8 @@ class Trade2Client:
         web_base_url: str = GGG_TRADE2_WEB_BASE_URL,
         now_fn: Callable[[], float] = time.time,
     ) -> None:
-        injected = http_client or client
-        self._owns_client = injected is None
-        self.http_client = injected or Poe2HttpClient(rate_limiter=rate_limiter)
+        self._owns_client = http_client is None
+        self.http_client = http_client or Poe2HttpClient(rate_limiter=rate_limiter)
         self.rate_limiter = self.http_client.rate_limiter
         self._economy = economy or EconomyService(client=self.http_client)
         self.cache_dir = cache_dir
@@ -750,6 +739,7 @@ class Trade2Client:
         query_id: str | None = None,
         max_items: int | None = None,
         realm: str = "poe2",
+        browser_url: str | None = None,
     ) -> list[dict[str, Any]]:
         clean_ids = _dedupe_ids(item_ids, max_items=max_items)
         if not clean_ids:
@@ -763,7 +753,7 @@ class Trade2Client:
         for start in range(0, len(clean_ids), TRADE2_MAX_FETCH_BATCH):
             batch = clean_ids[start : start + TRADE2_MAX_FETCH_BATCH]
             url = f"{self.base_url}/fetch/{','.join(batch)}"
-            resp = self.http_client.get_json(url, params=params)
+            resp = self.http_client.get_json(url, params=params, browser_url=browser_url)
             for row in resp.get("result") or []:
                 if isinstance(row, Mapping):
                     fetched.append(dict(row))
@@ -776,6 +766,7 @@ class Trade2Client:
         query_id: str | None = None,
         max_items: int | None = None,
         realm: str = "poe2",
+        browser_url: str | None = None,
     ) -> list[dict[str, Any]]:
         clean_ids = _dedupe_ids(item_ids, max_items=max_items)
         if not clean_ids:
@@ -789,7 +780,7 @@ class Trade2Client:
         for start in range(0, len(clean_ids), TRADE2_MAX_FETCH_BATCH):
             batch = clean_ids[start : start + TRADE2_MAX_FETCH_BATCH]
             url = f"{self.base_url}/fetch/{','.join(batch)}"
-            resp = await self.http_client.aget_json(url, params=params)
+            resp = await self.http_client.aget_json(url, params=params, browser_url=browser_url)
             for row in resp.get("result") or []:
                 if isinstance(row, Mapping):
                     fetched.append(dict(row))
@@ -1001,15 +992,12 @@ class Trade2Client:
             )
 
         rates_map, div_ex = self._resolve_currency_rates(league)
-        try:
-            raw_fetched = self.fetch(
-                search_res.result,
-                query_id=search_res.id,
-                max_items=fetch_cap,
-            )
-        except BrowserVerificationRequired as exc:
-            exc.browser_url = search_res.trade_url
-            raise
+        raw_fetched = self.fetch(
+            search_res.result,
+            query_id=search_res.id,
+            max_items=fetch_cap,
+            browser_url=search_res.trade_url,
+        )
         listings = self._priced_matches(
             raw_fetched,
             league=league,
@@ -1056,15 +1044,12 @@ class Trade2Client:
             )
 
         rates_map, div_ex = self._resolve_currency_rates(league)
-        try:
-            raw_fetched = await self.afetch(
-                search_res.result,
-                query_id=search_res.id,
-                max_items=fetch_cap,
-            )
-        except BrowserVerificationRequired as exc:
-            exc.browser_url = search_res.trade_url
-            raise
+        raw_fetched = await self.afetch(
+            search_res.result,
+            query_id=search_res.id,
+            max_items=fetch_cap,
+            browser_url=search_res.trade_url,
+        )
         listings = self._priced_matches(
             raw_fetched,
             league=league,
@@ -1081,9 +1066,6 @@ class Trade2Client:
             total_matches=search_res.total,
             divine_exalted=div_ex,
         )
-
-    search_and_fetch = price_check
-    asearch_and_fetch = aprice_check
 
 
 def _dedupe_ids(item_ids: Sequence[str], *, max_items: int | None) -> list[str]:

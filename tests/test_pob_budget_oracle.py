@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from poe2brain.pob import BuildService, Pob2Bridge
+from poe2brain.pob import BuildService
 from poe2brain.pob.budget import BudgetObjective, BudgetOffer, plan_budget_upgrades
 
 FIXTURE = Path(__file__).parents[1] / "benchmarks" / "fixtures" / "fixed-budget-oracle-offers.json"
@@ -33,6 +33,7 @@ WAND = "Hate Scratch Attuned Wand"
     ],
 )
 def test_budget_changes_with_character_and_objective(
+    shared_pob_service: BuildService,
     snapshot: str,
     objective: BudgetObjective,
     winner: set[str],
@@ -41,12 +42,11 @@ def test_budget_changes_with_character_and_objective(
     ehp: float,
 ) -> None:
     offers = TypeAdapter(list[BudgetOffer]).validate_json(FIXTURE.read_bytes())
-    with BuildService(bridge=Pob2Bridge(use_daemon=False), owns_bridge=True) as service:
-        original = service.load_build(f"{CHARACTER}?timemachine={snapshot}", slot="oracle")
-        report = plan_budget_upgrades(
-            service, slot="oracle", offers=offers, budgets=[1, 100, 265], objective=objective
-        )
-        assert service.get_stats("oracle") == original
+    original = shared_pob_service.load_build(f"{CHARACTER}?timemachine={snapshot}", slot="oracle")
+    report = plan_budget_upgrades(
+        shared_pob_service, slot="oracle", offers=offers, budgets=[1, 100, 265], objective=objective
+    )
+    assert shared_pob_service.get_stats("oracle") == original
     keep, amulet, best = report.plans
     assert keep.picks == [] and keep.spent_exalted == 0
     assert [pick.label for pick in amulet.picks] == [AMULET]

@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from poe2brain.config import (
     DEFAULT_LEAGUE,
     POE2_PATCH,
@@ -832,7 +834,7 @@ class FilterGenerator:
                             unique_base_prices.setdefault(uq.base_type, []).append(
                                 float(uq.exalted)
                             )
-            except Exception:
+            except (httpx.HTTPError, OSError):
                 pass
 
         if price_overrides_exalted:

@@ -152,7 +152,7 @@ def discover_local_pob2_builds(
             asc_name = inspected.ascendancy_name or None
             level = inspected.level or None
             main_skill = inspected.main_skill or None
-        except Exception:
+        except (ElementTree.ParseError, ValueError, OSError):
             pass
         summaries.append(
             LocalPobBuildSummary(

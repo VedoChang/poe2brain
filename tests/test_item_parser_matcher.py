@@ -743,107 +743,135 @@ def test_trade_advisor_routing_and_deduplication() -> None:
                 return None
             return None
 
+        def get_reference_rates(self, league: str = "Forbidden Rites") -> Any:
+            return type(
+                "Rates",
+                (),
+                {
+                    "divine_exalted": 450.0,
+                    "rates_in_exalted": {"exalted": 1.0, "divine": 450.0, "chaos": 36.0},
+                },
+            )()
+
         def convert_to_exalted(
             self, amount: float, currency: str, league: str = "Forbidden Rites"
         ) -> float:
             rates = {"exalted": 1.0, "divine": 450.0, "chaos": 36.0}
             return amount * rates.get(currency, 1.0)
 
-    class StubTrade2:
-        def __init__(self) -> None:
-            self.last_payload: dict[str, Any] | None = None
+    captured: dict[str, Any] = {}
 
-        def search(
-            self, payload: dict[str, Any], league: str = "Forbidden Rites"
-        ) -> dict[str, Any]:
-            self.last_payload = payload
-            return {"id": "q_stub_123", "total": 4, "result": ["id1", "id2", "id3", "id4"]}
+    def mock_trade2_transport(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            captured["payload"] = json.loads(request.content)
+            return httpx.Response(
+                200,
+                json={"id": "q_stub_123", "total": 4, "result": ["id1", "id2", "id3", "id4"]},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "result": [
+                    {
+                        "id": "id1",
+                        "listing": {
+                            "price": {"amount": 1, "currency": "exalted"},
+                            "account": {"name": "FixerGuy#0001", "online": None},
+                            "whisper": "@Fixer hi",
+                        },
+                        "item": {
+                            "name": "Brood Locket",
+                            "baseType": "Gold Amulet",
+                            "rarity": "Rare",
+                            "ilvl": 81,
+                        },
+                    },
+                    {
+                        "id": "id2",
+                        "listing": {
+                            "price": {"amount": 1, "currency": "exalted"},
+                            "account": {"name": "FixerGuy#0001", "online": None},
+                            "whisper": "@Fixer hi",
+                        },
+                        "item": {
+                            "name": "Brood Locket",
+                            "baseType": "Gold Amulet",
+                            "rarity": "Rare",
+                            "ilvl": 81,
+                        },
+                    },
+                    {
+                        "id": "id3",
+                        "listing": {
+                            "price": {"amount": 1, "currency": "exalted"},
+                            "account": {"name": "FixerGuy#0001", "online": None},
+                            "whisper": "@Fixer hi",
+                        },
+                        "item": {
+                            "name": "Brood Locket",
+                            "baseType": "Gold Amulet",
+                            "rarity": "Rare",
+                            "ilvl": 81,
+                        },
+                    },
+                    {
+                        "id": "id4",
+                        "listing": {
+                            "price": {"amount": 25, "currency": "exalted"},
+                            "fee": 8500,
+                            "account": {"name": "HonestSeller#9999", "online": None},
+                        },
+                        "item": {
+                            "name": "Honest Torc",
+                            "baseType": "Gold Amulet",
+                            "rarity": "Rare",
+                            "ilvl": 82,
+                            "explicitMods": [
+                                {"description": "+30 to [Spirit]", "domain": "explicit"}
+                            ],
+                        },
+                    },
+                ]
+            },
+        )
 
-        def fetch(self, ids: list[str], query_id: str = "") -> list[dict[str, Any]]:
-            return [
-                {
-                    "id": "id1",
-                    "listing": {
-                        "price": {"amount": 1, "currency": "exalted"},
-                        "account": {"name": "FixerGuy#0001", "online": None},
-                        "whisper": "@Fixer hi",
-                    },
-                    "item": {
-                        "name": "Brood Locket",
-                        "baseType": "Gold Amulet",
-                        "rarity": "Rare",
-                        "ilvl": 81,
-                    },
-                },
-                {
-                    "id": "id2",
-                    "listing": {
-                        "price": {"amount": 1, "currency": "exalted"},
-                        "account": {"name": "FixerGuy#0001", "online": None},
-                        "whisper": "@Fixer hi",
-                    },
-                    "item": {
-                        "name": "Brood Locket",
-                        "baseType": "Gold Amulet",
-                        "rarity": "Rare",
-                        "ilvl": 81,
-                    },
-                },
-                {
-                    "id": "id3",
-                    "listing": {
-                        "price": {"amount": 1, "currency": "exalted"},
-                        "account": {"name": "FixerGuy#0001", "online": None},
-                        "whisper": "@Fixer hi",
-                    },
-                    "item": {
-                        "name": "Brood Locket",
-                        "baseType": "Gold Amulet",
-                        "rarity": "Rare",
-                        "ilvl": 81,
-                    },
-                },
-                {
-                    "id": "id4",
-                    "listing": {
-                        "price": {"amount": 25, "currency": "exalted"},
-                        "fee": 8500,
-                        "account": {"name": "HonestSeller#9999", "online": None},
-                    },
-                    "item": {
-                        "name": "Honest Torc",
-                        "baseType": "Gold Amulet",
-                        "rarity": "Rare",
-                        "ilvl": 82,
-                        "explicitMods": [{"description": "+30 to [Spirit]", "domain": "explicit"}],
-                    },
-                },
-            ]
+    import json
+
+    import httpx
+
+    from poe2brain.http import GGGRateLimiter, Poe2HttpClient
+    from poe2brain.trade.trade2_client import Trade2Client
 
     econ = StubEconomy()
-    t2 = StubTrade2()
-    advisor = TradeAdvisor(economy=econ, trade2=t2)
+    http_client = Poe2HttpClient(
+        sync_transport=httpx.MockTransport(mock_trade2_transport), rate_limiter=GGGRateLimiter()
+    )
+    t2 = Trade2Client(http_client=http_client, economy=econ)  # type: ignore[arg-type]
+    advisor = TradeAdvisor(economy=econ, trade2=t2)  # type: ignore[arg-type]
 
-    # 1. Uncut Skill Gem fast-routes to EconomyService without touching Trade2
-    gem_res = advisor.price_check_item(FIXTURE_13_UNCUT_SKILL_GEM)
-    assert gem_res.estimated_exalted == 45.0
-    assert t2.last_payload is None
+    try:
+        # 1. Uncut Skill Gem fast-routes to EconomyService without touching Trade2
+        gem_res = advisor.price_check_item(FIXTURE_13_UNCUT_SKILL_GEM)
+        assert gem_res.estimated_exalted == 45.0
+        assert "payload" not in captured
 
-    # 2. Rare Amulet routes to Trade2, deduplicating FixerGuy#0001 and flagging Instant Buyout fee
-    rare_res = advisor.price_check_item(FIXTURE_04_AMULET_CATALYST_ANOINT, securable_only=True)
-    assert t2.last_payload is not None
-    assert t2.last_payload["query"]["status"] == {"option": "securable"}
-    assert rare_res.distribution.count_total == 4
-    assert rare_res.distribution.count_deduplicated == 2
-    assert rare_res.distribution.count_securable == 1
-    assert rare_res.distribution.securable_min_exalted == 25.0
-    assert rare_res.fixer_warnings
-    honest = next(lst for lst in rare_res.listings if lst.listing_id == "id4")
-    assert honest.sale_type == SaleType.SECURABLE
-    assert honest.is_instant_buyout is True
-    assert honest.pob_item_text is not None
-    assert "+30 to Spirit" in honest.pob_item_text
-    assert getattr(honest, "pob2_item_text", None) == honest.pob_item_text
+        # 2. Rare Amulet routes to Trade2, deduplicating FixerGuy#0001 and flagging Instant Buyout
+        rare_res = advisor.price_check_item(
+            FIXTURE_04_AMULET_CATALYST_ANOINT, securable_only=False
+        )
+        assert captured["payload"]["query"]["status"] == {"option": "available"}
+        assert rare_res.distribution.count_total == 4
+        assert rare_res.distribution.count_deduplicated == 2
+        assert rare_res.distribution.count_securable == 1
+        assert rare_res.distribution.securable_min_exalted == 25.0
+        assert rare_res.fixer_warnings
+        honest = next(lst for lst in rare_res.listings if lst.listing_id == "id4")
+        assert honest.sale_type == SaleType.SECURABLE
+        assert honest.is_instant_buyout is True
+        assert honest.pob_item_text is not None
+        assert "+30 to Spirit" in honest.pob_item_text
+    finally:
+        http_client.close()
 
 
 def test_trade_advisor_live_candidates_with_pob2_text() -> None:

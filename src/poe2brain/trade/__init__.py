@@ -9,7 +9,6 @@ from poe2brain.trade.advisor import (
     DumpTriageEntry,
     DumpTriageReport,
     TradeAdvisor,
-    TradeCandidate,
 )
 from poe2brain.trade.arbitrage import (
     ArbitrageMechanism,
@@ -92,7 +91,6 @@ __all__ = [
     "ReferenceRates",
     "Trade2Client",
     "TradeAdvisor",
-    "TradeCandidate",
     "TradeExchangeResponse",
     "TradeSearchResponse",
     "UniqueMarketQuote",

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from poe2brain import mcp_server as mcp_mod
-from poe2brain.pob import Pob2SocketDaemon
+from poe2brain.pob import BuildService, Pob2Bridge, Pob2SocketDaemon
 from poe2brain.pob.bridge import _close_live_bridges, close_default_pob2_bridge
 from poe2brain.pob.daemon import _close_live_daemons
 from poe2brain.pob.service import _close_default_build_service
@@ -19,6 +19,20 @@ def pob_daemon_socket() -> Iterator[Path]:
     """Share one warm local Unix-socket PoB2 LuaJIT daemon across cross-process tests."""
     with Pob2SocketDaemon(lazy=True) as daemon:
         yield daemon.socket_path
+
+
+@pytest.fixture(scope="session")
+def shared_pob_service(pob_daemon_socket: Path) -> Iterator[BuildService]:
+    """Session-wide BuildService connected to the shared warm PoB2 daemon."""
+    with BuildService(
+        bridge=Pob2Bridge(socket_path=pob_daemon_socket), owns_bridge=True
+    ) as svc:
+        yield svc
+
+
+@pytest.fixture(scope="session")
+def build_service(shared_pob_service: BuildService) -> BuildService:
+    return shared_pob_service
 
 
 @pytest.fixture(scope="session", autouse=True)
