@@ -842,6 +842,7 @@ class EconomyService:
         )
         items = raw.get("Items", []) if isinstance(raw, Mapping) else []
         out: list[CurrencyQuote] = []
+        seen_ids: set[str] = set()
         for row in items:
             raw_text = str(row.get("Text") or "")
             if _is_placeholder_item_name(raw_text):
@@ -851,8 +852,9 @@ class EconomyService:
                 continue
             merged_entry = snap.entries_by_id.get(api_id)
             if merged_entry is not None:
-                if merged_entry.quote is not None:
+                if merged_entry.quote is not None and merged_entry.id not in seen_ids:
                     out.append(merged_entry.quote)
+                    seen_ids.add(merged_entry.id)
                 continue
             price_ex = 1.0 if api_id == "exalted" else _positive_float(row.get("CurrentPrice"))
             if price_ex is None:
@@ -871,6 +873,18 @@ class EconomyService:
                     source="poe2scout",
                 )
             )
+            seen_ids.add(api_id)
+
+        # poe.ninja exchange overview covers categories poe2scout does not list at all
+        # (e.g. LineageSupportGems, ultimatum Soul Cores, runes); merge those entries in.
+        cat_filter = _normalize_category_filter(category)
+        for entry in snap.entries_by_id.values():
+            if entry.id in seen_ids or entry.quote is None:
+                continue
+            if not _matches_category(entry.category, cat_filter):
+                continue
+            out.append(entry.quote)
+            seen_ids.add(entry.id)
         return out
 
     def get_uniques_by_category(
