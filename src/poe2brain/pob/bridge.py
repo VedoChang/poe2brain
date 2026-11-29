@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import weakref
+from collections import deque
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
@@ -135,6 +136,7 @@ class Pob2Bridge:
         self._hibernated_snapshot: dict[str, Any] | None = None
         self._snapshot_response_pending = False
         self._win_read_queue: queue.Queue[tuple[str | None, BaseException | None]] | None = None
+        self._stderr_tail: deque[str] = deque(maxlen=64)
         self._last_activity_ts = time.monotonic()
         self._active_calls = 0
         self._state_epoch = 0
@@ -320,6 +322,22 @@ class Pob2Bridge:
             proc = subprocess.Popen(cmd, **popen_kwargs)
             self._proc = proc
             self._proc_finalizer = weakref.finalize(self, _reap_popen, proc)
+            self._stderr_tail.clear()
+            stderr_buf = self._stderr_tail
+
+            def _drain_stderr() -> None:
+                stream = proc.stderr
+                if stream is None:
+                    return
+                try:
+                    for err_line in stream:
+                        stderr_buf.append(err_line)
+                except (OSError, ValueError):
+                    pass
+
+            threading.Thread(
+                target=_drain_stderr, name="poe2brain-stderr-drain", daemon=True
+            ).start()
             self._last_activity_ts = time.monotonic()
 
             if saved_snap is not None:
@@ -419,15 +437,8 @@ class Pob2Bridge:
             _reap_popen(proc)
 
     def _read_stderr_tail(self, proc: subprocess.Popen[str]) -> str:
-        if proc.stderr is None or proc.stderr.closed:
-            return ""
-        if proc.poll() is None:
-            return ""
-        try:
-            text = proc.stderr.read()
-        except (OSError, ValueError):
-            return ""
-        return text.strip()[-1000:]
+        _ = proc
+        return "".join(self._stderr_tail).strip()[-1000:]
 
     def _readline_with_timeout(self, proc: subprocess.Popen[str], timeout: float) -> str:
         assert proc.stdout is not None
