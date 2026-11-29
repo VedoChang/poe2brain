@@ -16,7 +16,7 @@ jobs:
       - name: Compare main and release tags on GitHub and GitCode
         shell: bash
         run: |
-          refs=(refs/heads/main 'refs/tags/v*')
+          refs=(refs/heads/main 'refs/tags/*')
           git ls-remote --exit-code --refs --sort=refname \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "${refs[@]}" > github.refs
           git ls-remote --exit-code --refs --sort=refname \
