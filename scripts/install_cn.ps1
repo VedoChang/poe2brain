@@ -192,16 +192,17 @@ Write-Host "首次交互初始化时请选择游戏区服：cn（国服）或 in
 & $uvExe run poe2 bootstrap pob2 --cn
 if ($LASTEXITCODE -ne 0) { throw "poe2 bootstrap pob2 失败，可运行 uv run poe2 doctor --network 排查。" }
 
-# 5. 自检与下一步指引
-Write-Step "5/5 运行环境自检"
+# 5. 自检并预生成 Cherry Studio 剪贴板配置
+Write-Step "5/5 运行环境自检并复制 Cherry Studio MCP 配置到剪贴板"
 & $uvExe run poe2 doctor
+& $uvExe run poe2 setup-mcp --client cherry --profile core --copy | Out-Null
 
 Write-Host "`n============================================================" -ForegroundColor Green
-Write-Host "  PoB2 runtime 和 Gamedata DB 都显示 ready 后，选一个客户端接入：" -ForegroundColor Green
-Write-Host "  - Cherry Studio（模型 API 使用服务商账号额度）：" -ForegroundColor White
-Write-Host "      uv run poe2 setup-mcp --client cherry --profile core --copy" -ForegroundColor Yellow
-Write-Host "  - Trae / Cursor / Claude / Codex 一键写入：" -ForegroundColor White
+Write-Host "  安装完成！Cherry Studio 的 MCP 配置已自动复制到你的剪贴板：" -ForegroundColor Green
+Write-Host "  1. 打开 Cherry Studio → 设置 → MCP 服务器 → 添加服务器 → 从 JSON 导入，按 Ctrl+V 保存并开启。" -ForegroundColor White
+Write-Host "  2. 回到聊天窗口，点亮输入框下方的「MCP 工具/小锤子」图标并勾选 poe2brain 即可开问！" -ForegroundColor Yellow
+Write-Host "  - 若用 Trae / Cursor / Claude / Codex，运行一键写入：" -ForegroundColor White
 Write-Host "      uv run poe2 setup-mcp --client trae --profile core" -ForegroundColor Yellow
 Write-Host "      uv run poe2 setup-mcp --client cursor" -ForegroundColor Yellow
-Write-Host "  配置步骤与第一次提问：https://cn.poe2brain.clifan.com/windows.html#clients"
+Write-Host "  图文对照指南：https://cn.poe2brain.clifan.com/windows.html#clients"
 Write-Host "============================================================" -ForegroundColor Green

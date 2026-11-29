@@ -145,11 +145,15 @@ def get_mcp_server(profile: str = "full") -> Any:
         "poe2brain",
         instructions=(
             f"{ATTRIBUTION}. License: {LICENSE_SUMMARY}. "
-            "Check poe2_status first. If game_realm is null, ask the player to choose "
-            "国服 (cn) or 国际服 (international), then call poe2_init with their choice. "
-            "For Chinese build conversations pass lang='zh' to the PoB and character tools. "
-            "Write in Chinese using names_zh for gems, passives, classes and ascendancies. "
-            "Keep the source name for unlisted terms."
+            "Never answer PoE2 mechanics, gem links, crafting steps, or prices from pretrained "
+            "memory — always call poe2_* tools first. "
+            "Check poe2_status first; if game_realm is null, ask the player to choose "
+            "国服 (cn) or 国际服 (international) and call poe2_init. "
+            "For Chinese conversations pass lang='zh' to PoB/character tools and use names_zh "
+            "(keeping source names for unlisted terms). "
+            "On build audits/upgrades, inspect skill_group_mismatch, skill_weapon_sets (Set 1 vs "
+            "Set 2 Spirit/auras), unselected_quest_rewards, and 75% elemental resist caps (-60% "
+            "endgame penalty) before recommending pure damage."
         ),
         website_url=REPO_URL,
     )
