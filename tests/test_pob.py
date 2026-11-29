@@ -416,7 +416,9 @@ def test_audit_restores_boss_resistance_and_lists_unparsed_mods(
 
 @pytest.fixture(scope="module")
 def wolf_pack_code() -> str:
-    with gzip.open(Path(__file__).parent / "fixtures/sample_builds_0.5.5.json.gz", "rt") as handle:
+    with gzip.open(
+        Path(__file__).parent / "fixtures/sample_builds_0.5.5.json.gz", "rt", encoding="utf-8"
+    ) as handle:
         return next(
             row["pob_code"] for row in json.load(handle)["builds"] if row["fixture_id"] == "lich-05"
         )

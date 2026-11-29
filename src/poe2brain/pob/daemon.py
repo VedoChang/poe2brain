@@ -15,7 +15,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from poe2brain.pob.bridge import Pob2Bridge, Pob2BridgeError
+from poe2brain.pob.bridge import DEFAULT_REQUEST_TIMEOUT_SECONDS, Pob2Bridge, Pob2BridgeError
 
 
 class Pob2SocketDaemon:
@@ -31,7 +31,7 @@ class Pob2SocketDaemon:
         socket_path: Path | str | None = None,
         pob2_dir: Path | None = None,
         auto_bootstrap: bool = True,
-        request_timeout: float = 120.0,
+        request_timeout: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
         lazy: bool = True,
     ) -> None:
         self._owns_temp_dir = socket_path is None

@@ -26,6 +26,7 @@ BOOTSTRAP_SCRIPT_PATH: Path = REPO_ROOT / "scripts" / "bootstrap_pob2.sh"
 POB_SOCKET_ENV_VAR: str = "POE2BRAIN_POB_SOCKET"
 POB_IDLE_TIMEOUT_ENV_VAR: str = "POE2BRAIN_POB_IDLE_TIMEOUT"
 DEFAULT_IDLE_TIMEOUT_SECONDS: float = 60.0
+DEFAULT_REQUEST_TIMEOUT_SECONDS: float = 300.0 if os.name == "nt" else 120.0
 
 
 class Pob2BridgeError(RuntimeError):
@@ -111,7 +112,7 @@ class Pob2Bridge:
         pob2_dir: Path | None = None,
         bridge_lua_path: Path | None = None,
         auto_bootstrap: bool = True,
-        request_timeout: float = 120.0,
+        request_timeout: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
         bootstrap_timeout: float = 180.0,
         idle_timeout_seconds: float | None = None,
         socket_path: Path | str | None = None,
