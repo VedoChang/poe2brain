@@ -304,6 +304,8 @@ def version_cmd(json_output: JsonOpt = False) -> None:
         console.print(f"  License      : {status.license} (see ATTRIBUTION.md)")
         console.print(f"  PoB2 runtime : {pob_label}")
         console.print(f"  Gamedata DB  : {db_label}")
+        imp_label = "enabled" if status.browser_impersonation else "disabled"
+        console.print(f"  CF bypass    : {imp_label} (third-party hosts)")
         console.print(f"  Cache dir    : {status.cache_dir}")
         if status.pob2_runtime_ready and status.gamedata_db_ready:
             console.print("  Connect your AI / 接入客户端（在项目目录执行）")

@@ -44,6 +44,7 @@ _THIRD_PARTY_CF_HOSTS = frozenset(
 
 _LOG = logging.getLogger(__name__)
 _sessions: dict[str, Any] = {}
+_session_locks: dict[str, threading.Lock] = {}
 _warmed: set[str] = set()
 _lock = threading.Lock()
 
@@ -64,8 +65,12 @@ def impersonation_allowed(url: str) -> bool:
     return host in _THIRD_PARTY_CF_HOSTS and impersonation_enabled()
 
 
-def _session_for(base_url: str) -> Any:
-    """Return a per-host `curl_cffi` Chrome session, warmed once for cf_ cookies."""
+def _session_for(base_url: str) -> tuple[Any, threading.Lock]:
+    """Return a per-host `curl_cffi` Chrome session and its request lock.
+
+    `curl_cffi` sessions share one curl handle and are not thread-safe, so all
+    warm-up and request traffic for a host must hold the host lock.
+    """
     from curl_cffi import requests as creq
 
     with _lock:
@@ -73,13 +78,23 @@ def _session_for(base_url: str) -> Any:
         if session is None:
             session = creq.Session(impersonate=IMPERSONATE_TARGET)
             _sessions[base_url] = session
-        if base_url not in _warmed:
-            try:
-                session.get(base_url, timeout=15, allow_redirects=True)
-            except Exception as exc:
-                _LOG.debug("impersonated warm-up failed for %s: %s", base_url, exc)
-            _warmed.add(base_url)
-        return session
+            _session_locks[base_url] = threading.Lock()
+        return session, _session_locks[base_url]
+
+
+def _warm_up(session: Any, base_url: str) -> None:
+    """Prime the host base URL once so cf_ clearance cookies persist in-session.
+
+    Only completed warm-ups are remembered; transient failures retry next call.
+    """
+    if base_url in _warmed:
+        return
+    try:
+        session.get(base_url, timeout=15, allow_redirects=True)
+    except Exception as exc:
+        _LOG.debug("impersonated warm-up failed for %s: %s", base_url, exc)
+    else:
+        _warmed.add(base_url)
 
 
 def request(
@@ -94,7 +109,7 @@ def request(
     """Issue `method url` through the impersonated session, returning an httpx.Response."""
     parsed = urlparse(url)
     base_url = f"{parsed.scheme}://{parsed.netloc}"
-    session = _session_for(base_url)
+    session, lock = _session_for(base_url)
     kwargs: dict[str, Any] = {"timeout": timeout, "allow_redirects": True}
     if params:
         kwargs["params"] = dict(params)
@@ -102,7 +117,9 @@ def request(
         kwargs["headers"] = dict(headers)
     if json_body is not None:
         kwargs["json"] = json_body
-    resp = session.request(method, url, **kwargs)
+    with lock:
+        _warm_up(session, base_url)
+        resp = session.request(method, url, **kwargs)
     return httpx.Response(
         resp.status_code,
         headers=list(resp.headers.items()),

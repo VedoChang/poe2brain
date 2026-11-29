@@ -75,6 +75,7 @@ from poe2brain.http import (
     open_browser_handoff,
     should_auto_open_browser,
 )
+from poe2brain.impersonate import impersonation_enabled
 from poe2brain.knowledge import KnowledgeService, MetaService, build_waystone_regex_plan
 from poe2brain.knowledge.zh_aliases import (
     BuildLanguage,
@@ -614,6 +615,7 @@ def collect_engine_status() -> EngineStatus:
             else (str(pob2.win_lua_dll) if pob2.win_lua_dll.is_file() else None)
         ),
         pob2_src_dir=str(pob2.src_dir) if pob2.src_dir.is_dir() else None,
+        browser_impersonation=impersonation_enabled(),
     )
 
 

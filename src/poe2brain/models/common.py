@@ -55,3 +55,4 @@ class EngineStatus(Poe2Model):
     pob2_runtime_ready: bool
     pob2_luajit_path: str | None = None
     pob2_src_dir: str | None = None
+    browser_impersonation: bool = False

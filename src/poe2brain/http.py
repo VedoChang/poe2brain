@@ -510,7 +510,7 @@ class Poe2HttpClient:
         if not is_cloudflare_challenge(resp) or not impersonate.impersonation_allowed(url):
             return resp
         try:
-            return impersonate.request(
+            alt = impersonate.request(
                 method,
                 url,
                 params=params,
@@ -521,6 +521,9 @@ class Poe2HttpClient:
         except Exception as exc:
             _LOG.debug("browser impersonation fallback failed for %s: %s", url, exc)
             return resp
+        if not is_cloudflare_challenge(alt):
+            _LOG.info("recovered %s via curl_cffi browser impersonation", url)
+        return alt
 
     def get_response(
         self,
