@@ -1,24 +1,48 @@
-name: Verify GitCode mirror (CN)
+name: Sync GitCode mirror (CN)
 
 on:
+  push:
+    branches: [main]
+    tags: ['**']
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-gitcode
+  cancel-in-progress: false
 
 jobs:
-  verify:
+  mirror:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 10
     steps:
-      # GitCode's repository mirror pulls from GitHub independently.
-      - name: Compare main and release tags on GitHub and GitCode
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Push main and release tags to GitCode
+        env:
+          GITCODE_USERNAME: ${{ vars.GITCODE_USERNAME }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          : "${GITCODE_USERNAME:?Set the GitCode mirror username}"
+          : "${GITCODE_TOKEN:?Set the GitCode mirror write token}"
+          helper='!f() { if test "$1" = get; then printf "username=%s\npassword=%s\n" "$GITCODE_USERNAME" "$GITCODE_TOKEN"; fi; }; f'
+          git -c credential.helper= -c "credential.https://gitcode.com.helper=$helper" \
+            push --atomic --tags https://gitcode.com/lifan-builds/poe2brain.git HEAD:refs/heads/main
+
+      - name: Verify the GitHub checkout and GitCode have identical refs
         shell: bash
         run: |
           refs=(refs/heads/main 'refs/tags/*')
-          git ls-remote --exit-code --refs --sort=refname \
-            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "${refs[@]}" > github.refs
+          git ls-remote --exit-code --refs --sort=refname . "${refs[@]}" > github.refs
           git ls-remote --exit-code --refs --sort=refname \
             https://gitcode.com/lifan-builds/poe2brain.git "${refs[@]}" > gitcode.refs
           diff -u --label GitHub --label GitCode github.refs gitcode.refs
