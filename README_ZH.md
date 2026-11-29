@@ -265,7 +265,7 @@ uv run poe2 filter restyle my_build.filter --base-only --look "暗黑金色" --o
 | 模块 | 代表 MCP 工具 | 对应 CLI 命令 | 核心用途 |
 | :--- | :--- | :--- | :--- |
 | **选择区服** | `poe2_init` | `poe2 init cn` 或 `poe2 init international` | 首次交互时选择，后续可切换。CLI 与 MCP 共用设置，角色槽按区服保存。 |
-| **状态** | `poe2_status` | `poe2 version --json` | 检查补丁 (`0.5.5`)、数据库与无头 PoB2 就绪状态 |
+| **状态** | `poe2_status` | `poe2 version --json` | 检查补丁 (`0.5.5`)、数据库、无头 PoB2 就绪度与版本更新提醒（升级执行 `uv run poe2 update --cn`，完成后在客户端重开一次 MCP 开关） |
 | **知识库 (9)** | `poe2_search_knowledge`, `poe2_explain_mechanic`, `poe2_inspect_gem/base/unique/augment/ascendancy`, `poe2_meta_ladder`, `poe2_waystone_regex` | `poe2 wiki search/mechanic/gem/base/unique/augment/ascendancy/meta/regex` | 中英文真值检索、23 升华、全服 Meta、50 字符防翻车引路石/碑牌正则 |
 | **无头 PoB2 (16)** | `poe2_pob_load/export/stats/audit/compare/hc_audit/eval_item/stat_weights/suggest_nodes/optimize_runes/calc_breakdown/supports/radius_jewels/what_if/import_local/import_character` | `poe2 pob load/export/stats/audit/compare/hc-audit/eval-item/weights/nodes/runes/calc-breakdown/supports/radius-jewels/what-if/import-local/import-character` | 多槽位 PoB2 计算、去水体检与瓶颈/IIR 定位、HC 猝死审计、词缀溯源、符文/辅助/范围珠宝排榜、无损假设沙盒 |
 | **经济搬砖 (5)** | `poe2_currency_price`, `poe2_market_scan`, `poe2_boss_ev`, `poe2_farming_strategy`, `poe2_scan_arbitrage` | `poe2 econ price/scan/bosses/farming/arbitrage` | 崇高本位实时物价、赛季初/终局异界搬砖与大师策略、门票收益比、金币税感知套利与复利阶梯 |

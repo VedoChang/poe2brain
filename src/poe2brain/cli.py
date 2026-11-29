@@ -141,14 +141,44 @@ def _emit_json(data: Any) -> None:
     typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
 
 
+def _maybe_print_tty_update_notice() -> None:
+    from poe2brain import __version__
+    from poe2brain.config import POE2_PATCH
+    from poe2brain.setup_tools import get_update_status, mark_update_notified
+
+    upd = get_update_status(cached_only=True)
+    if upd.patch_outdated:
+        live = upd.live_poe2_patch or upd.latest_poe2_patch
+        err_console.print(
+            f"[bold yellow]PoE2 {live} is live (local data targets {POE2_PATCH}). "
+            f"Upgrade:[/bold yellow] {upd.upgrade_command}"
+        )
+    elif upd.should_notify and upd.latest_version:
+        err_console.print(
+            f"[dim]Update available: poe2brain v{__version__} -> v{upd.latest_version} · "
+            f"{upd.upgrade_command}[/dim]"
+        )
+        mark_update_notified(upd.latest_version)
+
+
 def _run_cli(
     json_output: bool,
     compute_fn: Callable[[], Any],
     render_fn: Callable[[Any], None],
     *,
     lang: BuildLanguage = "en",
+    suppress_update_notice: bool = False,
 ) -> None:
     global _CLI_OPEN_BROWSER
+    bg_update_thread: Any = None
+    if not json_output and not suppress_update_notice and sys.stderr.isatty():
+        import threading
+
+        from poe2brain.setup_tools import get_update_status, is_update_check_disabled
+
+        if not is_update_check_disabled():
+            bg_update_thread = threading.Thread(target=get_update_status, daemon=True)
+            bg_update_thread.start()
     try:
         try:
             if not json_output:
@@ -183,6 +213,10 @@ def _run_cli(
                 _emit_json(result)
         else:
             render_fn(result)
+            if not suppress_update_notice and sys.stderr.isatty():
+                if bg_update_thread is not None:
+                    bg_update_thread.join(timeout=0.05)
+                _maybe_print_tty_update_notice()
     finally:
         _CLI_OPEN_BROWSER = False
         close_pob_services()
@@ -291,7 +325,15 @@ def version_cmd(json_output: JsonOpt = False) -> None:
     """Show poe2brain version, target PoE2 patch, default league, and runtime readiness."""
 
     def _render(status: Any) -> None:
-        pob_label = "ready" if status.pob2_runtime_ready else "missing (run poe2 bootstrap pob2)"
+        from poe2brain.setup_tools import mark_update_notified
+
+        commit_tag = f" ({status.pob2_commit[:10]})" if status.pob2_commit else ""
+        if not status.pob2_runtime_ready:
+            pob_label = "missing (run poe2 bootstrap pob2)"
+        elif status.pob2_commit_matches_pinned is False:
+            pob_label = f"outdated{commit_tag} (run poe2 update)"
+        else:
+            pob_label = f"ready{commit_tag}"
         db_label = "ready" if status.gamedata_db_ready else "missing (run poe2 sync gamedata)"
         console.print(
             f"[bold cyan]poe2brain[/bold cyan] v{status.version} "
@@ -307,6 +349,20 @@ def version_cmd(json_output: JsonOpt = False) -> None:
         imp_label = "enabled" if status.browser_impersonation else "disabled"
         console.print(f"  CF bypass    : {imp_label} (third-party hosts)")
         console.print(f"  Cache dir    : {status.cache_dir}")
+        upd = status.update
+        if upd is not None:
+            if upd.patch_outdated:
+                live = upd.live_poe2_patch or upd.latest_poe2_patch
+                console.print(
+                    f"  [bold yellow]! Update     : PoE2 {live} is live — "
+                    f"run `{upd.upgrade_command}`[/bold yellow]"
+                )
+            elif upd.update_available and upd.latest_version:
+                console.print(
+                    f"  [yellow]Update       : v{upd.latest_version} available — "
+                    f"run `{upd.upgrade_command}`[/yellow]"
+                )
+                mark_update_notified(upd.latest_version)
         if status.pob2_runtime_ready and status.gamedata_db_ready:
             console.print("  Connect your AI / 接入客户端（在项目目录执行）")
             console.print("    Cherry Studio")
@@ -314,7 +370,7 @@ def version_cmd(json_output: JsonOpt = False) -> None:
             console.print("    Trae: uv run poe2 setup-mcp --client trae --profile core")
             console.print("    Windows 中文教程: https://cn.poe2brain.clifan.com/windows.html#clients")
 
-    _run_cli(json_output, collect_engine_status, _render)
+    _run_cli(json_output, collect_engine_status, _render, suppress_update_notice=True)
 
 
 # ---------------------------------------------------------------------------
@@ -4200,15 +4256,29 @@ def doctor_cmd(
         badge = (
             "[bold green]OK[/bold green]" if d["ok"] else "[bold yellow]ISSUES FOUND[/bold yellow]"
         )
-        console.print(f"[bold cyan]poe2brain doctor[/bold cyan] — {badge} (PoE2 {d['patch']})")
+        console.print(
+            f"[bold cyan]poe2brain doctor[/bold cyan] — {badge} "
+            f"(v{d['version']} · PoE2 {d['patch']})"
+        )
         console.print(f"  Game realm   : {d['game_realm'] or 'unset (poe2 init)'}")
         console.print(f"  Repo dir     : {d['repo_dir']}")
         console.print(f"  uv path      : {d['uv_path'] or '[red]missing[/red]'}")
         db_ok = "[green]ready[/green]" if d["gamedata_db_ready"] else "[red]missing[/red]"
-        pob_ok = "[green]ready[/green]" if d["pob2_runtime_ready"] else "[red]missing[/red]"
+        if not d["pob2_runtime_ready"]:
+            pob_ok = "[red]missing[/red]"
+        elif d.get("pob2_commit_matches_pinned") is False:
+            pob_ok = "[yellow]outdated[/yellow]"
+        else:
+            pob_ok = "[green]ready[/green]"
         console.print(f"  Gamedata DB  : {db_ok}")
         console.print(f"  PoB2 runtime : {pob_ok}")
         console.print(f"  Cache dir    : {d['cache_dir']} ({d['cache_size_mb']} MB)")
+        upd = d.get("update") or {}
+        if upd.get("update_available") and upd.get("latest_version"):
+            console.print(
+                f"  Update       : [yellow]v{upd['latest_version']} available[/yellow] "
+                f"(`{upd['upgrade_command']}`)"
+            )
         detected = [k for k, v in d["clients"].items() if v["detected"]] or ["none"]
         configured = [k for k, v in d["clients"].items() if v["configured"]] or ["none"]
         console.print(f"  AI clients   : detected={detected} | configured={configured}")
@@ -4224,7 +4294,12 @@ def doctor_cmd(
             console.print(f"  [yellow]! {issue['message']}[/yellow]")
             console.print(f"    Fix: [cyan]{issue['fix']}[/cyan]")
 
-    _run_cli(json_output, lambda: run_doctor(check_network=network), _render)
+    _run_cli(
+        json_output,
+        lambda: run_doctor(check_network=network),
+        _render,
+        suppress_update_notice=True,
+    )
 
 
 @app.command("setup-mcp")
@@ -4319,15 +4394,25 @@ def update_cmd(
 
     def _render(d: dict[str, Any]) -> None:
         if d["ok"]:
-            console.print(f"[bold green]poe2brain updated[/bold green] (PoE2 {d['patch']})")
+            console.print(
+                f"[bold green]poe2brain updated[/bold green] — "
+                f"v{d.get('version')} (PoE2 {d['patch']})"
+            )
         else:
             console.print(f"[bold red]Update failed:[/bold red] {d.get('error')}")
         for s in d["steps"]:
             console.print(
                 f"  • {s['step']}: {'OK' if s.get('ok') or s.get('skipped') else 'FAILED'}"
             )
+        if d["ok"] and d.get("mcp_reload_hint"):
+            console.print(f"  [cyan]Next:[/cyan] {d['mcp_reload_hint']}")
 
-    _run_cli(json_output, lambda: run_update(cn=cn, mirror=mirror, force_pob2=force_pob2), _render)
+    _run_cli(
+        json_output,
+        lambda: run_update(cn=cn, mirror=mirror, force_pob2=force_pob2),
+        _render,
+        suppress_update_notice=True,
+    )
 
 
 @app.command("uninstall")
@@ -4364,6 +4449,7 @@ def uninstall_cmd(
             remove_cache=not keep_cache, remove_mcp=not keep_mcp, dry_run=dry_run
         ),
         _render,
+        suppress_update_notice=True,
     )
 
 

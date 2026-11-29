@@ -33,6 +33,7 @@ from poe2brain.config import (
     LUAJIT_COMMIT,
     LUAUTF8_VERSION,
     POB2_PINNED_COMMIT,
+    POE2_PATCH,
     REPO_ROOT,
     USER_AGENT,
     Pob2RuntimePaths,
@@ -43,6 +44,41 @@ from poe2brain.setup_tools import CN_GITHUB_MIRRORS
 POB2_UPSTREAM_REPO = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2"
 POB2_UPSTREAM_GIT = f"{POB2_UPSTREAM_REPO}.git"
 BOOTSTRAP_SCRIPT_PATH: Path = REPO_ROOT / "scripts" / "bootstrap_pob2.sh"
+
+
+def expected_pob2_ref() -> str:
+    return os.environ.get("POE2BRAIN_POB2_REF", POB2_PINNED_COMMIT).strip() or POB2_PINNED_COMMIT
+
+
+def read_pob2_manifest_commit(paths: Pob2RuntimePaths | None = None) -> str | None:
+    target = paths if paths is not None else get_pob2_paths()
+    manifest_path = target.root_dir / "manifest.json"
+    if not manifest_path.is_file():
+        return None
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw = str(data.get("pob2_commit") or data.get("pob2_ref") or "").strip()
+    return raw or None
+
+
+def is_pob2_commit_current(paths: Pob2RuntimePaths | None = None) -> bool | None:
+    actual = read_pob2_manifest_commit(paths)
+    if not actual:
+        return None
+    expected = expected_pob2_ref().lower()
+    actual_low = actual.lower()
+    return actual_low.startswith(expected) or expected.startswith(actual_low)
+
+
+def _expected_tree_folder(patch: str = POE2_PATCH) -> str:
+    parts = [p for p in patch.strip().split(".") if p.isdigit()]
+    if len(parts) >= 2:
+        return f"{parts[0]}_{parts[1]}"
+    return "0_5"
 
 
 def _candidate_github_urls(
@@ -158,13 +194,18 @@ def _windows_existing_pob2_candidates() -> list[Path]:
     return candidates
 
 
-def _is_valid_windows_pob2_tree(root: Path) -> bool:
-    return (
+def _is_valid_windows_pob2_tree(root: Path, *, require_patch_tree: bool = False) -> bool:
+    base_ok = (
         (root / "src" / "HeadlessWrapper.lua").is_file()
         and (root / "runtime" / "lua" / "dkjson.lua").is_file()
         and (root / "runtime" / "lua51.dll").is_file()
         and (root / "runtime" / "lua-utf8.dll").is_file()
     )
+    if not base_ok:
+        return False
+    if require_patch_tree:
+        return (root / "src" / "TreeData" / _expected_tree_folder()).is_dir()
+    return True
 
 
 def _download_pob2_archive(
@@ -239,29 +280,30 @@ def _bootstrap_windows(
 ) -> Pob2RuntimePaths:
     paths.root_dir.mkdir(parents=True, exist_ok=True)
     paths.bin_dir.mkdir(parents=True, exist_ok=True)
+    drift = is_pob2_commit_current(paths) is False
 
-    if not force and _smoke_test_windows_runtime(paths):
+    if not force and not drift and _smoke_test_windows_runtime(paths):
         return paths
 
-    ref = os.environ.get("POE2BRAIN_POB2_REF", POB2_PINNED_COMMIT).strip() or POB2_PINNED_COMMIT
+    ref = expected_pob2_ref()
     source_note = "github_archive"
 
-    if force and paths.repo_dir.exists():
+    if (force or drift) and paths.repo_dir.exists():
         shutil.rmtree(paths.repo_dir)
 
     if not _is_valid_windows_pob2_tree(paths.repo_dir):
         reused = False
-        for cand in _windows_existing_pob2_candidates():
-            if _is_valid_windows_pob2_tree(cand):
-                shutil.copytree(cand, paths.repo_dir, dirs_exist_ok=True)
-                source_note = f"local_pob2:{cand}"
-                reused = True
-                break
+        if not force and not drift:
+            for cand in _windows_existing_pob2_candidates():
+                if _is_valid_windows_pob2_tree(cand, require_patch_tree=True):
+                    shutil.copytree(cand, paths.repo_dir, dirs_exist_ok=True)
+                    source_note = f"local_pob2:{cand}"
+                    reused = True
+                    break
         if not reused:
             used_url = _download_pob2_archive(paths.repo_dir, ref, cn=cn, mirror=mirror)
             source_note = f"archive:{used_url}"
 
-    # Mirror DLLs into bin_dir for consistent layout checks
     for dll_name in ("lua51.dll", "lua-utf8.dll", "zlib1.dll"):
         src_dll = paths.runtime_dir / dll_name
         if src_dll.is_file():
@@ -279,6 +321,7 @@ def _bootstrap_windows(
         "luajit_host": "win_luajit_ctypes_lua51_dll",
         "pob2_upstream": POB2_UPSTREAM_GIT,
         "pob2_license": "MIT",
+        "pob2_commit": ref,
         "pob2_ref": ref,
         "source": source_note,
         "pob2_repo_dir": str(paths.repo_dir),
@@ -362,16 +405,41 @@ def _bootstrap_posix_python(
                 timeout=timeout,
             )
 
-    ref = os.environ.get("POE2BRAIN_POB2_REF", POB2_PINNED_COMMIT).strip() or POB2_PINNED_COMMIT
-    if force and paths.repo_dir.exists():
+    ref = expected_pob2_ref()
+    drift = is_pob2_commit_current(paths) is False
+    if (force or drift) and paths.repo_dir.exists():
         shutil.rmtree(paths.repo_dir)
     if not (paths.src_dir / "HeadlessWrapper.lua").is_file():
         _download_pob2_archive(paths.repo_dir, ref, cn=cn, mirror=mirror)
+
+    for link_name, rel_target in (
+        ("src", "PathOfBuilding-PoE2/src"),
+        ("runtime", "PathOfBuilding-PoE2/runtime"),
+    ):
+        link_path = paths.root_dir / link_name
+        if link_path.is_symlink() or not link_path.exists():
+            link_path.unlink(missing_ok=True)
+            link_path.symlink_to(rel_target)
 
     if not paths.is_ready:
         raise RuntimeError(
             f"POSIX PoB2 bootstrap did not produce a ready runtime at {paths.root_dir}"
         )
+    manifest = {
+        "luajit_commit": LUAJIT_COMMIT,
+        "luautf8_version": LUAUTF8_VERSION,
+        "pob2_upstream": POB2_UPSTREAM_GIT,
+        "pob2_license": "MIT",
+        "pob2_commit": ref,
+        "pob2_ref": ref,
+        "luajit_bin": str(paths.luajit_bin),
+        "luautf8_lib": str(paths.luautf8_lib),
+        "pob2_repo_dir": str(paths.repo_dir),
+        "pob2_src_dir": str(paths.src_dir),
+    }
+    (paths.root_dir / "manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
     return paths
 
 
@@ -385,7 +453,8 @@ def bootstrap_pob2_runtime(
 ) -> Pob2RuntimePaths:
     """Provision the headless PathOfBuilding-PoE2 runtime on Windows, macOS, or Linux."""
     paths = get_pob2_paths(pob2_dir)
-    if not force and paths.is_ready:
+    commit_match = is_pob2_commit_current(paths)
+    if not force and paths.is_ready and commit_match is not False:
         return paths
 
     if os.name == "nt":

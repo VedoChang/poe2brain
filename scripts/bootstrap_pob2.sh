@@ -122,8 +122,13 @@ if [ "${FORCE}" -eq 1 ] && [ -d "${REPO_DIR}" ]; then
   rm -rf "${REPO_DIR}"
 fi
 
-if [ -f "${REPO_DIR}/src/HeadlessWrapper.lua" ]; then
-  echo "[bootstrap_pob2] Existing PathOfBuilding-PoE2 checkout verified at ${REPO_DIR}"
+EXISTING_COMMIT="$(git -C "${REPO_DIR}" rev-parse HEAD 2>/dev/null || true)"
+if [ -f "${REPO_DIR}/src/HeadlessWrapper.lua" ] && [ "${EXISTING_COMMIT}" = "${POB2_PINNED_COMMIT}" ]; then
+  echo "[bootstrap_pob2] Existing PathOfBuilding-PoE2 checkout verified at ${REPO_DIR} (${EXISTING_COMMIT:0:10})"
+elif [ -d "${REPO_DIR}/.git" ] \
+  && git -C "${REPO_DIR}" fetch --depth 1 origin "${POB2_PINNED_COMMIT}" 2>/dev/null \
+  && git -C "${REPO_DIR}" checkout -f --detach "${POB2_PINNED_COMMIT}" 2>/dev/null; then
+  echo "[bootstrap_pob2] Updated PathOfBuilding-PoE2 checkout to ${POB2_PINNED_COMMIT:0:10}"
 elif [ -d "${SEED_REPO_DIR}/.git" ] && [ -f "${SEED_REPO_DIR}/src/HeadlessWrapper.lua" ]; then
   echo "[bootstrap_pob2] Seeding PathOfBuilding-PoE2 checkout from ${SEED_REPO_DIR}"
   rm -rf "${REPO_DIR}"

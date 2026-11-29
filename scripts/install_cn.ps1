@@ -119,13 +119,65 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 $uvExe = (Get-Command uv -ErrorAction Stop).Source
 Write-Host "uv 就绪：$uvExe" -ForegroundColor Green
 
-# 3. 获取 poe2brain 仓库（已在仓库内则直接复用；无 Git 自动下 ZIP）
-Write-Step "3/5 获取 poe2brain 代码"
+# 3. 获取或更新 poe2brain 仓库（已在仓库内自动拉取最新；无 Git 自动下 ZIP 覆盖跟踪目录并保留 .venv）
+Write-Step "3/5 获取或同步最新 poe2brain 代码"
+$existingInstall = $false
 if (Test-Path (Join-Path (Get-Location) "pyproject.toml")) {
     $InstallDir = (Get-Location).Path
-    Write-Host "检测到当前目录已是 poe2brain 仓库：$InstallDir" -ForegroundColor Green
+    $existingInstall = $true
 } elseif (Test-Path (Join-Path $InstallDir "pyproject.toml")) {
-    Write-Host "检测到已有目录：$InstallDir" -ForegroundColor Green
+    $existingInstall = $true
+}
+
+if ($existingInstall) {
+    Write-Host "检测到已有 poe2brain 目录，正在同步最新版本：$InstallDir" -ForegroundColor Cyan
+    $updated = $false
+    if ((Test-Path (Join-Path $InstallDir ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $mirrorGit = "$($GitHubMirror.TrimEnd('/'))/$GitRepoUrl"
+        foreach ($repo in (@($CnGitRepoUrl, $mirrorGit, $GitRepoUrl) | Where-Object { $_ })) {
+            & git -C $InstallDir pull --ff-only $repo main
+            if ($LASTEXITCODE -eq 0) {
+                $updated = $true
+                Write-Host "已通过 Git 更新到最新版本。" -ForegroundColor Green
+                break
+            }
+        }
+    }
+    if (-not $updated -and -not (Test-Path (Join-Path $InstallDir ".git"))) {
+        $zipRaw = "https://github.com/lifan-builds/poe2brain/archive/refs/heads/main.zip"
+        $cnZip = "https://gitcode.com/lifan-builds/poe2brain/-/archive/main/poe2brain-main.zip"
+        $zipFile = Join-Path $env:TEMP "poe2brain-main.zip"
+        $extractDir = Join-Path $env:TEMP "poe2brain-extract"
+        foreach ($zUrl in @($cnZip, "$($GitHubMirror.TrimEnd('/'))/$zipRaw", "https://gh-proxy.com/$zipRaw", $zipRaw)) {
+            try {
+                Invoke-WebRequest -Uri $zUrl -OutFile $zipFile -UseBasicParsing -TimeoutSec 120
+                if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+                Expand-Archive -Path $zipFile -DestinationPath $extractDir -Force
+                $inner = Get-ChildItem -Path $extractDir -Directory | Select-Object -First 1
+                if ($inner -and (Test-Path (Join-Path $inner.FullName "pyproject.toml"))) {
+                    foreach ($d in @("src", "data", "scripts", "docs", "benchmarks", ".agents", ".devin")) {
+                        $sd = Join-Path $inner.FullName $d
+                        $dd = Join-Path $InstallDir $d
+                        if (Test-Path $sd) {
+                            if (Test-Path $dd) { Remove-Item -Recurse -Force $dd }
+                            Copy-Item -Recurse -Force $sd $dd
+                        }
+                    }
+                    foreach ($f in @("pyproject.toml", "uv.lock", "plugin.json", ".mcp.json", "README.md", "README_ZH.md", "AGENTS.md", "ATTRIBUTION.md", "CLA.md", "CONTRIBUTING.md", "LICENSE")) {
+                        $sf = Join-Path $inner.FullName $f
+                        if (Test-Path $sf) { Copy-Item -Force $sf (Join-Path $InstallDir $f) }
+                    }
+                    $updated = $true
+                    Write-Host "已通过源码压缩包覆盖升级到最新版本。" -ForegroundColor Green
+                    break
+                }
+            } catch {
+                Write-Host "升级源失败，尝试下一个镜像..." -ForegroundColor Yellow
+            }
+        }
+        Remove-Item -Force $zipFile -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $extractDir -ErrorAction SilentlyContinue
+    }
 } else {
     if ((Test-Path -LiteralPath $InstallDir) -and (Get-ChildItem -LiteralPath $InstallDir -Force)) {
         throw "安装目录里已有文件：$InstallDir。请用 -InstallDir 指定一个空目录。"

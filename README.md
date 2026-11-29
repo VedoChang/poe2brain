@@ -218,7 +218,7 @@ uv run poe2 version --json
 
 A terminal prompts for the game realm on first use. Switch later with `poe2 init cn` or `poe2 init international`. CLI and MCP share the choice. Noninteractive commands keep the existing international behavior until a realm is selected. [Tencent character imports, filters, and prices](docs/zh/CN_REALM.md)
 
-Use `poe2 setup-mcp --profile core` to configure an MCP client with 21 core tools. Run `poe2 doctor` to check the installation, `poe2 update` to update it, or `poe2 uninstall` to remove it.
+Use `poe2 setup-mcp --profile core` to configure an MCP client with 21 core tools. Run `poe2 doctor` to check the installation, `poe2 update` (`poe2 update --cn` in mainland China) to pull the latest engine, gamedata DB, and pinned PoB2 runtime in one command, or `poe2 uninstall` to remove it. Connected AI agents and interactive terminals check `/api/version` every 12h (opt out via `POE2BRAIN_NO_UPDATE_CHECK=1` or `NO_UPDATE_NOTIFIER=1`) and surface a warning immediately when a new PoE2 game patch (such as `1.0`) goes live. After running `poe2 update`, restart or toggle the `poe2brain` MCP switch in your AI client so the updated stdio server loads.
 
 The repository also ships manifests for these clients:
 

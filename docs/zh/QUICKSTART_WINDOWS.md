@@ -12,7 +12,7 @@
 > ```powershell
 > powershell -ExecutionPolicy ByPass -c "irm https://cn.poe2brain.clifan.com/install_cn.ps1 | iex"
 > ```
-> 装完直接跑 `uv run poe2 setup-mcp --client cherry --profile core --copy`（或 `--client trae` / `cursor`）即可零 JSON 接入；排错用 `uv run poe2 doctor --network`，后续升 1.0 用 `uv run poe2 update --cn --force-pob2`，卸载用 `uv run poe2 uninstall`。
+> 装完直接跑 `uv run poe2 setup-mcp --client cherry --profile core --copy`（或 `--client trae` / `cursor`）即可零 JSON 接入；排错用 `uv run poe2 doctor --network`，后续升级新功能或 1.0 正式版直接跑 `uv run poe2 update --cn`（跑完在客户端关开一次 MCP 开关即可），卸载用 `uv run poe2 uninstall`。
 
 > **懒人最快方式（不懂命令行也能用）：** 如果你已经装了 **Cursor / Claude Code / Codex / Antigravity / Trae**，直接把下面这句话发给它，让 AI 全自动帮你执行下面所有步骤：
 >

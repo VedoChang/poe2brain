@@ -66,11 +66,21 @@ from poe2brain.models import (
 
 
 def test_config_defaults_and_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import tomllib
+
+    from poe2brain import __version__
+
     assert REPO_ROOT.is_dir()
     assert BUNDLED_DATA_DIR == REPO_ROOT / "data"
     assert DEFAULT_LEAGUE == "Forbidden Rites"
     assert POE2_PATCH == "0.5.5"
-    assert USER_AGENT.startswith("poe2brain/0.1.0")
+    assert USER_AGENT.startswith(f"poe2brain/{__version__}")
+
+    py_ver = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "version"
+    ]
+    plug_ver = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))["version"]
+    assert __version__ == py_ver == plug_ver
 
     monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path / "custom-cache"))
     monkeypatch.delenv("POE2BRAIN_POB2_DIR", raising=False)
@@ -701,12 +711,15 @@ async def test_cli_and_mcp_status() -> None:
     assert help_res.exit_code == 0
     assert "poe2brain" in help_res.stdout
 
+    from poe2brain import __version__
+
     ver_res = runner.invoke(app, ["version", "--json"])
     assert ver_res.exit_code == 0
     parsed = json.loads(ver_res.stdout)
-    assert parsed["version"] == "0.1.0"
+    assert parsed["version"] == __version__
     assert parsed["patch"] == POE2_PATCH
     assert parsed["default_league"] == DEFAULT_LEAGUE
+    assert "update" in parsed
 
     assert mcp.name == "poe2brain"
     tools = await mcp.list_tools()

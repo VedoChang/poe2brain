@@ -85,13 +85,15 @@ uv run poe2 setup-mcp --client all --profile core --dry-run
 
 打开工具返回的网址，在浏览器里完成验证。查角色时，把原网页上的 PoB 导出码贴回对话或网页工作台。查装备时，把选中装备的复制文本和标价一起贴回对话。查通货时，贴两种通货的兑换比例和数量。
 
-## 三、1.0 正式版一键更新 & 干净卸载
+## 三、功能与 1.0 正式版一键更新 & 干净卸载
 
-### 一行命令平滑升级（1.0 上线后用这句）
+有新功能发布或《流放之路：降临》1.0 等大版本上线时，AI 助手调用 `poe2_status` 会自动提醒更新（可通过 `POE2BRAIN_NO_UPDATE_CHECK=1` 关闭检查）。
+
+### 一行命令平滑升级（Git 安装与 ZIP 安装通用）
 ```powershell
-uv run poe2 update --cn --force-pob2
+uv run poe2 update --cn
 ```
-Git 安装会先拉取新代码，再用国内源同步依赖并刷新 PoB2 运行时。ZIP 安装请先下载新版项目文件，再运行同一条命令。
+自动完成代码同步（Git 优先走 GitCode 镜像；ZIP 安装自动下载最新压缩包覆盖代码并保留 `.venv`）、国内源 `uv sync` 以及按新版锁定提交自动刷新无头 PoB2 引擎（重新执行上面的 `install_cn.ps1` 安装命令同样会自动就地升级）。**更新跑完后，在 Cherry Studio / Trae / Cursor 里把 `poe2brain` MCP 开关重新关开一次（或重启客户端）即可加载新版。**
 
 ### 彻底卸载（纯绿色，不写 Windows 注册表）
 ```powershell

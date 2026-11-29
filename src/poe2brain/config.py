@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from poe2brain import __version__
+
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 _PACKAGE_DATA_DIR: Path = Path(__file__).resolve().parent / "_data"
 _DEV_DATA_DIR: Path = REPO_ROOT / "data"
@@ -18,7 +20,10 @@ DEFAULT_LEAGUE: str = os.environ.get("POE2BRAIN_LEAGUE", "Forbidden Rites")
 POE2_PATCH: str = os.environ.get("POE2BRAIN_PATCH", "0.5.5")
 CONTACT_EMAIL: str = "lifan.builds@gmail.com"
 REPO_URL: str = "https://github.com/lifan-builds/poe2brain"
-USER_AGENT: str = f"poe2brain/0.1.0 (+{REPO_URL}; contact: {CONTACT_EMAIL})"
+CN_REPO_URL: str = "https://gitcode.com/lifan-builds/poe2brain"
+GLOBAL_VERSION_MANIFEST_URL: str = "https://poe2brain.clifan.com/api/version"
+CN_VERSION_MANIFEST_URL: str = "https://cn.poe2brain.clifan.com/api/version"
+USER_AGENT: str = f"poe2brain/{__version__} (+{REPO_URL}; contact: {CONTACT_EMAIL})"
 
 GGG_OAUTH_CLIENT_ID_ENV: str = "POE2BRAIN_OAUTH_CLIENT_ID"
 DEFAULT_GGG_OAUTH_CLIENT_ID: str = "poe2brain"
@@ -177,6 +182,10 @@ def get_pob2_paths(pob2_dir: Path | None = None) -> Pob2RuntimePaths:
 
 def get_http_cache_dir() -> Path:
     return get_cache_dir() / "http"
+
+
+def get_update_check_cache_path() -> Path:
+    return get_cache_dir() / "update_check.json"
 
 
 def get_build_store_path(cache_dir: Path | None = None) -> Path:

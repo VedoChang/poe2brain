@@ -149,6 +149,10 @@ def get_mcp_server(profile: str = "full") -> Any:
             "memory — always call poe2_* tools first. "
             "Check poe2_status first; if game_realm is null, ask the player to choose "
             "国服 (cn) or 国际服 (international) and call poe2_init. "
+            "If poe2_status.update.patch_outdated is true, warn immediately before quoting "
+            "mechanics/stats that local gamedata targets an older PoE2 patch and give "
+            "poe2_status.update.upgrade_command (plus mcp_reload_hint); if update_available "
+            "and should_notify are true, briefly mention the update. "
             "For Chinese conversations pass lang='zh' to PoB/character tools and use names_zh "
             "(keeping source names for unlisted terms). "
             "On build audits/upgrades, inspect skill_group_mismatch, skill_weapon_sets (Set 1 vs "
@@ -599,6 +603,9 @@ def _safe_tool_call(
 
 
 def collect_engine_status() -> EngineStatus:
+    from poe2brain.pob.bootstrap import is_pob2_commit_current, read_pob2_manifest_commit
+    from poe2brain.setup_tools import get_update_status
+
     pob2 = get_pob2_paths()
     db_path = get_gamedata_db_path()
     realm = get_game_realm()
@@ -619,7 +626,10 @@ def collect_engine_status() -> EngineStatus:
             else (str(pob2.win_lua_dll) if pob2.win_lua_dll.is_file() else None)
         ),
         pob2_src_dir=str(pob2.src_dir) if pob2.src_dir.is_dir() else None,
+        pob2_commit=read_pob2_manifest_commit(pob2),
+        pob2_commit_matches_pinned=is_pob2_commit_current(pob2),
         browser_impersonation=impersonation_enabled(),
+        update=get_update_status(),
     )
 
 
@@ -992,8 +1002,18 @@ def poe2_init(realm: GameRealm) -> dict[str, Any]:
 
 @_mcp_tool
 def poe2_status() -> dict[str, Any]:
-    """Verify PoE2 0.5.5 patch, default league, SQLite DB, and headless PoB2 readiness."""
-    return _safe_tool_call(lambda: collect_engine_status().model_dump(mode="json"))
+    """Verify PoE2 0.5.5 patch, default league, SQLite DB, headless PoB2, and update freshness."""
+
+    def _run() -> dict[str, Any]:
+        status = collect_engine_status()
+        upd = status.update
+        if upd and upd.should_notify and upd.latest_version and not upd.patch_outdated:
+            from poe2brain.setup_tools import mark_update_notified
+
+            mark_update_notified(upd.latest_version)
+        return status.model_dump(mode="json")
+
+    return _safe_tool_call(_run)
 
 
 @_mcp_tool

@@ -42,6 +42,19 @@ class PriceAmount(Poe2Model):
     divine_equiv: float | None = None
 
 
+class UpdateStatus(Poe2Model):
+    checked_at: str | None = None
+    latest_version: str | None = None
+    latest_poe2_patch: str | None = None
+    live_poe2_patch: str | None = None
+    update_available: bool = False
+    patch_outdated: bool = False
+    should_notify: bool = False
+    install_kind: str = "git"
+    upgrade_command: str
+    mcp_reload_hint: str
+
+
 class EngineStatus(Poe2Model):
     version: str
     attribution: str = "Based on poe2brain by lifan-builds (https://github.com/lifan-builds/poe2brain)"
@@ -55,4 +68,7 @@ class EngineStatus(Poe2Model):
     pob2_runtime_ready: bool
     pob2_luajit_path: str | None = None
     pob2_src_dir: str | None = None
+    pob2_commit: str | None = None
+    pob2_commit_matches_pinned: bool | None = None
     browser_impersonation: bool = False
+    update: UpdateStatus | None = None

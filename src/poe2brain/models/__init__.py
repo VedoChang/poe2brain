@@ -35,6 +35,7 @@ from poe2brain.models.common import (
     PriceAmount,
     SaleType,
     StatRollRange,
+    UpdateStatus,
 )
 from poe2brain.models.crafting import (
     CraftActionEval,
@@ -180,6 +181,7 @@ __all__ = [
     "TradeListing",
     "TradeVsCraftComparison",
     "UniqueSummary",
+    "UpdateStatus",
     "VisualThemeSpec",
     "WhatIfPieceAttribution",
     "WhatIfReport",

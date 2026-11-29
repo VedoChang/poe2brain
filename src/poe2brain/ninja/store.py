@@ -19,9 +19,10 @@ from urllib.parse import urljoin
 
 import httpx
 
-from poe2brain.config import DEFAULT_LEAGUE, POE2_PATCH
+from poe2brain.config import DEFAULT_LEAGUE, POE2_PATCH, GameRealm, get_game_realm
 from poe2brain.http import Poe2HttpClient
 from poe2brain.models.ninja import BuildIndexSyncReport
+from poe2brain.pob.bootstrap import _candidate_github_urls
 
 DEFAULT_BUILD_INDEX_SYNC_TTL_SECONDS: float = 43200.0  # 12 hours
 
@@ -561,28 +562,42 @@ class BuildStore:
             headers["If-None-Match"] = cached_etag
 
         notes: list[str] = []
-        try:
-            resp = http_client.sync_client.get(
-                manifest_url, headers=headers, follow_redirects=True
-            )
-            if resp.status_code == 304:
-                self.set_meta("last_checked_at", str(now_ts))
-                return BuildIndexSyncReport(
-                    status="not_modified",
-                    manifest_url=manifest_url,
-                    store_path=str(self.db_path),
-                    league=league_slug,
-                    mode=mode,
-                    etag=cached_etag,
-                    index_updated_at=cached_updated,
-                    synced_builds=0,
-                    total_store_builds=self.count_builds(),
+        prefer_cn = get_game_realm() == GameRealm.CN
+        manifest_candidates = (
+            _candidate_github_urls(manifest_url, cn=prefer_cn)
+            if manifest_url.startswith("https://github.com/")
+            else [manifest_url]
+        )
+        resp: httpx.Response | None = None
+        last_exc: Exception | None = None
+        for cand_url in manifest_candidates:
+            try:
+                cand_resp = http_client.sync_client.get(
+                    cand_url, headers=headers, follow_redirects=True
                 )
-            resp.raise_for_status()
-            manifest = resp.json()
-        except (httpx.HTTPError, ValueError) as exc:
+                if cand_resp.status_code == 304:
+                    self.set_meta("last_checked_at", str(now_ts))
+                    return BuildIndexSyncReport(
+                        status="not_modified",
+                        manifest_url=manifest_url,
+                        store_path=str(self.db_path),
+                        league=league_slug,
+                        mode=mode,
+                        etag=cached_etag,
+                        index_updated_at=cached_updated,
+                        synced_builds=0,
+                        total_store_builds=self.count_builds(),
+                    )
+                cand_resp.raise_for_status()
+                manifest = cand_resp.json()
+                resp = cand_resp
+                break
+            except (httpx.HTTPError, ValueError) as exc:
+                last_exc = exc
+        if resp is None:
+            err_name = type(last_exc).__name__ if last_exc is not None else "HTTPError"
             notes.append(
-                f"Remote build index manifest unavailable ({type(exc).__name__}); "
+                f"Remote build index manifest unavailable ({err_name}); "
                 f"using local cache ({existing_total} builds)."
             )
             return BuildIndexSyncReport(
@@ -651,14 +666,25 @@ class BuildStore:
                     continue
                 asset_url = urljoin(manifest_url, asset_name)
 
-            try:
-                s_resp = http_client.sync_client.get(asset_url, follow_redirects=True)
-                s_resp.raise_for_status()
-                raw_bytes = s_resp.content
-            except httpx.HTTPError as exc:
+            slice_candidates = (
+                _candidate_github_urls(asset_url, cn=prefer_cn)
+                if asset_url.startswith("https://github.com/")
+                else [asset_url]
+            )
+            raw_bytes: bytes | None = None
+            slice_exc: Exception | None = None
+            for cand_asset in slice_candidates:
+                try:
+                    s_resp = http_client.sync_client.get(cand_asset, follow_redirects=True)
+                    s_resp.raise_for_status()
+                    raw_bytes = s_resp.content
+                    break
+                except httpx.HTTPError as exc:
+                    slice_exc = exc
+            if raw_bytes is None:
+                s_err = type(slice_exc).__name__ if slice_exc is not None else "HTTPError"
                 notes.append(
-                    f"Failed to download build index slice {sl_league}/{sl_mode} "
-                    f"({type(exc).__name__})."
+                    f"Failed to download build index slice {sl_league}/{sl_mode} ({s_err})."
                 )
                 continue
 
