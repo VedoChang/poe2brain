@@ -1,58 +1,29 @@
-name: Mirror to GitCode (CN)
+name: Verify GitCode mirror (CN)
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - "v*"
+  schedule:
+    - cron: '17 */6 * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  mirror:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
-      - name: Check GitCode mirror secrets
-        id: check
-        env:
-          GITCODE_MIRROR_URL: ${{ secrets.GITCODE_MIRROR_URL }}
-          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+      # GitCode's repository mirror pulls from GitHub independently.
+      - name: Compare main and release tags on GitHub and GitCode
+        shell: bash
         run: |
-          if [ -z "$GITCODE_MIRROR_URL" ] || [ -z "$GITCODE_TOKEN" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "GitCode mirror secrets (GITCODE_MIRROR_URL, GITCODE_TOKEN) are not configured yet; skipping."
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Checkout full history
-        if: steps.check.outputs.configured == 'true'
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Push main and tags to GitCode
-        if: steps.check.outputs.configured == 'true'
-        env:
-          GITCODE_MIRROR_URL: ${{ secrets.GITCODE_MIRROR_URL }}
-          GITCODE_USERNAME: ${{ secrets.GITCODE_USERNAME }}
-          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
-        run: |
-          python3 - <<'PY'
-          import os, subprocess, urllib.parse
-
-          raw_url = os.environ["GITCODE_MIRROR_URL"].strip()
-          user = os.environ.get("GITCODE_USERNAME", "oauth2").strip() or "oauth2"
-          token = os.environ["GITCODE_TOKEN"].strip()
-          parsed = urllib.parse.urlparse(raw_url)
-          if parsed.scheme not in ("https", "http") or not parsed.netloc:
-              raise SystemExit("GITCODE_MIRROR_URL must be an https:// URL")
-          authed = parsed._replace(
-              netloc=f"{urllib.parse.quote(user, safe='')}:{urllib.parse.quote(token, safe='')}@{parsed.netloc}"
-          ).geturl()
-          subprocess.run(["git", "push", "--force", authed, "HEAD:refs/heads/main"], check=True)
-          subprocess.run(["git", "push", "--tags", authed], check=True)
-          PY
+          refs=(refs/heads/main 'refs/tags/v*')
+          git ls-remote --exit-code --refs --sort=refname \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "${refs[@]}" > github.refs
+          git ls-remote --exit-code --refs --sort=refname \
+            https://gitcode.com/lifan-builds/poe2brain.git "${refs[@]}" > gitcode.refs
+          diff -u --label GitHub --label GitCode github.refs gitcode.refs
+          grep -q $'\trefs/heads/main$' gitcode.refs || {
+            echo '::error::Both repositories are missing refs/heads/main'
+            exit 1
+          }
+          cat gitcode.refs
