@@ -2,10 +2,15 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+# Keep the suite hermetic: tests must not fire real impersonated network calls.
+# Individual impersonation tests opt back in via monkeypatch.setenv(..., "1").
+os.environ.setdefault("POE2BRAIN_BROWSER_IMPERSONATION", "0")
 
 from poe2brain import mcp_server as mcp_mod
 from poe2brain.pob import BuildService, Pob2Bridge, Pob2SocketDaemon

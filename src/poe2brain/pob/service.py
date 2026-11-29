@@ -22,7 +22,7 @@ from poe2brain.config import (
     get_game_realm,
     require_international,
 )
-from poe2brain.http import Poe2HttpClient, check_browser_challenge
+from poe2brain.http import Poe2HttpClient
 from poe2brain.models.builds import (
     BuildSlotComparison,
     BuildStats,
@@ -1408,8 +1408,11 @@ class BuildService:
             raise ValueError(f"Unsupported pobb.in URL format: {url!r}")
         paste_id = match.group(1)
         raw_url = f"https://pobb.in/{paste_id}/raw"
-        resp = self.http_client.sync_client.get(raw_url, headers={"Accept": "text/plain, */*"})
-        check_browser_challenge(resp, browser_url=f"https://pobb.in/{paste_id}")
+        resp = self.http_client.get_response(
+            raw_url,
+            headers={"Accept": "text/plain, */*"},
+            browser_url=f"https://pobb.in/{paste_id}",
+        )
         resp.raise_for_status()
         code = resp.text.strip()
         if not code:

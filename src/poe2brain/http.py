@@ -22,6 +22,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 
+from poe2brain import impersonate
 from poe2brain.config import GGG_TRADE2_WEB_BASE_URL, USER_AGENT, get_http_cache_dir
 
 RATE_LIMIT_SAFETY_BUFFER_SECONDS: float = 1.0
@@ -491,6 +492,56 @@ class Poe2HttpClient:
         if self._async_client is not None and not self._async_client.is_closed:
             await self._async_client.aclose()
 
+    def _maybe_impersonated(
+        self,
+        method: str,
+        url: str,
+        resp: httpx.Response,
+        *,
+        params: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+        json_body: Any = None,
+    ) -> httpx.Response:
+        """Retry a third-party Cloudflare-challenged response via curl_cffi impersonation.
+
+        GGG hosts (pathofexile.com) are never impersonated; they keep official
+        OAuth / rate-limited pacing / browser handoff only.
+        """
+        if not is_cloudflare_challenge(resp) or not impersonate.impersonation_allowed(url):
+            return resp
+        try:
+            return impersonate.request(
+                method,
+                url,
+                params=params,
+                headers=headers,
+                json_body=json_body,
+                timeout=self.timeout,
+            )
+        except Exception as exc:
+            _LOG.debug("browser impersonation fallback failed for %s: %s", url, exc)
+            return resp
+
+    def get_response(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+        browser_url: str | None = None,
+    ) -> httpx.Response:
+        """GET `url` with challenge-aware impersonation fallback, returning the raw Response."""
+        is_ggg = _is_ggg_url(url)
+        bucket = infer_ggg_bucket(url) if is_ggg else ""
+        if is_ggg:
+            self.rate_limiter.acquire_sync(bucket)
+        resp = self.sync_client.get(url, params=params, headers=headers)
+        if is_ggg:
+            self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
+        resp = self._maybe_impersonated("GET", url, resp, params=params, headers=headers)
+        check_browser_challenge(resp, browser_url=browser_url)
+        return resp
+
     def request_json(
         self,
         method: str,
@@ -524,6 +575,9 @@ class Poe2HttpClient:
                 raise
             if is_ggg:
                 self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
+            resp = self._maybe_impersonated(
+                method, url, resp, params=params, headers=headers, json_body=json_body
+            )
             check_browser_challenge(resp, browser_url=browser_url)
             if (
                 retry_on_429
@@ -577,6 +631,15 @@ class Poe2HttpClient:
                 raise
             if is_ggg:
                 self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
+            resp = await asyncio.to_thread(
+                self._maybe_impersonated,
+                method,
+                url,
+                resp,
+                params=params,
+                headers=headers,
+                json_body=json_body,
+            )
             check_browser_challenge(resp, browser_url=browser_url)
             if (
                 retry_on_429
@@ -642,6 +705,9 @@ class Poe2HttpClient:
                     raise
                 if is_ggg:
                     self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
+                resp = self._maybe_impersonated(
+                    "GET", url, resp, params=params, headers=req_headers
+                )
                 check_browser_challenge(resp, browser_url=browser_url)
                 if retry_on_429 and resp.status_code == 429 and attempt + 1 < attempts:
                     if not is_ggg:

@@ -30,7 +30,6 @@ from poe2brain.config import (
 from poe2brain.http import (
     BrowserVerificationRequired,
     Poe2HttpClient,
-    check_browser_challenge,
     get_cached_json,
 )
 from poe2brain.knowledge.meta import (
@@ -719,12 +718,12 @@ class NinjaBuildsService:
         def _fetch() -> dict[str, str]:
             if pace_on_miss:
                 self._pace_uncached_char_request()
-            resp = self.http_client.sync_client.get(
+            resp = self.http_client.get_response(
                 url,
                 params=params,
                 headers={"Accept": "text/plain, */*"},
+                browser_url=browser_url,
             )
-            check_browser_challenge(resp, browser_url=browser_url)
             resp.raise_for_status()
             body = resp.text.strip()
             if not body:
@@ -759,8 +758,7 @@ class NinjaBuildsService:
         url = f"{self.dictionary_base_url}/{clean_hash}"
 
         def _fetch_b64() -> dict[str, str]:
-            resp = self.http_client.sync_client.get(url)
-            check_browser_challenge(resp)
+            resp = self.http_client.get_response(url)
             resp.raise_for_status()
             return {"b64": base64.b64encode(resp.content).decode("ascii")}
 
