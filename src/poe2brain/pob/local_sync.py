@@ -14,6 +14,7 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from xml.etree import ElementTree
 
 from pydantic import Field
 
@@ -62,10 +63,21 @@ def candidate_local_pob2_build_dirs(
     dirs: list[Path] = []
 
     env_dir = os.environ.get(POB2_BUILDS_DIR_ENV, "").strip()
-    if env_dir:
-        dirs.append(Path(env_dir).expanduser())
-
     if plat.startswith("win"):
+        if sys.platform == "win32":
+            import winreg
+
+            shell_folders = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, shell_folders) as key:
+                    documents, _ = winreg.QueryValueEx(key, "Personal")
+                dirs.append(
+                    Path(os.path.expandvars(documents)) / "Path of Building (PoE2)" / "Builds"
+                )
+            except FileNotFoundError:
+                pass
+        if app_dir := os.environ.get("POE2BRAIN_POB2_APP_DIR"):
+            dirs.append(Path(app_dir) / "Builds")
         dirs.extend(
             [
                 home / "Documents" / "Path of Building (PoE2)" / "Builds",
@@ -95,14 +107,18 @@ def candidate_local_pob2_build_dirs(
             ]
         )
 
-    deduped: list[Path] = []
-    seen: set[str] = set()
+    paths = [Path(env_dir).expanduser()] if env_dir else []
     for d in dirs:
-        key = str(d)
-        if key not in seen:
-            seen.add(key)
-            deduped.append(d)
-    return deduped
+        settings = d.parent / "Settings.xml"
+        if d.name == "Builds" and settings.is_file():
+            try:
+                misc = ElementTree.parse(settings).find("Misc")
+            except (OSError, ElementTree.ParseError):
+                misc = None
+            if misc is not None and misc.get("buildPath"):
+                paths.append(d.parent / misc.attrib["buildPath"])
+        paths.append(d)
+    return list(dict.fromkeys(paths))
 
 
 def discover_local_pob2_builds(

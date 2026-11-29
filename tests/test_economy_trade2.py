@@ -336,6 +336,8 @@ def test_securable_vs_whisper_split_and_price_fixer_deduplication() -> None:
         assert result.p10_exalted is not None and result.p10_exalted > 2.0
         assert result.median_exalted == 50.0
         assert result.iqr_mean_exalted == pytest.approx(51.0)
+        assert result.valued_at.utcoffset().total_seconds() == 0
+        assert any(listing.indexed_at == "2026-11-23T01:00:00Z" for listing in result.listings)
         assert result.estimated_exalted == pytest.approx(51.0)
         assert result.estimated_divine == pytest.approx(51.0 / 450.0, rel=1e-3)
         assert result.iqr_mean_divine == result.estimated_divine

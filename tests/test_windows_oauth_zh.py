@@ -94,6 +94,17 @@ Attuned Wand
     assert any(m.domain.value == "desecrated" for m in parsed.mods)
 
 
+def test_discover_desktop_pob2_custom_save_location(tmp_path: Path) -> None:
+    desktop = tmp_path / "Documents" / "Path of Building (PoE2)"
+    desktop.mkdir(parents=True)
+    custom = tmp_path / "Custom location" / "characters"
+    (desktop / "Settings.xml").write_text(
+        f'<PathOfBuilding2><Misc buildPath="{custom}"/></PathOfBuilding2>', encoding="utf-8"
+    )
+    candidates = candidate_local_pob2_build_dirs(platform_override="win32", home_dir=tmp_path)
+    assert candidates.index(custom) < candidates.index(desktop / "Builds")
+
+
 def test_local_pob2_build_sync_discovery_and_resolution(tmp_path: Path) -> None:
     win_dirs = candidate_local_pob2_build_dirs(
         platform_override="win32", home_dir=Path("/Users/demo")

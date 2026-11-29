@@ -153,7 +153,7 @@ def _run_cli(
         except typer.Exit:
             raise
         except Exception as exc:
-            err_payload = format_domain_error(exc)
+            err_payload = format_domain_error(exc, lang=lang)
             if json_output:
                 _emit_json(err_payload)
             else:
@@ -946,6 +946,9 @@ def pob_load_cmd(
         int | None,
         typer.Option("--level", help="Optional character level override for GGG .build JSON."),
     ] = None,
+    skill_group: Annotated[
+        int | None, typer.Option("--skill-group", help="Use this enabled main skill group.")
+    ] = None,
     json_output: JsonOpt = False,
     lang: BuildLangOpt = "en",
 ) -> None:
@@ -953,7 +956,7 @@ def pob_load_cmd(
 
     def _compute() -> dict[str, Any]:
         svc = get_build_service()
-        stats = svc.load_build(source, slot=slot, level=level)
+        stats = svc.load_build(source, slot=slot, level=level, skill_group=skill_group)
         snap = save_pob_slot_snapshot(svc, slot)
         out = stats.model_dump(mode="json")
         out["slot"] = slot
@@ -1035,6 +1038,9 @@ def pob_audit_cmd(
                 f"  • Stripped [bold]{sf['flag']}[/bold]={sf['raw_value']!r} "
                 f"(+{sf['dps_inflation_pct']:.1f}% DPS, +{sf['ehp_inflation_pct']:.1f}% EHP)"
             )
+        for mod in data["unparsed_modifiers"]:
+            source = mod["source"] + (f" ({mod['item_name']})" if mod["item_name"] else "")
+            console.print(f"  {source} — unparsed modifier “{mod['line']}”", markup=False)
         for w in data.get("warnings", []):
             console.print(f"  [yellow]Warning:[/yellow] {w}")
         for bn in data.get("bottlenecks", []):
@@ -2699,6 +2705,13 @@ def trade_check_cmd(
         med_ex = dist.get("securable_median_exalted") or dist.get("median_exalted")
         n_list = dist["count_securable"] or dist["count_total"]
         console.print(f"  Market range: min={min_ex} Ex | median={med_ex} Ex ({n_list} listings)")
+        console.print(f"  Valued: {data['valued_at']}")
+        for listing in data["listings"]:
+            if listing["indexed_at"]:
+                console.print(
+                    f"  {listing['price_amount']:g} {listing['price_currency']} | "
+                    f"Indexed: {listing['indexed_at']}", markup=False,
+                )
         if dist.get("count_whisper", 0) > 0:
             console.print(
                 f"  Including whispers: min={dist.get('min_exalted')} Ex | "

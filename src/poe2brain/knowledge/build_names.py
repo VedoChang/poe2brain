@@ -6,7 +6,7 @@ import json
 from functools import cache
 from typing import Any, Literal
 
-from poe2brain.config import BUNDLED_DATA_DIR
+from poe2brain.config import BUNDLED_DATA_DIR, POE2_PATCH
 
 BuildLanguage = Literal["en", "zh"]
 
@@ -54,7 +54,8 @@ _FIELDS = {
 
 @cache
 def build_names_zh() -> dict[str, dict[str, str]]:
-    return json.loads((BUNDLED_DATA_DIR / "build_names_zh_0.5.5.json").read_text(encoding="utf-8"))
+    path = BUNDLED_DATA_DIR / f"build_names_zh_{POE2_PATCH}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @cache
@@ -81,7 +82,11 @@ def chinese_build_report(report: dict[str, Any], *, display: bool = False) -> di
             elif "gem_id" in value:
                 name_category = "skill"
             return {
-                key: visit(item, name_category if key == "name" else _FIELDS.get(key))
+                key: (
+                    {index: visit(skill, "skill") for index, skill in item.items()}
+                    if key == "skill_groups" and isinstance(item, dict)
+                    else visit(item, name_category if key == "name" else _FIELDS.get(key))
+                )
                 for key, item in value.items()
             }
         if category and isinstance(value, str) and value in names[category]:

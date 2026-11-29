@@ -89,6 +89,8 @@ def test_socket_nickname_requests_clipboard_before_market_access(
         assert response["item_name"] == "音叉"
         assert response["socket_count"] == 6 and "Ctrl+C" in response["error"]
         assert "estimated_exalted" not in response
+    other = mcp.poe2_currency_price("四孔没见过的俗称")
+    assert (other["socket_count"], other["item_name"]) == (4, "没见过的俗称")
     assert mcp.poe2_search_knowledge("六孔猎首")["results"][0]["title"] == "Headhunter"
 
 
@@ -120,3 +122,26 @@ def test_base_class_options_are_distinct_from_ascendancy_choices():
     for node in ("28992", "32062"):
         huntress = inspect("Huntress", "Amazon", node)
         assert huntress.class_notables == ["Primal Instinct"] and huntress.ascendancy_notables == []
+
+
+def test_generated_mainland_names_and_item_modifiers():
+    from poe2brain.knowledge.item_modifiers_zh import canonical_item_modifier
+    from poe2brain.pob.cn import normalize_export_item_modifiers
+
+    raw = {"main_skill": "Rampage", "skill_groups": {"1": "Hollow Focus", "2": "Crossbow Shot"}}
+    translated = chinese_build_report(raw, display=True)
+    assert translated["main_skill"] == "横冲直撞"
+    assert translated["skill_groups"] == {"1": "虚空钟灵", "2": "战弩射击"}
+    for original, expected in (
+        ("{crafted}冰霜抗性 +33%", "{crafted}+33% to Cold Resistance"),
+        ("火焰抗性 -12%", "-12% to Fire Resistance"),
+        ("具有 1 个咒符栏", "Has 1 Charm Slot"),
+        ("Grants Skill: Level 18 雷光霹雳", "Grants Skill: Level 18 Lightning Bolt"),
+        ("非词缀 99", "非词缀 99"),
+    ):
+        assert canonical_item_modifier(original) == expected
+    xml = (
+        "<PathOfBuilding2><Items><Item>具有 1 个咒符栏\nImplicits: 1\n"
+        "具有 1 个咒符栏</Item></Items></PathOfBuilding2>"
+    )
+    assert "具有 1 个咒符栏\nImplicits: 1\nHas 1 Charm Slot" in normalize_export_item_modifiers(xml)

@@ -519,6 +519,7 @@ def parse_pob_gems(gems_lua: Path) -> dict[str, dict]:
         meta_id = chunks[i]
         body = chunks[i + 1]
         name_m = re.search(r'name\s*=\s*"([^"]+)"', body)
+        base_name = re.search(r'baseTypeName\s*=\s*"([^"]+)"', body)
         gtype_m = re.search(r'gemType\s*=\s*"([^"]+)"', body)
         tier_m = re.search(r"tier\s*=\s*(\d+)", body)
         tags_m = re.search(r"tags\s*=\s*\{([^}]*)\}", body)
@@ -528,6 +529,7 @@ def parse_pob_gems(gems_lua: Path) -> dict[str, dict]:
         req_int = int(m.group(1)) if (m := re.search(r"reqInt\s*=\s*(\d+)", body)) else 0
         out[meta_id] = {
             "name": name_m.group(1) if name_m else meta_id.split("/")[-1],
+            "base_type_name": base_name[1] if base_name else None,
             "gem_type": gtype_m.group(1) if gtype_m else "Unknown",
             "tier": int(tier_m.group(1)) if tier_m else None,
             "tags": tag_list,

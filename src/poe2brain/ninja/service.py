@@ -2175,7 +2175,7 @@ class NinjaBuildsService:
                 browser_url=resolved_url,
                 force_refresh=force_refresh,
             )
-            pob_code = read_cn_export_code(page)
+            pob_code = read_cn_export_code(page, notes=notes)
         elif m_poe2db:
             paste_id = m_poe2db.group(1)
             resolved_url = f"https://poe2db.tw/pob/{paste_id}/raw"

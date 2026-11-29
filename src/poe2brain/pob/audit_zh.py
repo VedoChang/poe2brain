@@ -2,7 +2,10 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
+
+from poe2brain.pob.cn import unverified_item_resistances
 
 _BOSSES = {"None": "普通敌人", "Boss": "普通首领", "Pinnacle": "巅峰首领", "Uber": "终极巅峰首领"}
 _DAMAGE = {"full_dps": "计入总伤害的技能合计", "player": "角色技能", "minion": "召唤物技能"}
@@ -62,7 +65,6 @@ _RISKS = {
 }
 _ADVICE = {
     "Razor-thin attribute margin": "属性余量很小，换装前核对力量、敏捷和智慧需求。",
-    "Cap Elemental Resistances first": "先补足未达上限的元素抗性。",
     "Low Chaos Resistance": "比较候选装备时，优先检查混沌抗性。",
     "Low Pinnacle Physical Max Hit": "调整防御后，用相同首领配置复算物理单次承伤。",
     "Slow map mobility": "移动速度偏低，可检查鞋子的移动速度和位移技能。",
@@ -91,7 +93,10 @@ def format_audit_zh(audit: dict[str, Any]) -> str:
         f"生命 {stats['life']:,.0f}，能量护盾 {stats['energy_shield']:,.0f}，"
         f"可用魔力 {stats['mana_unreserved']:,.0f} / {stats['mana']:,.0f}。",
     ]
-    if stats["source_skill_group"] != stats["calculated_skill_group"]:
+    if (
+        not stats["skill_group_confirmed"]
+        and stats["source_skill_group"] != stats["calculated_skill_group"]
+    ):
         lines.append("存档和复核选了不同的技能组。先确认你平时用哪组，再判断是否需要换装。")
     if stats["spirit_calculated"]:
         lines.append(
@@ -127,12 +132,12 @@ def format_audit_zh(audit: dict[str, Any]) -> str:
             lines.append(f"切到武器组 {other} 后，有装备或宝石的属性需求未满足。")
         if swap["ehp_drop_pct"] >= 20:
             lines.append(f"切到武器组 {other} 后，有效生命减少 {swap['ehp_drop_pct']:.1f}%。")
-        for key, label in _RESISTS.items():
+        for key in swap["newly_uncapped_resists"]:
             current, alternate = stats[f"{key}_resist"], swap["alternate_resists"][key]
-            if current >= 75 > alternate:
-                lines.append(
-                    f"切到武器组 {other} 后，{label}抗性从 {current:.0f}% 降到 {alternate:.0f}%。"
-                )
+            lines.append(
+                f"切到武器组 {other} 后，{_RESISTS[key]}抗性"
+                f"从 {current:.0f}% 降到 {alternate:.0f}%。"
+            )
     elif any(w.startswith("PoB2 kept skill group") for w in audit["warnings"]):
         lines.append("这个技能固定使用当前武器组，另一组没有独立的计算结果。")
     if (stats["spirit_calculated"] and stats["spirit_unreserved"] < 0) or (
@@ -158,6 +163,12 @@ def format_audit_zh(audit: dict[str, Any]) -> str:
     if any("snapshot verification drifted" in w for w in audit["warnings"]):
         lines.append("复核结束时的存档校验有差异，请重新载入原始 PoB 码。")
     for finding in audit["bottlenecks"]:
+        if finding.startswith("Cap Elemental Resistances first"):
+            names = [
+                _RESISTS[r["risk_id"].split("_")[1]] for r in audit["hc_rip_risks"]
+                if r["risk_id"].startswith("uncapped_")
+            ]
+            lines.append(f"先补足{'、'.join(names)}抗性。")
         for prefix, advice in _ADVICE.items():
             if finding.startswith(prefix):
                 lines.append(advice)
@@ -175,4 +186,12 @@ def format_audit_zh(audit: dict[str, Any]) -> str:
             if dps or ehp:
                 label = _CONDITIONS.get(flag["flag"], "其他战斗条件")
                 lines.append(f"  {label}，单项伤害差 {dps:+.1f}%，有效生命差 {ehp:+.1f}%。")
+    if audit["unparsed_modifiers"]:
+        counts = Counter(
+            _SLOTS.get(mod["source"], "其他部位") for mod in audit["unparsed_modifiers"]
+        )
+        slots = "、".join(f"{slot} {n} 条" for slot, n in counts.items())
+        lines.append(f"PoB 未识别 {counts.total()} 条词缀（{slots}）。使用 --json 可查看原文。")
+        if unverified_item_resistances(audit["unparsed_modifiers"]):
+            lines.append("抗性词缀未计入面板。请提供编年史角色链接或游戏内装备原文，核对后再补抗性。")
     return "\n".join(lines)

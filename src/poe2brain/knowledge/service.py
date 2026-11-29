@@ -613,7 +613,7 @@ class KnowledgeService:
     ) -> list[KnowledgeRecord]:
         if limit <= 0:
             return []
-        require_text_for_socket_query(query)
+        require_text_for_socket_query(query, knowledge_lookup=True)
         query = translate_zh_query(query)
         q_raw = query.strip()
         if not q_raw:

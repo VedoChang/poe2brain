@@ -93,7 +93,7 @@ from poe2brain.pob import (
 )
 from poe2brain.pob.budget import BudgetObjective, BudgetOffer, plan_budget_upgrades
 from poe2brain.pob.local_sync import build_input_file
-from poe2brain.pob.service import _close_default_build_service
+from poe2brain.pob.service import IncompletePlannerEquipment, _close_default_build_service
 from poe2brain.trade import (
     ArbitrageScanner,
     EconomyService,
@@ -475,7 +475,22 @@ def resolve_live_crafting_prices(
     return None, "fallback_reference_0.5.5"
 
 
-def format_domain_error(exc: Exception) -> dict[str, Any]:
+def format_domain_error(exc: Exception, *, lang: BuildLanguage = "en") -> dict[str, Any]:
+    if isinstance(exc, IncompletePlannerEquipment):
+        return {
+            "ok": False,
+            "error_type": "IncompletePlannerEquipment",
+            "unresolved_slots": exc.slots,
+            "error": (
+                f"这份规划器文件有 {len(exc.slots)} 个装备槽缺少可还原的物品资料。"
+                if lang == "zh" else str(exc)
+            ),
+            "hint": (
+                "请从角色页复制 PoB 码，或导入编年史角色链接、PoB XML 存档。"
+                if lang == "zh"
+                else "Import a PoB code, a converted PoE2DB character URL, or a PoB XML save."
+            ),
+        }
     if isinstance(exc, BrowserVerificationRequired):
         return {
             "ok": False, "error_type": "BrowserVerificationRequired", "error": str(exc),
@@ -555,7 +570,7 @@ def _safe_tool_call(
         result = fn()
         return chinese_build_report(result) if lang == "zh" else result
     except Exception as exc:
-        return format_domain_error(exc)
+        return format_domain_error(exc, lang=lang)
 
 
 def collect_engine_status() -> EngineStatus:
@@ -1224,12 +1239,16 @@ def poe2_pob_load(
     slot: str = "main",
     level: int | None = None,
     lang: BuildLanguage = "en",
+    skill_group: int | None = None,
 ) -> dict[str, Any]:
-    """Load a PoB code, converted 国服 PoE2DB page, share URL, XML, or GGG .build JSON."""
+    """Load a PoB code, converted 国服 page, share URL, XML or .build.
+
+    Use skill_group from skill_groups when the player identifies their main skill.
+    """
 
     def _run() -> dict[str, Any]:
         svc = get_build_service()
-        stats = svc.load_build(source, slot=slot, level=level)
+        stats = svc.load_build(source, slot=slot, level=level, skill_group=skill_group)
         save_pob_slot_snapshot(svc, slot)
         out = stats.model_dump(mode="json")
         out["slot"] = slot

@@ -6,7 +6,7 @@ import atexit
 import json
 import re
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -63,11 +63,19 @@ from poe2brain.pob.bridge import (
     close_default_pob2_bridge,
     get_default_pob2_bridge,
 )
+from poe2brain.pob.cn import unverified_item_resistances
 from poe2brain.pob.local_sync import build_input_file
 
 _POBBIN_URL_RE = re.compile(
     r"^https?://(?:www\.)?pobb\.in/(?:u/[^/]+/)?([A-Za-z0-9_-]+)(?:/raw)?/?$"
 )
+
+
+class IncompletePlannerEquipment(ValueError):
+    def __init__(self, slots: list[str]) -> None:
+        self.slots = slots
+        super().__init__(f"The planner file cannot reconstruct equipment in {', '.join(slots)}.")
+
 
 # Exact PoE2 Patch 0.5.5 GoldRespecPrices.dat (Levels 1..100) from PoB2 v0.23.1 Data/Misc.lua.
 GOLD_RESPEC_PRICES_0_5_5: tuple[int, ...] = (
@@ -585,6 +593,12 @@ def _to_build_stats(
         "main_skill": stats_dict.get("CalculatedSkillName") or main_skill,
         "source_skill_group": skills.get("sourceSocketGroup") if skills else None,
         "source_main_skill": source_skill,
+        "skill_group_confirmed": bool(skills and skills.get("skillGroupConfirmed")),
+        "skill_groups": {
+            group["index"]: group["mainActiveSkillName"]
+            for group in (skills or {}).get("socketGroups", [])
+            if group.get("enabled", True) and group.get("mainActiveSkillName")
+        },
         "item_tab_weapon_set": skills.get("itemTabWeaponSet") if skills else None,
         "combined_dps": comb_dps,
         "effective_dps": eff_dps,
@@ -947,12 +961,21 @@ def _spirit_reading(stats: BuildStats) -> str:
     )
 
 
+def _elemental_resistances(stats: BuildStats) -> dict[str, tuple[float, float]]:
+    return {
+        "Fire": (stats.fire_resist, stats.missing_fire_resist),
+        "Cold": (stats.cold_resist, stats.missing_cold_resist),
+        "Lightning": (stats.lightning_resist, stats.missing_lightning_resist),
+    }
+
+
 def _evaluate_hc_rip_risks(
     sust_stats: BuildStats,
     *,
     raw_pob_stats: Mapping[str, Any] | None = None,
     items: Sequence[Mapping[str, Any]] | None = None,
     alternate_stats: BuildStats | None = None,
+    unknown_resists: Set[str] = frozenset(),
 ) -> tuple[list[HcRipRisk], bool, list[str]]:
     """Evaluate PoE2 Patch 0.5.5 Pinnacle Boss & Hardcore one-shot / sustain hazards."""
     raw = raw_pob_stats or {}
@@ -986,31 +1009,20 @@ def _evaluate_hc_rip_risks(
             if "antidote" in low_nm or "poison" in low_nm or "amethyst" in low_nm:
                 has_poison_charm = True
 
-    if sust_stats.level >= 65:
-        for res_name, val in (
-            ("Fire", sust_stats.fire_resist),
-            ("Cold", sust_stats.cold_resist),
-            ("Lightning", sust_stats.lightning_resist),
-        ):
-            if val < 75.0:
-                risks.append(
-                    HcRipRisk(
-                        risk_id=f"uncapped_{res_name.lower()}_resist",
-                        severity="critical",
-                        title=f"Uncapped {res_name} Resistance ({val:.0f}% < 75%)",
-                        summary=(
-                            f"Endgame {res_name} Resistance is {val:.0f}% under the -60% penalty, "
-                            f"increasing {res_name} hit & DoT damage taken by "
-                            f"+{((100.0 - val) / 25.0 - 1.0) * 100.0:.0f}% vs 75% cap."
-                        ),
-                        metric_value=round(val, 1),
-                        threshold_value=75.0,
-                        mitigation=(
-                            f"Socket {res_name} Runes / Soul Cores of Citaqualotl or upgrade "
-                            f"suffixes to >= 75% {res_name} Res (+15% overcap vs Exposure)."
-                        ),
-                    )
+    for res_name, (value, missing) in _elemental_resistances(sust_stats).items():
+        if missing > 0 and res_name not in unknown_resists:
+            cap = value + missing
+            risks.append(
+                HcRipRisk(
+                    risk_id=f"uncapped_{res_name.lower()}_resist",
+                    severity="critical" if value < 0 else "high",
+                    title=f"Uncapped {res_name} Resistance ({value:g}% / {cap:g}%)",
+                    summary=f"The active setup is {missing:g} points below its {res_name} cap.",
+                    metric_value=value,
+                    threshold_value=cap,
+                    mitigation=f"Raise {res_name} Resistance on equipment or runes.",
                 )
+            )
 
     if (
         not has_ci
@@ -1057,7 +1069,7 @@ def _evaluate_hc_rip_risks(
             )
         )
 
-    if not has_ci:
+    if not has_ci and "Chaos" not in unknown_resists:
         if sust_stats.energy_shield > 0 and (
             sust_stats.chaos_resist < 75.0 or sust_stats.chaos_max_hit < 12000.0
         ):
@@ -1244,7 +1256,9 @@ def _evaluate_hc_rip_risks(
             )
         )
 
-    pinnacle_ready = not any(r.severity in ("critical", "high") for r in risks)
+    pinnacle_ready = not unknown_resists and not any(
+        r.severity in ("critical", "high") for r in risks
+    )
     return risks, pinnacle_ready, charms
 
 
@@ -1414,6 +1428,7 @@ class BuildService:
         slot: str = "main",
         name: str | None = None,
         level: int | None = None,
+        skill_group: int | None = None,
     ) -> BuildStats:
         text: str
         inferred_name = name
@@ -1438,21 +1453,22 @@ class BuildService:
                 text = raw_str
 
         stripped = text.strip()
-        if stripped.startswith("<") or "<PathOfBuilding" in stripped[:500]:
-            self.bridge.call(
-                "load_build_xml",
-                {"slot": slot, "xml": stripped, "name": inferred_name},
-            )
-        elif stripped.startswith("{"):
-            params: dict[str, Any] = {"slot": slot, "json": stripped}
+        params: dict[str, Any] = {"slot": slot}
+        if skill_group is not None:
+            params["skillGroup"] = skill_group
+        if stripped.startswith("{"):
+            params["json"] = stripped
             if level is not None:
                 params["level"] = level
-            self.bridge.call("load_ggg_build", params)
+            planner = self.bridge.call("load_ggg_build", params)
+            if planner.get("unresolvedEquipment"):
+                raise IncompletePlannerEquipment(planner["unresolvedEquipment"])
         else:
-            self.bridge.call(
-                "load_build_code",
-                {"slot": slot, "code": stripped, "name": inferred_name},
-            )
+            from poe2brain.ninja.xml_inspector import decode_pob2_code_to_xml
+            from poe2brain.pob.cn import normalize_export_item_modifiers
+
+            xml = normalize_export_item_modifiers(decode_pob2_code_to_xml(stripped))
+            self.bridge.call("load_build_xml", {**params, "xml": xml, "name": inferred_name})
         return self.get_stats(slot=slot)
 
     def import_ggg_character_json(
@@ -2055,8 +2071,16 @@ class BuildService:
             )
 
         warnings: list[str] = []
+        unknown_resists = unverified_item_resistances(res.get("unparsedModifiers") or [])
+        if unknown_resists:
+            warnings.append(
+                "PoB could not calculate an equipment resistance modifier. Verify the source "
+                "with the original item text or a converted PoE2DB character page before "
+                "recommending resistance upgrades."
+            )
         needs_skill_confirmation = (
-            sust_stats.source_skill_group != sust_stats.calculated_skill_group
+            not sust_stats.skill_group_confirmed
+            and sust_stats.source_skill_group != sust_stats.calculated_skill_group
         )
         if needs_skill_confirmation:
             warnings.append(
@@ -2077,16 +2101,6 @@ class BuildService:
                 f"Configured EHP is inflated by +{total_ehp_inf:.1f}% above "
                 "sustainable Pinnacle Boss baseline."
             )
-        for res_name, val in (
-            ("Fire", sust_stats.fire_resist),
-            ("Cold", sust_stats.cold_resist),
-            ("Lightning", sust_stats.lightning_resist),
-        ):
-            if sust_stats.level >= 65 and val < 75.0:
-                warnings.append(
-                    f"Endgame {res_name} Resistance is uncapped "
-                    f"({val:.0f}% < 75%) under -60% penalty."
-                )
         if sust_stats.spirit_calculated and sust_stats.spirit_unreserved < 0:
             readings = [_spirit_reading(sust_stats)]
             if alt_stats and alt_stats.spirit_calculated:
@@ -2120,8 +2134,11 @@ class BuildService:
             raw_pob_stats=res.get("sustainableStats") or {},
             items=summary_items,
             alternate_stats=alt_stats,
+            unknown_resists=unknown_resists,
         )
         for risk in hc_risks:
+            if risk.risk_id.startswith("uncapped_"):
+                warnings.append(risk.title)
             if risk.severity in ("critical", "high") and risk.risk_id in (
                 "bleed_poison_es_bypass",
                 "chaos_2x_es_vulnerability",
@@ -2159,15 +2176,18 @@ class BuildService:
                     f"({alt_stats.main_skill}), {_spirit_reading(alt_stats)}. "
                     "Check which reservations are enabled on this set."
                 )
-            for rn, base_r, alt_r in (
-                ("Fire", sust_stats.fire_resist, alt_stats.fire_resist),
-                ("Cold", sust_stats.cold_resist, alt_stats.cold_resist),
-                ("Lightning", sust_stats.lightning_resist, alt_stats.lightning_resist),
-            ):
-                if sust_stats.level >= 65 and base_r >= 75.0 and alt_r < 75.0:
+            newly_uncapped = []
+            alternate_resistances = _elemental_resistances(alt_stats)
+            for rn, (base_r, base_missing) in _elemental_resistances(sust_stats).items():
+                alt_r, alt_missing = alternate_resistances[rn]
+                if (
+                    rn not in unknown_resists and base_missing == 0
+                    and alt_missing > 0 and alt_r < base_r
+                ):
+                    newly_uncapped.append(rn.lower())
                     swap_warns.append(
                         f"Swapping to Weapon Set {ws_raw.get('alternateSet', 2)} "
-                        f"uncaps {rn} Resistance ({base_r:.0f}% -> {alt_r:.0f}%)."
+                        f"uncaps {rn} Resistance ({base_r:g}% -> {alt_r:g}%)."
                     )
             ehp_drop = (
                 ((sust_stats.total_ehp - alt_stats.total_ehp) / sust_stats.total_ehp * 100.0)
@@ -2201,6 +2221,7 @@ class BuildService:
                     "lightning": round(alt_stats.lightning_resist, 1),
                     "chaos": round(alt_stats.chaos_resist, 1),
                 },
+                newly_uncapped_resists=newly_uncapped,
                 swap_warnings=swap_warns,
             )
             for sw in swap_warns:
@@ -2216,21 +2237,18 @@ class BuildService:
                 "swapping jewelry/weapons may silently disable gems or armour."
             )
         uncapped_ele = [
-            f"{rn} {val:.0f}%"
-            for rn, val in (
-                ("Fire", sust_stats.fire_resist),
-                ("Cold", sust_stats.cold_resist),
-                ("Lightning", sust_stats.lightning_resist),
-            )
-            if sust_stats.level >= 65 and val < 75.0
+            f"{rn} {val:g}% / {val + missing:g}%"
+            for rn, (val, missing) in _elemental_resistances(sust_stats).items()
+            if missing > 0 and rn not in unknown_resists
         ]
         if uncapped_ele:
             bottlenecks.append(
-                f"Cap Elemental Resistances first ({', '.join(uncapped_ele)} < 75%) "
-                "via Rings/Boots/Runes."
+                f"Cap Elemental Resistances first ({', '.join(uncapped_ele)}) "
+                "via equipment or runes."
             )
         if (
             not sust_stats.chaos_immune
+            and "Chaos" not in unknown_resists
             and sust_stats.level >= 75
             and sust_stats.chaos_resist < 50.0
         ):
@@ -2290,6 +2308,7 @@ class BuildService:
             dps_inflation_pct=round(total_dps_inf, 2),
             ehp_inflation_pct=round(total_ehp_inf, 2),
             stripped_flags=stripped,
+            unparsed_modifiers=res.get("unparsedModifiers") or [],
             warnings=warnings,
             bottlenecks=[] if needs_skill_confirmation else bottlenecks[:6],
             hc_rip_risks=hc_risks,
@@ -3758,9 +3777,7 @@ class BuildService:
             weapon_socks = 2
 
         res_deficits = {
-            "fire": round(max(0.0, 75.0 - stats.fire_resist), 1),
-            "cold": round(max(0.0, 75.0 - stats.cold_resist), 1),
-            "lightning": round(max(0.0, 75.0 - stats.lightning_resist), 1),
+            **{rn.lower(): gap for rn, (_, gap) in _elemental_resistances(stats).items()},
             "chaos": (0.0 if stats.chaos_immune else round(max(0.0, 60.0 - stats.chaos_resist), 1)),
         }
 
@@ -3833,7 +3850,7 @@ class BuildService:
             slot_allocs: dict[tuple[str, str, str], int] = {}
 
             if cat in ("armour", "shield", "focus"):
-                # Priority 1: Cap Elemental Resistances to 75% (+18% Greater Ele Runes)
+                # Priority 1: Cap Elemental Resistances
                 for res_key, r_name, gain_pct, fallback_line in ele_rune_specs:
                     while free_socks > 0 and remaining_deficits[res_key] > 0:
                         u_cost = _quote_ex(r_name)

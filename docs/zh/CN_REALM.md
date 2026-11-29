@@ -15,9 +15,11 @@ uv run poe2 pob stats --lang zh
 uv run poe2 pob audit --lang zh --json
 ```
 
-2026-11-27 用一个公开国服导出码实测，项目的本地引擎识别出 96 级锐眼、冰霜射击、1,416 生命和 1,172 能量护盾。同页的 `.build` 是规划器文件；在这个样本中，用它导入后护盾为 0，主技能也不同。做装备和伤害分析应选 **PoB Code**，并核对珠宝、装备和主技能。输入原始 WeGame 分享链接时，工具会提示先到 PoE2DB 转换。[测试角色的两种导出](https://poe2db.tw/cn/qq_build?name=%E6%B8%B8%E4%BE%A0005)
+角色页同时提供 PoB 码和规划器 `.build`。配装分析优先用完整角色页，页面还能核对装备原词缀。只有槽位或备注的规划器文件缺少实际装备，无法计算实装面板。天赋珠宝和脉轮符文也需要导出档记录物品及位置。直接提供 WeGame 分享链接时，工具会给出编年史转换入口。
 
-国际服玩家也可以用中文读档。MCP 读档时传 `lang="zh"`，结构化结果中的 `names_zh` 给出本次报告用到的技能、天赋、职业和升华中英文对照。词表从固定版本的 Exiled Exchange 2 生成，转为简体并校对常用国服名称。缺少对应词条时保留 PoB 原名。[词表生成与更新](../../scripts/sync_build_names_zh.py) · [上游许可](../../data/ee2/LICENSE.Exiled-Exchange-2)
+读档结果的 `skill_groups` 列出各组可计算的技能。若玩家常用技能和默认算伤技能不同，在 `poe2_pob_load` 中传入对应的 `skill_group`，或运行 `poe2 pob load "<原角色页或原码>" --skill-group <组号> --lang zh`。随后审计同一个槽。
+
+国际服和国服都可以用中文读档。在 MCP 调用中传 `lang="zh"`，结果的 `names_zh` 提供本次读档用到的中英文实体名。词表使用本赛季编年史的中英文实体链接、腾讯和国际服交易属性 ID，以及固定版本的 Exiled Exchange 2 数据。未知实体保留原名。[词表生成与更新](../../scripts/sync_build_names_zh.py) · [上游许可](../../data/ee2/LICENSE.Exiled-Exchange-2)
 
 ## 从现有过滤器开始
 

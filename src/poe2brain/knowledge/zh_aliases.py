@@ -326,13 +326,17 @@ class SocketedItemTextRequired(ValueError):
         )
 
 
-def require_text_for_socket_query(query: str) -> None:
+def require_text_for_socket_query(query: str, *, knowledge_lookup: bool = False) -> None:
     """Preserve the socket constraint when the player's nickname has no verified item identity."""
-    count = r"(?P<count>[1-6一二三四五六])\s*孔"
-    name = r"(?P<name>音叉)"
+    count = r"(?P<count>[1-6一二三四五六])\s*[孔洞槽]"
+    name = r"(?P<name>[\u3400-\u9fff][\u3400-\u9fffA-Za-z0-9·]*)"
     query = query.strip()
-    match = re.fullmatch(count + r"\s*" + name, query) or re.fullmatch(name + r"\s*" + count, query)
+    match = re.fullmatch(count + r"\s*(?:的\s*)?" + name, query) or re.fullmatch(
+        name + r"\s*" + count, query
+    )
     if match:
+        if knowledge_lookup and translate_zh_query(match["name"]) != match["name"]:
+            return
         number = match["count"].translate(str.maketrans("一二三四五六", "123456"))
         raise SocketedItemTextRequired(match["name"], int(number))
 

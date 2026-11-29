@@ -1,72 +1,111 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
-"""Build the Chinese PoB name index from the pinned Exiled Exchange 2 dataset (MIT).
+"""Build patch-stamped PoB labels and modifier translations from bilingual game data.
 
 Run with `uv run --with opencc-python-reimplemented scripts/sync_build_names_zh.py`.
 EE2 attribution is in data/ee2/LICENSE.Exiled-Exchange-2. OpenCC supplies
-Simplified spellings. The small explicit game-name corrections are checked
-against the Tencent client via its public trade2 catalog and PoE2DB.
+Simplified spellings. PoE2DB catalog links pair English and mainland entity names.
+Tencent and international trade2 stat IDs identify the same modifier in both languages.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from contextlib import closing
+from html.parser import HTMLParser
+from urllib.parse import unquote
 
 from opencc import OpenCC
+from sync_gamedata import parse_pob_gems
 
-from poe2brain.config import BUNDLED_DATA_DIR, POE2_PATCH
+from poe2brain.config import BUNDLED_DATA_DIR, POE2_PATCH, get_pob2_paths
 from poe2brain.http import Poe2HttpClient
 
-CLASSES = {
-    "Druid": "德鲁伊",
-    "Huntress": "女猎手",
-    "Mercenary": "佣兵",
-    "Monk": "行者",
-    "Ranger": "游侠",
-    "Sorceress": "魔巫",
-    "Warrior": "战士",
-    "Witch": "女巫",
-}
-# In-game names checked against https://poe2db.tw/cn/Ascendancy_class.
-ASCENDANCIES = {
-    "Abyssal Lich": "深渊巫妖",
-    "Acolyte of Chayula": "夏乌拉追随者",
-    "Amazon": "亚马逊",
-    "Blood Mage": "命源法师",
-    "Chronomancer": "塑时术师",
-    "Deadeye": "锐眼",
-    "Disciple of Varashta": "瓦拉煞的门徒",
-    "Gemling Legionnaire": "古灵使徒斗士",
-    "Infernalist": "驱炎使",
-    "Invoker": "祈求者",
-    "Lich": "巫妖",
-    "Martial Artist": "武圣",
-    "Oracle": "神谕者",
-    "Pathfinder": "追猎者",
-    "Ritualist": "仪祭师",
-    "Shaman": "萨满",
-    "Smith of Kitava": "奇塔弗匠师",
-    "Spirit Walker": "灵魂行者",
-    "Stormweaver": "风暴编织者",
-    "Tactician": "战术家",
-    "Titan": "泰坦",
-    "Warbringer": "战争使者",
-    "Witchhunter": "猎巫人",
-}
-DEADEYE_NODES = {
-    "Avidity": "热望",
-    "Bullseye": "正中靶心",
-    "Called Shots": "言出箭随",
-    "Endless Munitions": "无限弹药",
-    "Gathering Winds": "聚风",
-    "Honed Instincts": "娴熟本能",
-    "Point Blank": "零点射击",
-    "Mirage Deadeye": "蜃影神射",
-    "Projectile Proximity Specialisation": "投射物近距离专精",
-    "Thrilling Chase": "热血追猎",
-}
+
+class GameLabels(HTMLParser):
+    """Pair the game's displayed names across locales using the same entity links."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.labels: dict[tuple[str, str], set[str]] = defaultdict(set)
+        self.entity: tuple[str, str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        attr = dict(attrs)
+        hover = unquote(attr.get("data-hover", "")).replace("\\", "/")
+        category = next(
+            (
+                kind
+                for marker, kind in (
+                    ("Characters", "class"),
+                    ("Ascendancy", "ascendancy"),
+                    ("GemEffects", "skill"),
+                    ("PassiveSkills", "passive"),
+                )
+                if (f"/{marker}/" in hover or f"_Data_{marker}_hover/" in hover)
+            ),
+            None,
+        )
+        self.entity = (category, unquote(attr["href"].split("/")[-1])) if category else None
+
+    def handle_data(self, data):
+        if self.entity and data.strip():
+            self.labels[self.entity].add(data.strip())
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.entity = None
+
+
+def game_labels(http: Poe2HttpClient):
+    labels = {kind: defaultdict(set) for kind in ("class", "ascendancy", "skill", "passive")}
+    for page in ("Skill_Gems", "Support_Gems", "Ascendancy_class", "Keystone", "Notable"):
+        catalogs = []
+        for lang in ("us", "cn"):
+            catalog = GameLabels()
+            catalog.feed(http.get_text(f"https://poe2db.tw/{lang}/{page}"))
+            if not catalog.labels:
+                raise ValueError(f"No game labels in {lang}/{page}")
+            catalogs.append(catalog.labels)
+        english, chinese = catalogs
+        for entity in english.keys() & chinese.keys():
+            if len(english[entity]) == len(chinese[entity]) == 1:
+                (name,) = english[entity]
+                (translated,) = chinese[entity]
+                if re.search(r"[\u3400-\u9fff]", translated):
+                    labels[entity[0]][name].add(translated)
+    return {
+        kind: {en: next(iter(zh)) for en, zh in values.items() if len(zh) == 1}
+        for kind, values in labels.items()
+    }
+
+
+def trade_modifier_templates(http: Poe2HttpClient) -> dict[str, str]:
+    locales = []
+    for host in ("www.pathofexile.com", "poe.game.qq.com"):
+        catalog = http.get_json(f"https://{host}/api/trade2/data/stats")
+        locales.append(
+            {
+                row["id"]: row["text"]
+                for group in catalog["result"]
+                if group["id"] != "pseudo"
+                for row in group["entries"]
+            }
+        )
+    english, chinese = locales
+    candidates: dict[str, set[str]] = defaultdict(set)
+    for stat in english.keys() & chinese.keys():
+        en, zh = english[stat], chinese[stat]
+        if en.count("#") != zh.count("#") or en.count("#") > 1:
+            continue
+        candidates[zh].add(en)
+        if stat.startswith("skill.") and zh.startswith("获得技能: 等级 # "):
+            candidates["Grants Skill: Level # " + zh.removeprefix("获得技能: 等级 # ")].add(en)
+    return {zh: next(iter(en)) for zh, en in candidates.items() if len(en) == 1}
 
 
 def main() -> None:
@@ -74,6 +113,8 @@ def main() -> None:
     rev = json.loads((ee2 / "ee2_manifest.json").read_text())["commit"]
     base = f"https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/{rev}/renderer/public/data/cmn-Hant"
     with closing(Poe2HttpClient()) as http:
+        catalog = game_labels(http)
+        templates = trade_modifier_templates(http)
         gems = http.get_text(f"{base}/items.ndjson")
         chinese = http.get_text(f"{base}/stats.ndjson")
     english = (ee2 / "ee2_stats.ndjson").read_text()
@@ -111,42 +152,32 @@ def main() -> None:
             if zh:
                 skills[ref.removeprefix("Grants Skill: Level # ")] = converter.convert(zh[1])
 
-    # Local game names checked individually against https://poe.game.qq.com/api/trade2/data/stats.
-    skills.update(
-        {
-            "Ice Shot": "冰霜射击",
-            "Bow Shot": "弓射击",
-            "Herald of Ice": "寒冰之捷",
-            "Lightning Arrow": "闪电箭矢",
-            "Dark Effigy": "黑暗塑像",
-            "Comet": "彗星落",
-            "Spark": "电球",
-            "Lightning Rod": "引雷针",
-            "Wind Dancer": "风舞者",
-            "Galvanic Shards": "电光散射",
-            "Snipe": "狙击",
-            "Sigil of Power": "威能法印",
-            "Ricochet I": "弹射 I",
-            "Called Shots": DEADEYE_NODES["Called Shots"],
-        }
+    # These verified names also occur in other game contexts with different translations.
+    skills["Ricochet I"] = "弹射 I"
+    passives["Point Blank"] = "零点射击"
+    skills.update(catalog["skill"])
+    official_grants: dict[str, set[str]] = defaultdict(set)
+    for zh, en in templates.items():
+        if zh.startswith("获得技能: 等级 # ") and en.startswith("Grants Skill: Level # "):
+            official_grants[en.removeprefix("Grants Skill: Level # ")].add(
+                zh.removeprefix("获得技能: 等级 # ")
+            )
+    skills.update({en: next(iter(zh)) for en, zh in official_grants.items() if len(zh) == 1})
+    passives.update(catalog["passive"])
+    (BUNDLED_DATA_DIR / f"item_modifiers_zh_{POE2_PATCH}.json").write_text(
+        json.dumps(templates, sort_keys=True, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    passives.update(DEADEYE_NODES)
-    passives.update(
-        {
-            "Chaos Inoculation": "异灵之体",
-            "Glancing Blows": "斗转星移",
-            "Sacrifice of Flesh": "血肉牺牲",
-            "Blood Magic": "祭血术",
-            "Mind Over Matter": "心灵升华",
-            "Resolute Technique": "坚毅之心",
-            "Eldritch Battery": "异能魔力",
-            "Iron Reflexes": "霸体",
-            "Giant's Blood": "巨人之血",
-            "Vaal Pact": "瓦尔契约",
-            "Pain Attunement": "苦痛灵曲",
-        }
-    )
-    data = {"class": CLASSES, "ascendancy": ASCENDANCIES, "passive": passives, "skill": skills}
+    src = get_pob2_paths().src_dir
+    classes = json.loads((src / "TreeData" / "0_5" / "tree.json").read_text())["classes"]
+    catalog["class"] = {c["name"]: catalog["class"][c["name"]] for c in classes}
+    base_names: dict[str, set[str]] = defaultdict(set)
+    for gem in parse_pob_gems(src / "Data" / "Gems.lua").values():
+        if gem["base_type_name"] and gem["name"] in skills:
+            base_names[gem["base_type_name"]].add(skills[gem["name"]])
+    for name, translations in base_names.items():
+        if len(translations) == 1:
+            skills.setdefault(name, next(iter(translations)))
+    data = {**catalog, "passive": passives, "skill": skills}
     path = BUNDLED_DATA_DIR / f"build_names_zh_{POE2_PATCH}.json"
     path.write_text(
         json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

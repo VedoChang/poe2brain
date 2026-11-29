@@ -381,6 +381,47 @@ function common.classes.PassiveSpec:SwitchAttributeNode(nodeId, attributeIndex)
 	end
 end
 
+-- Some character exporters count granted skill gems alongside socketed augments.
+-- One unknown rune makes PoB infer rune effects from the already-scaled item text.
+do
+	local parseRaw = common.classes.Item.ParseRaw
+	function common.classes.Item:ParseRaw(raw, rarity, highQuality)
+		local skillCount = 0
+		local hasUnknownAugment = false
+		raw = raw:gsub("\n[ \t]*Rune:[ \t]*([^\r\n]+)", function(value)
+			local name = value:match("^(.-)%s*$")
+			if name ~= "None" and not data.itemMods.Runes[name] then
+				if data.gemForBaseName[name:lower()] then
+					skillCount = skillCount + 1
+					return ""
+				end
+				hasUnknownAugment = true
+			end
+		end)
+		if skillCount > 0 then
+			raw = raw:gsub("\n[ \t]*Sockets:[ \t]*([SJ \t]+)", function(sockets)
+				local kept = {}
+				for socket in sockets:gmatch("[SJ]") do
+					if socket == "S" and skillCount > 0 then
+						skillCount = skillCount - 1
+					else
+						kept[#kept + 1] = socket
+					end
+				end
+				return #kept > 0 and "\nSockets: " .. table.concat(kept, " ") or ""
+			end)
+		end
+		parseRaw(self, raw, rarity, highQuality)
+		if hasUnknownAugment then
+			-- PoB and the game serialize rune lines with their socket effect already applied.
+			for _, line in ipairs(self.runeModLines) do
+				line.socketedRuneEffectAlreadyApplied = true
+			end
+			self:BuildModList()
+		end
+	end
+end
+
 local build = mainObj.modes["BUILD"]
 local base64 = require("base64")
 local BuildExportPoE2 = require("Modules.BuildExportPoE2")
@@ -555,13 +596,75 @@ local function resetEngineToNewBuild(buildName)
 	collectgarbage("collect")
 end
 
-local function rememberSourceSkillGroup(index)
+local function rememberSourceSkillGroup(index, confirmed)
 	build.savers.Poe2Brain = {
 		sourceSocketGroup = index,
+		confirmed = confirmed,
 		Save = function(self, node)
-			node.attrib = { sourceSocketGroup = tostring(self.sourceSocketGroup) }
+			node.attrib = { sourceSocketGroup = tostring(self.sourceSocketGroup), confirmed = self.confirmed and "true" or nil }
 		end,
 	}
+end
+
+local function bindImportedGrantedSkills()
+	local skills = build.skillsTab
+	local groups = skills.socketGroupList
+	local grants, claimed = {}, {}
+	for _, group in ipairs(groups) do
+		if group.sourceItem or group.sourceNode then
+			local name = group.gemList[1].nameSpec
+			grants[name] = grants[name] or {}
+			table.insert(grants[name], group)
+		end
+	end
+	local function ambiguous(name)
+		error("Ambiguous granted skill '" .. name .. "': export from PoB2 with its granting item or passive selected for the linked supports.", 0)
+	end
+	for _, group in ipairs(groups) do
+		local gem = group.gemList[1]
+		local effect = gem and data.skills[gem.skillId]
+		if not group.source and gem and grants[gem.nameSpec] and (not gem.skillId or effect and (effect.fromItem or effect.fromTree)) then
+			local matched
+			for _, source in ipairs(grants[gem.nameSpec]) do
+				if (not gem.skillId or gem.skillId == source.gemList[1].skillId) and (not group.slot or group.slot == source.slot)
+					and ((group.set1 ~= false and source.set1 ~= false) or (group.set2 ~= false and source.set2 ~= false)) then
+					if matched then ambiguous(gem.nameSpec) end
+					matched = source
+				end
+			end
+			if matched then
+				-- A name-only group can also be a regular, independently socketed gem.
+				if not gem.skillId then
+					for _, entry in pairs(data.gems) do
+						if entry.name == gem.nameSpec and not (entry.grantedEffect.fromItem or entry.grantedEffect.fromTree) then
+							ambiguous(gem.nameSpec)
+						end
+					end
+				end
+				if claimed[matched] or #matched.gemList ~= 1 then ambiguous(gem.nameSpec) end
+				claimed[matched] = group
+			end
+		end
+	end
+	if not next(claimed) then return end
+	local originals = {}
+	for i, group in ipairs(groups) do originals[i] = claimed[group] or group end
+	for source, group in pairs(claimed) do
+		group.source, group.slot = source.source, source.slot
+		group.gemList[1].skillId = source.gemList[1].skillId
+		group.gemList[1].level = source.gemList[1].level
+		skills:ProcessSocketGroup(group)
+	end
+	for i = #groups, 1, -1 do
+		if claimed[groups[i]] then table.remove(groups, i) end
+	end
+	local remap = {}
+	for i, group in ipairs(originals) do remap[i] = isValueInArray(groups, group) end
+	build.mainSocketGroup = remap[build.mainSocketGroup]
+	build.calcsTab.input.skill_number = remap[build.calcsTab.input.skill_number]
+	skills.displayGroup = claimed[skills.displayGroup] or skills.displayGroup
+	refreshBuild()
+	return remap
 end
 
 local function loadEngineFromXML(xmlText, buildName)
@@ -571,16 +674,19 @@ local function loadEngineFromXML(xmlText, buildName)
 	closeAllPopups()
 	build = mainObj.modes["BUILD"]
 	build.viewMode = "NOTES"
-	local savedGroup, sourceGroup
+	local remap = bindImportedGrantedSkills()
+	local savedGroup, sourceGroup, confirmed
 	for _, node in ipairs(build.xmlSectionList) do
 		if node.elem == "Build" then
 			savedGroup = tonumber(node.attrib.mainSkillIndex) or tonumber(node.attrib.mainSocketGroup)
 		elseif node.elem == "Poe2Brain" then
 			sourceGroup = tonumber(node.attrib.sourceSocketGroup)
+			confirmed = node.attrib.confirmed == "true"
 		end
 	end
 	sourceGroup = sourceGroup or savedGroup
-	if sourceGroup and sourceGroup ~= build.mainSocketGroup then rememberSourceSkillGroup(sourceGroup) end
+	if remap and sourceGroup then sourceGroup = remap[sourceGroup] end
+	if sourceGroup and (confirmed or sourceGroup ~= build.mainSocketGroup) then rememberSourceSkillGroup(sourceGroup, confirmed) end
 	collectgarbage("collect")
 end
 
@@ -710,6 +816,7 @@ local CORE_STAT_KEYS = {
 	-- Spirit
 	"Spirit", "SpiritReserved", "SpiritUnreserved", "SpiritReservedPercent", "SpiritUnreservedPercent",
 	-- Resistances
+	"MissingFireResist", "MissingColdResist", "MissingLightningResist",
 	"FireResist", "FireResistOverCap", "ColdResist", "ColdResistOverCap",
 	"LightningResist", "LightningResistOverCap", "ChaosResist", "ChaosResistOverCap",
 	-- Mitigation & Avoidance (PoE2 Armour / Evasion / Deflection / Block)
@@ -872,6 +979,7 @@ local function extractSkillsInfo()
 	end
 	return {
 		mainSocketGroup = build.mainSocketGroup or 1,
+		skillGroupConfirmed = build.savers.Poe2Brain and build.savers.Poe2Brain.confirmed or false,
 		sourceSocketGroup = build.savers.Poe2Brain and build.savers.Poe2Brain.sourceSocketGroup or build.mainSocketGroup,
 		itemTabWeaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1,
 		socketGroups = groups,
@@ -1761,6 +1869,20 @@ end
 
 -- ---- Capability 2: Import / Export (Share Code, XML, GGG .build JSON) ----
 
+local function selectImportedSkillGroup(index)
+	local group = build.skillsTab.socketGroupList[index]
+	if not group or group.enabled == false or not group.displaySkillList or #group.displaySkillList == 0 then
+		error("Choose an enabled skill group from skill_groups (requested " .. tostring(index) .. ")", 0)
+	end
+	local saved = build.savers.Poe2Brain
+	rememberSourceSkillGroup(saved and saved.sourceSocketGroup or build.mainSocketGroup, true)
+	build.mainSocketGroup = index
+	refreshBuild()
+	if build.calcsTab.mainEnv.mainSocketGroup ~= index then
+		error("PoB2 could not calculate the requested skill group " .. tostring(index), 0)
+	end
+end
+
 local function autoResolveMainSocketGroupIfZeroDps()
 	if not build or not build.skillsTab or not build.calcsTab then
 		return
@@ -1844,6 +1966,86 @@ local function replaceSlotBuild(slotName, loadBuild, errorPrefix)
 	}
 end
 
+-- Some character exporters retain the rune item IDs but omit the Chakra coordinates.
+-- Recover native RuneSlots only when every legal placement gives the same modifiers.
+local function restoreChakraRunes(itemSet, items, runeItems, itemsTab)
+	local runes, occupied = {}, {}
+	for index = #itemSet, 1, -1 do
+		local node = itemSet[index]
+		local attr = node.attrib
+		if node.elem == "Slot" and attr.name == "Chakra" and attr.itemId ~= "0" then
+			local item = items[attr.itemId]
+			if not item then error("Missing Chakra rune item " .. tostring(attr.itemId), 0) end
+			local runeName
+			for line in item[1]:gmatch("[^\r\n]+") do
+				local name = line:match("^%s*(.-)%s*$")
+				if data.itemMods.Runes[name] then runeName = name break end
+			end
+			if not runeName then error("Unknown Chakra rune in item " .. attr.itemId, 0) end
+			table.insert(runes, 1, runeName)
+			runeItems[item] = true
+			table.remove(itemSet, index)
+		elseif node.elem == "RuneSlot" and itemsTab.runeSlots[attr.slotName] then
+			occupied[attr.slotName] = (attr.runeName or "None") ~= "None"
+		end
+	end
+	if #runes == 0 then return false end
+
+	local assignment, effects = {}, {}
+	local solution, signature
+	local function place(index)
+		if index > #runes then
+			local sorted = { unpack(effects) }
+			table.sort(sorted)
+			local key = table.concat(sorted, "\n")
+			if signature and signature ~= key then
+				error("Chakra rune positions are missing and would change their effects. Import a native PoB2 export with the rune slots selected.", 0)
+			end
+			if not solution then solution, signature = { unpack(assignment) }, key end
+			return
+		end
+		for _, slotName in ipairs(itemsTab.runeSlotOrder) do
+			if not occupied[slotName] then
+				for _, rune in ipairs(itemsTab.runeSlots[slotName].list) do
+					if rune.name == runes[index] then
+						assignment[index], effects[index] = slotName, rune.name .. ":" .. rune.slot
+						occupied[slotName] = true
+						place(index + 1)
+						occupied[slotName] = nil
+					end
+				end
+			end
+		end
+	end
+	place(1)
+	if not solution then
+		error("The exported Chakra runes do not fit the available character rune slots. Import a native PoB2 export with the rune slots selected.", 0)
+	end
+	for index, name in ipairs(runes) do
+		table.insert(itemSet, { elem = "RuneSlot", attrib = { slotName = solution[index], runeName = name } })
+	end
+	return true
+end
+
+local function normalizeCharacterRunes(document)
+	local changed = false
+	for _, section in ipairs(document[1]) do
+		if section.elem == "Items" then
+			local items, runeItems = {}, {}
+			for _, node in ipairs(section) do
+				if node.elem == "Item" then items[node.attrib.id] = node end
+			end
+			for _, node in ipairs(section) do
+				if node.elem == "ItemSet" and restoreChakraRunes(node, items, runeItems, build.itemsTab) then changed = true end
+			end
+			for index = #section, 1, -1 do
+				if runeItems[section[index]] then table.remove(section, index) end
+			end
+		end
+	end
+	return changed
+end
+
 methods.load_build_xml = function(params)
 	if not params or type(params.xml) ~= "string" or params.xml == "" then
 		error("params.xml (non-empty XML string) is required", 0)
@@ -1856,9 +2058,15 @@ methods.load_build_xml = function(params)
 		error("Expected a Path of Exile 2 build with a <PathOfBuilding2> root element.", 0)
 	end
 	local slotName = normalizeSlotName(params, "slot")
+	local xml = params.xml
+	if normalizeCharacterRunes(document) then xml = assert(common.xml.ComposeXML(document[1])) end
 	return replaceSlotBuild(slotName, function()
-		loadEngineFromXML(params.xml, params.name or slotName)
-		autoResolveMainSocketGroupIfZeroDps()
+		loadEngineFromXML(xml, params.name or slotName)
+		if params.skillGroup then
+			selectImportedSkillGroup(params.skillGroup)
+		elseif not (build.savers.Poe2Brain and build.savers.Poe2Brain.confirmed) then
+			autoResolveMainSocketGroupIfZeroDps()
+		end
 	end, "Could not load PoB2 build")
 end
 
@@ -1890,6 +2098,7 @@ methods.load_build_code = function(params)
 		slot = params.slot,
 		xml = xmlText,
 		name = params.name,
+		skillGroup = params.skillGroup,
 	})
 end
 
@@ -1959,24 +2168,37 @@ methods.export_ggg_build = function(params)
 	}
 end
 
-methods.load_ggg_build = function(params)
-	if not params or (not params.json and not params.build) then
-		error("params.json (GGG .build JSON string) or params.build (object) is required", 0)
+local function parsePlannerEquipment(doc)
+	local slotMap = {}
+	for slotName, mapping in pairs(build.data.buildFileInventorySlotMap) do
+		local key = mapping.id .. ":" .. (mapping.slot_x or 0) .. ":" .. (mapping.slot_y or 0)
+		slotMap[key] = slotName
 	end
-	local doc = params.build
-	if type(doc) ~= "table" then
-		local decoded, _, decErr = dkjson.decode(tostring(params.json))
-		if not decoded or type(decoded) ~= "table" then
-			error("Invalid GGG .build JSON: " .. tostring(decErr or "expected JSON object"), 0)
+	local gear, occupied, unresolved = {}, {}, {}
+	for _, field in ipairs({ "inventory_slots", "items" }) do
+		local hints = doc[field] or {}
+		if type(hints) ~= "table" or (#hints == 0 and next(hints)) then
+			error("Expected an array of equipment slots in .build field " .. field, 0)
 		end
-		doc = decoded
+		for index, hint in ipairs(hints) do
+			local id = hint.inventory_id or (field .. "[" .. index .. "]")
+			local key = id .. ":" .. (hint.slot_x or 0) .. ":" .. (hint.slot_y or 0)
+			local slotName = slotMap[key]
+			local text = reconstructItemRawFromBuildNote(hint.additional_text)
+			local item = text and new("Item"):Item(text)
+			if not (slotName and build.itemsTab.slots[slotName] and item and item.base) or occupied[slotName] then
+				table.insert(unresolved, id)
+			else
+				occupied[slotName] = true
+				table.insert(gear, { slot = slotName, item = item, note = hint.additional_text })
+			end
+		end
 	end
+	return gear, unresolved
+end
 
-	local slotName = normalizeSlotName(params, "slot")
-	local entry = ensureSlot(slotName, true)
-	pushUndoSnapshot(entry)
+local function loadPlannerBuild(doc, params, slotName, gear)
 	resetEngineToNewBuild(doc.name or slotName)
-	activeSlot = slotName
 
 	if doc.ascendancy and doc.ascendancy ~= "" then
 		pcall(applyCharacterOptions, { ascendancy = doc.ascendancy })
@@ -2061,50 +2283,48 @@ methods.load_ggg_build = function(params)
 		end
 	end
 
-	-- 3. Reconstruct & equip inventory_slots
-	local importedItems = 0
-	if type(doc.inventory_slots) == "table" then
-		local revSlotMap = {}
-		for pobSlotName, mapping in pairs(build.data.buildFileInventorySlotMap or {}) do
-			local key = tostring(mapping.id) .. ":" .. tostring(mapping.slot_x or 0)
-			revSlotMap[key] = pobSlotName
-			if not revSlotMap[tostring(mapping.id)] then
-				revSlotMap[tostring(mapping.id)] = pobSlotName
-			end
-		end
-		local activeItemSet = build.itemsTab.activeItemSet
-		for _, inv in ipairs(doc.inventory_slots) do
-			if type(inv) == "table" and inv.inventory_id then
-				local key = tostring(inv.inventory_id) .. ":" .. tostring(inv.slot_x or 0)
-				local pobSlotName = revSlotMap[key] or revSlotMap[tostring(inv.inventory_id)]
-				if pobSlotName then
-					if activeItemSet and activeItemSet[pobSlotName] and inv.additional_text then
-						activeItemSet[pobSlotName].note = tostring(inv.additional_text)
-					end
-					local rawText = reconstructItemRawFromBuildNote(inv.additional_text)
-					if rawText then
-						local okI, item = pcall(function() return new("Item"):Item(rawText) end)
-						if okI and item and item.base and build.itemsTab.slots[pobSlotName] then
-							build.itemsTab:AddItem(item, true)
-							build.itemsTab.slots[pobSlotName]:SetSelItemId(item.id)
-							importedItems = importedItems + 1
-						end
-					end
-				end
-			end
+	for _, entry in ipairs(gear) do
+		build.itemsTab.activeItemSet[entry.slot].note = entry.note
+		build.itemsTab:AddItem(entry.item, true)
+		build.itemsTab.slots[entry.slot]:SetSelItemId(entry.item.id)
+	end
+	refreshBuild()
+	for _, entry in ipairs(gear) do
+		local tab = build.itemsTab
+		if tab.slots[entry.slot].selItemId ~= entry.item.id or not tab:IsItemValidForSlot(entry.item, entry.slot) then
+			error("Planner item '" .. entry.item.name .. "' cannot be equipped in " .. entry.slot, 0)
 		end
 	end
+	return importedPassives, importedSkills
+end
 
-	finalizeSlotMutation(entry)
-	return {
-		slot = slotName,
-		rev = entry.rev,
-		importedPassives = importedPassives,
-		importedSkills = importedSkills,
-		importedItems = importedItems,
-		character = extractCharacterInfo(),
-		stats = extractStatsTable(),
-	}
+methods.load_ggg_build = function(params)
+	if not params or (not params.json and not params.build) then
+		error("params.json (GGG .build JSON string) or params.build (object) is required", 0)
+	end
+	local doc = params.build
+	if type(doc) ~= "table" then
+		local decoded, _, decErr = dkjson.decode(tostring(params.json))
+		if not decoded or type(decoded) ~= "table" then
+			error("Invalid GGG .build JSON: " .. tostring(decErr or "expected JSON object"), 0)
+		end
+		doc = decoded
+	end
+
+	local gear, unresolved = parsePlannerEquipment(doc)
+	if #unresolved > 0 then
+		return { ok = false, unresolvedEquipment = unresolved }
+	end
+	local slotName = normalizeSlotName(params, "slot")
+	local importedPassives, importedSkills
+	local result = replaceSlotBuild(slotName, function()
+		importedPassives, importedSkills = loadPlannerBuild(doc, params, slotName, gear)
+		if params.skillGroup then selectImportedSkillGroup(params.skillGroup) end
+	end, "Could not load planner build")
+	result.importedPassives = importedPassives
+	result.importedSkills = importedSkills
+	result.importedItems = #gear
+	return result
 end
 
 -- ---- Capability 3: Stats, Summary & Build Editing Helpers ----
@@ -2629,6 +2849,36 @@ end
 
 -- ---- Capability 4: Dewatering / PoB-Warrior Audit ----
 
+local function unparsedBuildModifiers()
+	local lines = {}
+	for _, slot in ipairs(build.itemsTab.orderedSlots) do
+		local item = build.itemsTab.items[slot.selItemId]
+		if item then
+			local groups = {
+				item.buffModLines, item.enchantModLines, item.runeModLines,
+				item.implicitModLines, item.explicitModLines,
+			}
+			for _, group in ipairs(groups) do
+				for _, mod in ipairs(group) do
+					if mod.extra and not mod.disabled and item:CheckModLineVariant(mod) then
+						lines[#lines + 1] = {source = slot.slotName, item_name = item.name, line = mod.line}
+					end
+				end
+			end
+		end
+	end
+	for line in getActiveCustomModsText():gmatch("[^\r\n]+") do
+		local trimmed = StripEscapes(line):match("^%s*(.-)%s*$")
+		if trimmed ~= "" then
+			local mods, extra = modLib.parseMod(trimmed)
+			if not mods or extra then
+				lines[#lines + 1] = {source = "Custom modifiers", line = trimmed}
+			end
+		end
+	end
+	return lines
+end
+
 local function evalCalculatorBuildStats()
 	checkParentAlive()
 	local env = build.calcsTab.calcs.buildOutput(build, "CALCULATOR")
@@ -2695,6 +2945,7 @@ methods.audit_build = function(params)
 	end
 
 	local rawStats = extractStatsTable()
+	local unparsed = unparsedBuildModifiers()
 	local rawEffDps = rawStats.EffectiveDPS
 	local rawEhp = rawStats.TotalEHP
 
@@ -2942,6 +3193,7 @@ methods.audit_build = function(params)
 		totalDpsInflationPct = totalDpsInflationPct,
 		totalEhpInflationPct = totalEhpInflationPct,
 		checkedLevers = auditResult.checkedLevers,
+		unparsedModifiers = unparsed,
 		culprits = auditResult.culprits,
 		restoredVerified = restoredVerified,
 	}

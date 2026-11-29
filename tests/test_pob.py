@@ -17,7 +17,7 @@ import pytest
 from poe2brain.http import GGGRateLimiter, Poe2HttpClient
 from poe2brain.models.common import SaleType
 from poe2brain.pob import BuildService, Pob2Bridge, Pob2SocketDaemon
-from poe2brain.pob.bridge import _close_live_bridges
+from poe2brain.pob.bridge import Pob2BridgeError, _close_live_bridges
 from poe2brain.trade.economy import EconomyService
 
 BASELINE_WAND = """Rarity: RARE
@@ -852,6 +852,19 @@ def test_audit_tracks_saved_skill_and_spirit_on_each_weapon_set(
     assert audit.bottlenecks == []
     assert "先确认你平时用哪组" in format_audit_zh(audit.model_dump())
 
+    confirmed = build_service.load_build(
+        build_service.export_build(slot=slot), slot="confirmed", skill_group=2
+    )
+    assert confirmed.skill_groups[2] == confirmed.main_skill == "Archmage"
+    assert confirmed.calculated_skill_group == 2 and confirmed.skill_group_confirmed
+    again = build_service.load_build(build_service.export_build(slot="confirmed"), slot="confirmed")
+    assert again.main_skill == "Archmage" and again.skill_group_confirmed
+    with pytest.raises(Pob2BridgeError, match="enabled skill group"):
+        build_service.load_build(
+            ET.tostring(xml, encoding="unicode"), slot="confirmed", skill_group=99
+        )
+    assert build_service.get_stats(slot="confirmed").main_skill == "Archmage"
+
     xml.find("Build").set("mainSocketGroup", "1")
     spark = xml.find("./Skills/SkillSet/Skill")
     spark.set("set1", "false")
@@ -1128,3 +1141,37 @@ def test_average_hit_skill_uses_hit_rate_in_upgrade_ranking(build_service: Build
     assert forecast.full_dps_delta == pytest.approx(
         equipped.effective_dps - baseline.effective_dps, abs=0.01
     )
+
+
+def test_leveling_resistance_audit_uses_equipped_caps(build_service: BuildService) -> None:
+    from poe2brain.pob.audit_zh import format_audit_zh
+
+    for level in (24, 60, 90):
+        slot = f"resistance-{level}"
+        build_service.create_character("Sorceress", "Stormweaver", level=level, slot=slot)
+        build_service.set_gem_links(["Spark 1/0"], slot=slot)
+        audit = build_service.audit_build(slot)
+        gaps = {r.risk_id: r for r in audit.hc_rip_risks if r.risk_id.startswith("uncapped_")}
+        assert set(gaps) == {f"uncapped_{name}_resist" for name in ("fire", "cold", "lightning")}
+        assert all(r.metric_value < 0 and r.threshold_value == 75 for r in gaps.values())
+        assert "先补足火焰、冰霜、闪电抗性" in format_audit_zh(audit.model_dump())
+
+    armour = (
+        "Rarity: RARE\nTest Ward\nHexer's Robe\nImplicits: 0\n"
+        "+130% to all Elemental Resistances\n+7% to maximum Fire Resistance"
+    )
+    build_service.equip_item(armour, target_slot="Body Armour", slot="resistance-60")
+    audit = build_service.audit_build("resistance-60")
+    gaps = [r for r in audit.hc_rip_risks if r.risk_id.startswith("uncapped_")]
+    assert [(r.risk_id, r.metric_value, r.threshold_value) for r in gaps] == [
+        ("uncapped_fire_resist", 80, 82)
+    ]
+
+    uncertain = "Rarity: RARE\nTest Ring\nGold Ring\nImplicits: 0\nFire Resistance is +33%"
+    build_service.equip_item(uncertain, target_slot="Ring 1", slot="resistance-24")
+    audit = build_service.audit_build("resistance-24")
+    gaps = {r.risk_id for r in audit.hc_rip_risks if r.risk_id.startswith("uncapped_")}
+    assert gaps == {"uncapped_cold_resist", "uncapped_lightning_resist"}
+    zh = format_audit_zh(audit.model_dump())
+    assert "先补足冰霜、闪电抗性" in zh
+    assert "抗性词缀未计入面板" in zh

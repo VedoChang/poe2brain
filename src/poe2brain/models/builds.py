@@ -18,6 +18,10 @@ class BuildStats(Poe2Model):
         default=None, description="Main socket group before the importer's zero-DPS selection."
     )
     source_main_skill: str | None = None
+    skill_group_confirmed: bool = False
+    skill_groups: dict[int, str] = Field(
+        default_factory=dict, description="Enabled group indices and their PoB2 active skills."
+    )
     calculated_skill_group: int | None = Field(
         default=None,
         validation_alias=AliasChoices("calculated_skill_group", "CalculatedSkillGroup"),
@@ -102,6 +106,16 @@ class BuildStats(Poe2Model):
     )
     lightning_resist: float = Field(
         default=0.0, validation_alias=AliasChoices("lightning_resist", "LightningResist")
+    )
+    missing_fire_resist: float = Field(
+        default=0.0, validation_alias=AliasChoices("missing_fire_resist", "MissingFireResist")
+    )
+    missing_cold_resist: float = Field(
+        default=0.0, validation_alias=AliasChoices("missing_cold_resist", "MissingColdResist")
+    )
+    missing_lightning_resist: float = Field(
+        default=0.0,
+        validation_alias=AliasChoices("missing_lightning_resist", "MissingLightningResist"),
     )
     chaos_resist: float = Field(
         default=0.0, validation_alias=AliasChoices("chaos_resist", "ChaosResist")
@@ -243,7 +257,14 @@ class WeaponSwapAudit(Poe2Model):
     alternate_spirit_unreserved: int = 0
     alternate_attributes_met: bool = True
     alternate_resists: dict[str, float] = Field(default_factory=dict)
+    newly_uncapped_resists: list[str] = Field(default_factory=list)
     swap_warnings: list[str] = Field(default_factory=list)
+
+
+class UnparsedModifier(Poe2Model):
+    source: str
+    item_name: str | None = None
+    line: str
 
 
 class DewateredAudit(Poe2Model):
@@ -255,6 +276,7 @@ class DewateredAudit(Poe2Model):
     dps_inflation_pct: float = 0.0
     ehp_inflation_pct: float = 0.0
     stripped_flags: list[StrippedPobFlag] = Field(default_factory=list)
+    unparsed_modifiers: list[UnparsedModifier] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     bottlenecks: list[str] = Field(default_factory=list)
     hc_rip_risks: list[HcRipRisk] = Field(default_factory=list)

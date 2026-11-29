@@ -1,5 +1,7 @@
 # Headless Path of Building 2 (`PoB2`) Workflows
 
+For converted characters, read `skill_groups` alongside the saved and calculated groups. When the player names their damage skill, reload the same source with `poe2_pob_load(skill_group=<matching index>)` and audit that slot. Ask which group they use when the choice is ambiguous. An equipment plan with unresolved slots needs a character page or native PoB export before estimating upgrades.
+
 `poe2brain` embeds a persistent cross-platform `LuaJIT` + `PathOfBuilding-PoE2` (`tree 0_5`, `v0.23.1`) JSON-RPC bridge (`~/.cache/poe2brain/pob2`, provisioned by `uv run poe2 bootstrap pob2`). All DPS, EHP, Spirit, resistance, passive node, and item swap numbers come from real PoB2 `CalcOffence.lua` / `CalcDefence.lua` execution — never estimate DPS by hand.
 
 ## 1. Runtime & Multi-Slot Session Hygiene
@@ -54,7 +56,7 @@ Public build guides and user-exported PoBs routinely inflate `FullDPS` by **2x�
 
 After dewatering, verify these six PoE2 failure modes before chasing raw DPS:
 1. **Spirit Reservation (`spirit_unreserved >= 0`)**: Check `spirit_reserved` vs `spirit_total` on **both Weapon Sets**. Upgrading a Sceptre, Body Armour, Shield, Focus, or Amulet that drops `+Spirit` will silently disable Heralds, Cast-on-X Meta-Gems, or Minions!
-2. **Elemental & Chaos Resistances**: `fire_resist`, `cold_resist`, `lightning_resist >= 75%` (accounting for campaign Act penalties). On non-CI builds, low `chaos_resist` exposes ES to **`2x` Chaos hit damage** AND Life to **Poison bypass**.
+2. **Elemental & Chaos Resistances**: At every leveling checkpoint, compare the current elemental resistances with their `missing_fire_resist`, `missing_cold_resist`, and `missing_lightning_resist` gaps from PoB2. Use the character’s actual Act penalty and equipped caps when known. On non-CI builds, low `chaos_resist` exposes ES to **`2x` Chaos hit damage** AND Life to **Poison bypass**.
 3. **Bleed & Poison vs Energy Shield**: If `energy_shield > life` and `CI` is **not** allocated, verify Anti-Bleed / Anti-Poison Belt Charms (`Charm 1..3`) or regeneration on Life.
 4. **Attribute & Level Requirements**: Especially when running **`Giant's Blood`** (`3x` martial weapon Str/Dex/Int requirements) or high-level Skill/Support gems (`Level 20` uncut skill gems require ~`157–205` primary attribute).
 5. **Passive Block Cap (`50%` Base)**: Flag wasted passive tree points if raw passive block investment overcaps `50%` without `+% to maximum Block chance`.

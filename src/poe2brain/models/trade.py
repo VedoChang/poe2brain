@@ -2,6 +2,8 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from pydantic import Field, model_validator
 
 from poe2brain.config import DEFAULT_LEAGUE
@@ -68,6 +70,7 @@ class PriceDistribution(Poe2Model):
 
 
 class PriceCheckResult(Poe2Model):
+    valued_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     league: str = DEFAULT_LEAGUE
     query_id: str | None = None
     trade_url: str | None = None
