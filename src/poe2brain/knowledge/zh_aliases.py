@@ -29,6 +29,7 @@ _REPORT_NAME_FIELDS = {
             "main_skill",
             "source_main_skill",
             "alternate_main_skill",
+            "skill_name",
             "active_skill",
             "active_skill_name",
             "active_skill_label",
@@ -824,6 +825,12 @@ def format_audit_zh(audit: dict[str, Any]) -> str:
             lines.append(_AUDIT_BOTTLENECK_BY_CODE[code])
     if "low_player_iir" in w_codes or "negative_player_iir" in w_codes:
         lines.append(f"当前装备物品稀有度 {stats['item_rarity_pct']:+.0f}%，请结合刷图目标判断。")
+    if "unselected_quest_rewards" in w_codes and audit.get("unselected_quest_rewards"):
+        q_cnt = len(audit["unselected_quest_rewards"])
+        lines.append(
+            f"导出档中有 {q_cnt} 项剧情永久奖励未勾选（如多选抗性/属性石柱），"
+            "面板三抗或属性可能比游戏内偏低。"
+        )
     if audit["stripped_flags"]:
         flags = audit["stripped_flags"]
         lines.append(f"复核时调整了 {len(flags)} 项战斗条件或配置。")

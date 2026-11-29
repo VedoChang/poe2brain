@@ -39,11 +39,13 @@ from poe2brain.models.builds import (
     ItemUpgradeDiff,
     MegalomaniacCombo,
     MegalomaniacSearchReport,
+    QuestRewardStatus,
     RadiusJewelCandidate,
     RadiusJewelRankingReport,
     RuneOptimizationReport,
     RuneSocketRecommendation,
     SkillGroupDiff,
+    SkillWeaponSetBinding,
     SlotStatWeights,
     StatWeightEntry,
     StrippedPobFlag,
@@ -2095,6 +2097,49 @@ class BuildService:
 
         warnings: list[str] = list(sust_stats.import_warnings)
         warning_codes: list[str] = []
+        skill_weapon_sets: list[SkillWeaponSetBinding] = []
+        for sg in (skills_info.get("socketGroups") or []):
+            if not sg.get("enabled", True):
+                continue
+            active_nm = sg.get("mainActiveSkillName")
+            if not active_nm:
+                gems_raw = sg.get("gems") or []
+                active_nm = next(
+                    (
+                        g.get("name")
+                        for g in gems_raw
+                        if g.get("enabled", True) and not g.get("isSupport")
+                    ),
+                    None,
+                )
+            if active_nm:
+                ws_lbl = sg.get("weaponSet")
+                skill_weapon_sets.append(
+                    SkillWeaponSetBinding(
+                        group_index=int(sg.get("index") or 0),
+                        skill_name=str(active_nm),
+                        weapon_set=ws_lbl if ws_lbl in ("Set 1", "Set 2", "Both") else "Both",
+                        weapon_set_locked=bool(sg.get("weaponSetLocked")),
+                        slot=sg.get("slot") or None,
+                        source_item_name=sg.get("sourceItemName") or None,
+                        include_in_full_dps=bool(sg.get("includeInFullDPS")),
+                    )
+                )
+
+        unselected_quests = [
+            QuestRewardStatus.model_validate(q)
+            for q in (res.get("unselectedQuestRewards") or [])
+        ]
+        if sust_stats.level >= 65 and unselected_quests:
+            warning_codes.append("unselected_quest_rewards")
+            quest_labels = [f"{q.act}: {q.area}" for q in unselected_quests[:4]]
+            more = f" (+{len(unselected_quests) - 4} more)" if len(unselected_quests) > 4 else ""
+            warnings.append(
+                f"{len(unselected_quests)} permanent campaign quest reward(s) are unselected "
+                f"in this export ({', '.join(quest_labels)}{more}) — exported resistances, "
+                "attributes, or Spirit may be lower than in-game."
+            )
+
         unknown_resists = unverified_item_resistances(res.get("unparsedModifiers") or [])
         if unknown_resists:
             warning_codes.append("unverified_item_resistances")
@@ -2357,6 +2402,8 @@ class BuildService:
             ehp_inflation_pct=round(total_ehp_inf, 2),
             stripped_flags=stripped,
             unparsed_modifiers=res.get("unparsedModifiers") or [],
+            skill_weapon_sets=skill_weapon_sets,
+            unselected_quest_rewards=unselected_quests,
             warnings=warnings,
             warning_codes=list(dict.fromkeys(warning_codes)),
             bottlenecks=[] if needs_skill_confirmation else bottlenecks[:6],

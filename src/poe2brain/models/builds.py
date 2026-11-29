@@ -270,6 +270,27 @@ class UnparsedModifier(Poe2Model):
     line: str
 
 
+class SkillWeaponSetBinding(Poe2Model):
+    group_index: int
+    skill_name: str
+    weapon_set: Literal["Set 1", "Set 2", "Both"] = "Both"
+    weapon_set_locked: bool = False
+    slot: str | None = None
+    source_item_name: str | None = None
+    include_in_full_dps: bool = False
+
+
+class QuestRewardStatus(Poe2Model):
+    key: str
+    act: str
+    area: str
+    source: str
+    kind: Literal["fixed", "choice"]
+    selected: bool = False
+    reward: str | None = None
+    options: list[str] = Field(default_factory=list)
+
+
 class DewateredAudit(Poe2Model):
     slot_name: str = "main"
     configured_boss: str | None = None
@@ -280,6 +301,8 @@ class DewateredAudit(Poe2Model):
     ehp_inflation_pct: float = 0.0
     stripped_flags: list[StrippedPobFlag] = Field(default_factory=list)
     unparsed_modifiers: list[UnparsedModifier] = Field(default_factory=list)
+    skill_weapon_sets: list[SkillWeaponSetBinding] = Field(default_factory=list)
+    unselected_quest_rewards: list[QuestRewardStatus] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     warning_codes: list[str] = Field(default_factory=list)
     bottlenecks: list[str] = Field(default_factory=list)

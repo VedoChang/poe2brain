@@ -1022,11 +1022,18 @@ local function extractSkillsInfo()
 				activeName = ae.grantedEffect.name
 			end
 		end
+		local wsLabel = build.skillsTab:GetSocketGroupWeaponSetLabel(group)
+		local wsLocked = build.skillsTab:IsSocketGroupWeaponSetLocked(group) == true
 		groups[#groups + 1] = {
 			index = idx,
 			label = group.label or "",
 			slot = group.slot or dkjson.null,
+			sourceItemName = (group.sourceItem and group.sourceItem.name) or dkjson.null,
 			enabled = group.enabled ~= false,
+			weaponSet = wsLabel,
+			weaponSet1 = group.set1 ~= false,
+			weaponSet2 = group.set2 ~= false,
+			weaponSetLocked = wsLocked,
 			includeInFullDPS = group.includeInFullDPS == true,
 			isMainSkill = (build.mainSocketGroup == idx),
 			mainActiveSkillIndex = group.mainActiveSkill or 1,
@@ -1167,6 +1174,57 @@ local function setActiveCustomModsText(txt)
 	end
 end
 
+local function extractQuestRewardsInfo()
+	local quests = {}
+	local unselected = {}
+	local questList = (build and build.data and build.data.questRewards) or (data and data.questRewards) or {}
+	local cfgInput = (build and build.configTab and build.configTab.input) or {}
+	for _, q in ipairs(questList) do
+		if q.useConfig ~= false and (q.Stat or q.Options) then
+			local key = "quest" .. tostring(q.Description or "") .. tostring(q.Area or "") .. tostring(q.Info or "")
+			local curVal = cfgInput[key]
+			if q.Stat then
+				local active = (curVal ~= false)
+				local row = {
+					key = key,
+					act = q.Description or "",
+					area = q.Area or "",
+					source = q.Info or "",
+					kind = "fixed",
+					selected = active,
+					reward = q.Stat,
+					options = {},
+				}
+				quests[#quests + 1] = row
+				if not active then
+					unselected[#unselected + 1] = row
+				end
+			elseif q.Options then
+				local chosen = (type(curVal) == "string" and curVal ~= "" and curVal ~= "None") and curVal or nil
+				local opts = {}
+				for i, opt in ipairs(q.Options) do
+					opts[i] = opt
+				end
+				local row = {
+					key = key,
+					act = q.Description or "",
+					area = q.Area or "",
+					source = q.Info or "",
+					kind = "choice",
+					selected = chosen ~= nil,
+					reward = chosen or dkjson.null,
+					options = opts,
+				}
+				quests[#quests + 1] = row
+				if not chosen then
+					unselected[#unselected + 1] = row
+				end
+			end
+		end
+	end
+	return quests, unselected
+end
+
 local function extractConfigInfo()
 	local input = {}
 	for k, v in pairs(build.configTab.input or {}) do
@@ -1174,9 +1232,12 @@ local function extractConfigInfo()
 			input[k] = v
 		end
 	end
+	local quests, unselected = extractQuestRewardsInfo()
 	return {
 		input = jsonObj(input),
 		customMods = getActiveCustomModsText(),
+		questRewards = quests,
+		unselectedQuestRewards = unselected,
 	}
 end
 
@@ -3251,6 +3312,8 @@ methods.audit_build = function(params)
 	local totalDpsInflationPct = sustDps > 0 and ((rawEffDps - sustDps) / sustDps * 100.0) or 0.0
 	local totalEhpInflationPct = sustEhp > 0 and ((rawEhp - sustEhp) / sustEhp * 100.0) or 0.0
 
+	local _, unselectedQuestRewards = extractQuestRewardsInfo()
+
 	return {
 		slot = slotName,
 		applied = applyDewater,
@@ -3258,6 +3321,7 @@ methods.audit_build = function(params)
 		skills = extractSkillsInfo(),
 		tree = extractTreeInfo(),
 		items = extractItemsInfo(false),
+		unselectedQuestRewards = unselectedQuestRewards,
 		rawStats = rawStats,
 		configuredBoss = origInput.enemyIsBoss or "None",
 		auditedBoss = auditResult.boss,

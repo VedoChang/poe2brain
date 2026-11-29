@@ -1,24 +1,27 @@
 # Windows 国内安装与 AI 客户端接入
 
+> **纯游戏玩家先看这两句：**
+> 1. `poe2brain` 是装在电脑里、给 AI 客户端（如 Cherry Studio / Trae）调用的插件，**不是独立带窗口的软件**；安装脚本会**自动下载免界面的 PoB2 算伤引擎**，不需要你自己提前装好 PoB2。
+> 2. 下面所有灰底命令都是在 **Windows 开始菜单搜 `PowerShell` 打开的黑/蓝底窗口**里粘贴回车，**不要**贴进 AI 的聊天输入框里。
+
 按步骤在 PowerShell 安装工具，再接入 Cherry Studio 或 Trae。国内站也提供[从安装到第一次提问的分步指南](https://cn.poe2brain.clifan.com/windows.html)。
 
 ---
 
-## 一、Windows 一行命令免代理安装（自动走阿里 / 南京大学镜像）
+## 一、Windows 一行命令免代理安装（自动走 GitCode / 阿里 / 南京大学镜像）
 
-打开 Windows **PowerShell**，复制下面任意一种方式运行：
+从开始菜单打开 Windows **PowerShell**，复制下面这行粘贴回车（先存临时文件再以 UTF-8 执行，彻底避开旧版中文 PowerShell 吞引号报错）：
 
-### 方式 1：已下载仓库到本地后运行（最稳）
+```powershell
+$p="$env:TEMP\install_cn.ps1"; irm 'https://cn.poe2brain.clifan.com/install_cn.ps1' -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
+```
+
+### 如果已手动下载仓库到本地
 ```powershell
 cd C:\dev\poe2brain
 powershell -ExecutionPolicy ByPass -File .\scripts\install_cn.ps1
 ```
-
-### 方式 2：从国内站运行安装脚本
-```powershell
-irm https://cn.poe2brain.clifan.com/install_cn.ps1 | iex
-```
-新安装先通过 ghfast 镜像克隆 GitHub 主仓，再试 GitHub 直连。没有 Git 或克隆失败时，脚本会下载主仓的源码 ZIP。已有安装会继续使用原目录。也可以直接打开[国内网页版](https://cn.poe2brain.clifan.com/)。
+新安装优先走国内 **GitCode 镜像**拉取仓库，失败自动兜底 `ghfast` 与 ZIP 包。已有安装会继续使用原目录。
 
 脚本会自动完成以下 5 件事：
 1. 写入国内镜像配置（**南京大学** `python-build-standalone` 镜像 + **阿里云** PyPI 镜像，失败自动切清华源）。
@@ -48,7 +51,8 @@ poe2brain 免费，PoB2 在本机计算。聊天调用的模型 API 按服务商
    ```powershell
    uv run poe2 setup-mcp --client cherry --profile core --copy
    ```
-3. 打开 **Cherry Studio → 设置 → MCP 服务器 → 添加服务器 → 从 JSON 导入**，按 `Ctrl+V` 粘贴并保存打开开关即可开问！
+3. 打开 **Cherry Studio → 设置 → MCP 服务器 → 添加服务器 → 从 JSON 导入**，按 `Ctrl+V` 粘贴并保存打开开关。
+4. **最关键一步（防止 AI 瞎编不调工具）：** 回到 Cherry Studio 聊天界面，**点亮输入框下方的「MCP 工具 / 小锤子」图标并勾选 `poe2brain`**，再开始提问！
 
 ### 路线 B · Trae 国内版
 

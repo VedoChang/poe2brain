@@ -943,6 +943,14 @@ def test_audit_tracks_saved_skill_and_spirit_on_each_weapon_set(
     chinese = format_audit_zh(audit.model_dump())
     assert "武器组 1 精魂总量 100，保留 121，剩余 -21" in chinese
     assert "武器组 2 精魂总量 300，保留 121，剩余 +179" in chinese
+    assert {b.skill_name: b.weapon_set for b in audit.skill_weapon_sets}.items() >= {
+        "Spark": "Both",
+        "Archmage": "Both",
+        "Herald of Thunder": "Both",
+    }.items()
+    assert "unselected_quest_rewards" in audit.warning_codes
+    assert any(q.area == "Qimah" for q in audit.unselected_quest_rewards)
+    assert "剧情永久奖励未勾选" in chinese
 
     xml = ET.fromstring(build_service.export_build(slot=slot, fmt="xml"))
     xml.find("Build").set("mainSocketGroup", "2")
