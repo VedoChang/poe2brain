@@ -134,6 +134,8 @@ JsonOpt = Annotated[
 
 BuildLangOpt = Annotated[BuildLanguage, typer.Option("--lang", help="Game name language (en, zh).")]
 
+_CLI_OPEN_BROWSER: bool = False
+
 
 def _emit_json(data: Any) -> None:
     typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
@@ -146,6 +148,7 @@ def _run_cli(
     *,
     lang: BuildLanguage = "en",
 ) -> None:
+    global _CLI_OPEN_BROWSER
     try:
         try:
             if not json_output:
@@ -156,7 +159,9 @@ def _run_cli(
         except typer.Exit:
             raise
         except Exception as exc:
-            err_payload = format_domain_error(exc, lang=lang)
+            err_payload = format_domain_error(
+                exc, lang=lang, open_browser=True if _CLI_OPEN_BROWSER else None
+            )
             if json_output:
                 _emit_json(err_payload)
             else:
@@ -165,7 +170,8 @@ def _run_cli(
                     f"{err_payload['error']}"
                 )
                 if "browser_url" in err_payload:
-                    typer.echo(err_payload["browser_url"], err=True)
+                    suffix = " (opened in browser)" if err_payload.get("browser_opened") else ""
+                    typer.echo(f"{err_payload['browser_url']}{suffix}", err=True)
                 if err_payload.get("hint"):
                     err_console.print(f"[yellow]Hint:[/yellow] {err_payload['hint']}")
             raise typer.Exit(code=1) from None
@@ -178,6 +184,7 @@ def _run_cli(
         else:
             render_fn(result)
     finally:
+        _CLI_OPEN_BROWSER = False
         close_pob_services()
 
 
@@ -262,8 +269,17 @@ def _root_callback(
             help="Show version, attribution, and license notice and exit.",
         ),
     ] = False,
+    open_browser: Annotated[
+        bool,
+        typer.Option(
+            "--open-browser",
+            help="Open the verification URL in the system browser if Cloudflare challenges a call.",
+        ),
+    ] = False,
 ) -> None:
     """Path of Exile 2 intelligence engine for AI agents and power users."""
+    global _CLI_OPEN_BROWSER
+    _CLI_OPEN_BROWSER = open_browser
     if ctx.invoked_subcommand is None:
         _choose_first_realm()
         typer.echo(ctx.get_help())
@@ -1982,6 +1998,81 @@ def auth_status_cmd(json_output: JsonOpt = False) -> None:
     )
 
 
+@auth_app.command("start")
+def auth_start_cmd(
+    redirect_uri: Annotated[
+        str,
+        typer.Option("--redirect-uri", help="Registered OAuth redirect URI."),
+    ] = "http://localhost:45781/callback",
+    state_file: Annotated[
+        Path | None,
+        typer.Option("--state-file", help="Optional pending PKCE state file path."),
+    ] = None,
+    open_browser: Annotated[
+        bool,
+        typer.Option("--open-browser", help="Open the authorize URL in the system browser."),
+    ] = False,
+    json_output: JsonOpt = False,
+) -> None:
+    """Start a non-blocking two-step GGG OAuth 2.1 PKCE login."""
+    from poe2brain.pob.oauth import GggOAuthClient
+
+    def _render(d: dict[str, Any]) -> None:
+        console.print("[bold cyan]GGG OAuth 2.1 pending session started[/bold cyan]")
+        console.print(f"  Authorize URL : {d['authorize_url']}")
+        console.print(f"  State file    : {d['state_path']}")
+        console.print(
+            "  Next step     : poe2 auth complete \"<redirect_url_or_code>\""
+        )
+
+    _run_cli(
+        json_output,
+        lambda: (
+            GggOAuthClient()
+            .start_login(
+                redirect_uri=redirect_uri,
+                state_path=state_file,
+                open_browser=open_browser,
+            )
+            .model_dump(mode="json")
+        ),
+        _render,
+    )
+
+
+@auth_app.command("complete")
+def auth_complete_cmd(
+    callback_url_or_code: Annotated[
+        str,
+        typer.Argument(help="Full redirected callback URL or authorization code."),
+    ],
+    state: Annotated[
+        str | None,
+        typer.Option("--state", help="Optional state value when passing a raw code."),
+    ] = None,
+    state_file: Annotated[
+        Path | None,
+        typer.Option("--state-file", help="Optional pending PKCE state file path."),
+    ] = None,
+    json_output: JsonOpt = False,
+) -> None:
+    """Complete a two-step GGG OAuth 2.1 PKCE login using the callback URL or code."""
+    from poe2brain.pob.oauth import GggOAuthClient
+
+    _run_cli(
+        json_output,
+        lambda: (
+            GggOAuthClient()
+            .complete_login(callback_url_or_code, state=state, state_path=state_file)
+            .model_dump(mode="json")
+        ),
+        lambda d: console.print(
+            f"[bold green]GGG OAuth authenticated[/bold green] "
+            f"(client={d['client_id']}, scopes={', '.join(d.get('scopes', []))})"
+        ),
+    )
+
+
 @auth_app.command("logout")
 def auth_logout_cmd(json_output: JsonOpt = False) -> None:
     """Delete locally stored GGG OAuth 2.1 tokens."""
@@ -1991,6 +2082,27 @@ def auth_logout_cmd(json_output: JsonOpt = False) -> None:
         json_output,
         lambda: GggOAuthClient().logout(),
         lambda d: console.print(f"Logged out (removed token file: {d['had_saved_token']})."),
+    )
+
+
+@auth_app.command("exchange")
+def auth_exchange_cmd(
+    realm: Annotated[str, typer.Option("--realm", help="PoE realm (poe2 or pc).")] = "poe2",
+    cursor_id: Annotated[
+        str | None, typer.Option("--cursor", help="Optional hourly change cursor ID.")
+    ] = None,
+    json_output: JsonOpt = False,
+) -> None:
+    """Fetch official GGG hourly Currency Exchange digest (requires service:cxapi scope)."""
+    from poe2brain.pob.oauth import GggOAuthClient
+
+    _run_cli(
+        json_output,
+        lambda: GggOAuthClient().fetch_currency_exchange(realm=realm, cursor_id=cursor_id),
+        lambda d: console.print(
+            f"GGG Currency Exchange: {len(d.get('markets', []))} markets "
+            f"(next_change_id={d.get('next_change_id')})"
+        ),
     )
 
 

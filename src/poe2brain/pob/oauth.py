@@ -20,10 +20,10 @@ import json
 import os
 import secrets
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
-import webbrowser
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -44,7 +44,7 @@ from poe2brain.config import (
     get_cache_dir,
     require_international,
 )
-from poe2brain.http import Poe2HttpClient
+from poe2brain.http import Poe2HttpClient, open_browser_handoff
 from poe2brain.models.common import Poe2Model
 
 DEFAULT_OAUTH_SCOPES: tuple[str, ...] = (
@@ -52,6 +52,8 @@ DEFAULT_OAUTH_SCOPES: tuple[str, ...] = (
     "account:leagues",
     "account:characters",
 )
+DEFAULT_RESUMABLE_REDIRECT_URI: str = "http://localhost:45781/callback"
+DEFAULT_PENDING_LOGIN_TTL_SECONDS: float = 900.0
 
 
 class GggOAuthError(RuntimeError):
@@ -66,6 +68,16 @@ class OAuthTokenSet(Poe2Model):
     scope: str = ""
     username: str | None = None
     client_id: str = DEFAULT_GGG_OAUTH_CLIENT_ID
+
+
+class OAuthPendingLogin(Poe2Model):
+    authorize_url: str
+    redirect_uri: str
+    state_path: str
+    client_id: str
+    scopes: list[str] = Field(default_factory=list)
+    expires_at: float
+    browser_opened: bool = False
 
 
 class GggAuthStatus(Poe2Model):
@@ -100,6 +112,40 @@ def get_oauth_client_id() -> str:
 def get_oauth_token_path(cache_dir: Path | None = None) -> Path:
     root = cache_dir if cache_dir is not None else get_cache_dir()
     return root / "oauth_tokens.json"
+
+
+def get_oauth_pending_path(cache_dir: Path | None = None) -> Path:
+    root = cache_dir if cache_dir is not None else get_cache_dir()
+    return root / "oauth_pending.json"
+
+
+def _write_secure_json(path: Path, payload: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".json")
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_name, path)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def _parse_callback_input(raw: str) -> tuple[str | None, str | None, str | None]:
+    cleaned = raw.strip()
+    if not cleaned:
+        raise GggOAuthError("Provide the OAuth callback URL or authorization code.")
+    if "://" in cleaned or cleaned.startswith("?") or "code=" in cleaned or "error=" in cleaned:
+        query = urllib.parse.urlsplit(cleaned).query if "://" in cleaned else cleaned.lstrip("?")
+        qs = urllib.parse.parse_qs(query)
+        error = (qs.get("error_description") or qs.get("error") or [None])[0]
+        code = (qs.get("code") or [None])[0]
+        state = (qs.get("state") or [None])[0]
+        return code, state, error
+    return cleaned, None, None
 
 
 def _pkce_pair() -> tuple[str, str]:
@@ -175,14 +221,108 @@ class GggOAuthClient:
             yield
 
     def _write_tokens(self, tokens: OAuthTokenSet) -> None:
-        tmp = self.token_path.with_suffix(".tmp")
-        tmp.write_text(tokens.model_dump_json(indent=2) + "\n", encoding="utf-8")
-        if os.name != "nt":
-            try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
-        tmp.replace(self.token_path)
+        _write_secure_json(self.token_path, tokens.model_dump_json(indent=2) + "\n")
+
+    def start_login(
+        self,
+        *,
+        redirect_uri: str = DEFAULT_RESUMABLE_REDIRECT_URI,
+        scopes: Sequence[str] = DEFAULT_OAUTH_SCOPES,
+        state_path: Path | None = None,
+        open_browser: bool = False,
+        ttl_seconds: float = DEFAULT_PENDING_LOGIN_TTL_SECONDS,
+    ) -> OAuthPendingLogin:
+        """Start a non-blocking, resumable two-step OAuth 2.1 PKCE login."""
+        require_international("GGG OAuth", CN_IMPORT_HELP)
+        code_verifier, code_challenge = _pkce_pair()
+        state = secrets.token_hex(16)
+        scope_list = list(scopes)
+        expires_at = time.time() + ttl_seconds
+        target_state_path = state_path or self.token_path.with_name("oauth_pending.json")
+        auth_url = _build_authorize_url(
+            client_id=self.client_id,
+            redirect_uri=redirect_uri,
+            scopes=scope_list,
+            state=state,
+            code_challenge=code_challenge,
+        )
+        _write_secure_json(
+            target_state_path,
+            json.dumps(
+                {
+                    "client_id": self.client_id,
+                    "redirect_uri": redirect_uri,
+                    "scopes": scope_list,
+                    "state": state,
+                    "code_verifier": code_verifier,
+                    "expires_at": expires_at,
+                },
+                indent=2,
+            )
+            + "\n",
+        )
+        opened = open_browser_handoff(auth_url) if open_browser else False
+        return OAuthPendingLogin(
+            authorize_url=auth_url,
+            redirect_uri=redirect_uri,
+            state_path=str(target_state_path),
+            client_id=self.client_id,
+            scopes=scope_list,
+            expires_at=expires_at,
+            browser_opened=opened,
+        )
+
+    def complete_login(
+        self,
+        callback_url_or_code: str,
+        *,
+        state: str | None = None,
+        state_path: Path | None = None,
+    ) -> GggAuthStatus:
+        """Complete a resumable PKCE login from the redirected URL or authorization code."""
+        require_international("GGG OAuth", CN_IMPORT_HELP)
+        target_state_path = state_path or self.token_path.with_name("oauth_pending.json")
+        if not target_state_path.is_file():
+            raise GggOAuthError(
+                f"No pending GGG OAuth state found at {target_state_path}. "
+                "Run 'poe2 auth start' first."
+            )
+        try:
+            pending = json.loads(target_state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise GggOAuthError(f"Unreadable pending GGG OAuth state: {exc}") from exc
+
+        if time.time() > float(pending.get("expires_at") or 0):
+            target_state_path.unlink(missing_ok=True)
+            raise GggOAuthError("Pending GGG OAuth session expired. Run 'poe2 auth start' again.")
+
+        code, parsed_state, error = _parse_callback_input(callback_url_or_code)
+        if error:
+            target_state_path.unlink(missing_ok=True)
+            raise GggOAuthError(f"GGG OAuth authorization denied: {error}")
+        if not code:
+            raise GggOAuthError("Callback input did not include an OAuth authorization code.")
+
+        provided_state = state if state is not None else parsed_state
+        expected_state = str(pending.get("state") or "")
+        if provided_state is not None and provided_state != expected_state:
+            raise GggOAuthError("GGG OAuth state mismatch; aborting token exchange.")
+
+        client_id = str(pending.get("client_id") or self.client_id)
+        scopes = pending.get("scopes") or list(DEFAULT_OAUTH_SCOPES)
+        tokens = self._exchange_token(
+            {
+                "client_id": client_id,
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": str(pending["redirect_uri"]),
+                "scope": " ".join(scopes),
+                "code_verifier": str(pending["code_verifier"]),
+            }
+        )
+        self.save_tokens(tokens)
+        target_state_path.unlink(missing_ok=True)
+        return self.status()
 
     def logout(self) -> dict[str, Any]:
         with self._token_lock():
@@ -241,12 +381,18 @@ class GggOAuthClient:
         done_event = threading.Event()
 
         class _CallbackHandler(BaseHTTPRequestHandler):
+            timeout = 5.0
+
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return
 
             def do_GET(self) -> None:  # noqa: N802
                 parsed = urllib.parse.urlparse(self.path)
                 qs = urllib.parse.parse_qs(parsed.query)
+                state = qs.get("state", [""])[0]
+                if state != expected_state:
+                    self._send_html(400, "<p>Invalid or mismatched OAuth state.</p>")
+                    return
                 if "error" in qs:
                     err_desc = qs.get("error_description", qs["error"])[0]
                     result_box["error"] = err_desc
@@ -260,7 +406,6 @@ class GggOAuthClient:
                     return
 
                 code = qs.get("code", [""])[0]
-                state = qs.get("state", [""])[0]
                 if not code:
                     self._send_html(400, "<p>Missing authorization code.</p>")
                     return
@@ -298,7 +443,7 @@ class GggOAuthClient:
             sys.stderr.write(f"[poe2brain] Opening GGG OAuth 2.1 login: {auth_url}\n")
             sys.stderr.flush()
             if open_browser:
-                webbrowser.open(auth_url)
+                open_browser_handoff(auth_url)
 
             if not done_event.wait(timeout=timeout):
                 raise GggOAuthError(
@@ -341,6 +486,7 @@ class GggOAuthClient:
         if not access:
             raise GggOAuthError("GGG OAuth token response missing access_token.")
         expires_in = float(data.get("expires_in") or 3600)
+        resolved_client_id = str(form_data.get("client_id") or self.client_id)
         return OAuthTokenSet(
             access_token=access,
             refresh_token=data.get("refresh_token"),
@@ -348,7 +494,7 @@ class GggOAuthClient:
             expires_at=time.time() + expires_in,
             scope=str(data.get("scope") or form_data.get("scope") or ""),
             username=data.get("username"),
-            client_id=self.client_id,
+            client_id=resolved_client_id,
         )
 
     def ensure_valid_token(self, *, force_refresh_token: str | None = None) -> OAuthTokenSet:
@@ -366,13 +512,16 @@ class GggOAuthClient:
                 raise GggOAuthError(
                     "No GGG OAuth refresh_token is available. Run 'poe2 auth login' again."
                 )
+            effective_client_id = tok.client_id or self.client_id
             refreshed = self._exchange_token(
                 {
-                    "client_id": tok.client_id or self.client_id,
+                    "client_id": effective_client_id,
                     "grant_type": "refresh_token",
                     "refresh_token": tok.refresh_token,
                 }
             )
+            if not refreshed.client_id:
+                refreshed.client_id = effective_client_id
             if not refreshed.refresh_token:
                 refreshed.refresh_token = tok.refresh_token
             if not refreshed.username:
@@ -434,3 +583,15 @@ class GggOAuthClient:
         encoded_name = urllib.parse.quote(character_name, safe="")
         payload = self._api_get_json(f"/character{suffix}/{encoded_name}")
         return json.dumps(payload, ensure_ascii=False)
+
+    def fetch_currency_exchange(
+        self, *, realm: str = "poe2", cursor_id: int | str | None = None
+    ) -> dict[str, Any]:
+        """Fetch official hourly Currency Exchange digest (`service:cxapi`)."""
+        parts = ["/currency-exchange"]
+        if realm and realm != "pc":
+            parts.append(urllib.parse.quote(realm, safe=""))
+        if cursor_id is not None:
+            parts.append(urllib.parse.quote(str(cursor_id), safe=""))
+        payload = self._api_get_json("/".join(parts))
+        return payload if isinstance(payload, dict) else {"markets": []}

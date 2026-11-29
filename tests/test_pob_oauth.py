@@ -188,3 +188,99 @@ def test_cli_imports_account_gear_and_preserves_slot_on_native_failure(
         )
         assert not svc.inspect_build("account")["items"]
         assert svc.undo("account") == summary["stats"]
+
+
+def test_resumable_pkce_flow_permissions_client_id_refresh_and_cxapi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import urllib.parse
+
+    monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("POE2BRAIN_REALM", "international")
+    tok_path = tmp_path / "oauth_tokens.json"
+    state_path = tmp_path / "oauth_pending.json"
+    oauth = GggOAuthClient(client_id="custom-app-id", token_path=tok_path)
+
+    pending = oauth.start_login(
+        redirect_uri="http://localhost:45781/callback",
+        scopes=("account:profile", "service:cxapi"),
+        state_path=state_path,
+    )
+    assert state_path.is_file()
+    if os.name != "nt":
+        assert (state_path.stat().st_mode & 0o777) == 0o600
+    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(pending.authorize_url).query)
+    expected_state = qs["state"][0]
+
+    with pytest.raises(GggOAuthError, match="state mismatch"):
+        oauth.complete_login(
+            "http://localhost:45781/callback?code=auth123&state=wrong",
+            state_path=state_path,
+        )
+    assert state_path.is_file()
+
+    captured_forms: list[dict[str, str]] = []
+
+    def token_and_cxapi(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth/token":
+            form = dict(urllib.parse.parse_qsl(request.content.decode("utf-8")))
+            captured_forms.append(form)
+            idx = len(captured_forms)
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": f"tok-{idx}",
+                    "refresh_token": f"ref-{idx}",
+                    "expires_in": 3600,
+                    "scope": "account:profile service:cxapi",
+                    "username": "Exile#0001",
+                },
+            )
+        assert request.url.path == "/currency-exchange/poe2/1732900000"
+        assert request.headers["Authorization"] == "Bearer tok-2"
+        return httpx.Response(
+            200,
+            json={
+                "next_change_id": 1732903600,
+                "markets": [{"league": "Forbidden Rites", "market_id": "chaos|exalted"}],
+            },
+        )
+
+    monkeypatch.setattr(
+        httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(token_and_cxapi))
+    )
+    st = oauth.complete_login(
+        f"http://localhost:45781/callback?code=auth123&state={expected_state}",
+        state_path=state_path,
+    )
+    assert st.authenticated is True
+    assert st.client_id == "custom-app-id"
+    assert not state_path.exists()
+    if os.name != "nt":
+        assert (tok_path.stat().st_mode & 0o777) == 0o600
+
+    # Refresh with a different default GggOAuthClient preserves saved tok.client_id!
+    expired = oauth.load_tokens()
+    assert expired is not None
+    expired.expires_at = 0.0
+    oauth.save_tokens(expired)
+
+    default_client = GggOAuthClient(client_id="default-id", token_path=tok_path)
+    digest = default_client.fetch_currency_exchange(realm="poe2", cursor_id=1732900000)
+    assert digest["next_change_id"] == 1732903600
+    assert captured_forms[1]["client_id"] == "custom-app-id"
+    refreshed = default_client.load_tokens()
+    assert refreshed is not None and refreshed.client_id == "custom-app-id"
+
+    # CLI auth start -> complete roundtrip
+    runner = CliRunner()
+    start_res = runner.invoke(app, ["auth", "start", "--json"])
+    assert start_res.exit_code == 0, start_res.output
+    start_json = json.loads(start_res.stdout)
+    auth_qs = urllib.parse.urlsplit(start_json["authorize_url"]).query
+    cli_state = urllib.parse.parse_qs(auth_qs)["state"][0]
+    cb_url = f"http://localhost:45781/callback?code=cli789&state={cli_state}"
+    comp_res = runner.invoke(app, ["auth", "complete", cb_url, "--json"])
+    assert comp_res.exit_code == 0, comp_res.output
+    assert json.loads(comp_res.stdout)["authenticated"] is True

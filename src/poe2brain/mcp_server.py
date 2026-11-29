@@ -70,7 +70,11 @@ from poe2brain.filters import (
 from poe2brain.filters.preview import resolve_filter_install_dir
 from poe2brain.filters.soundpacks import SCALE_INTERVALS
 from poe2brain.filters.themes import parse_look_intent
-from poe2brain.http import BrowserVerificationRequired
+from poe2brain.http import (
+    BrowserVerificationRequired,
+    open_browser_handoff,
+    should_auto_open_browser,
+)
 from poe2brain.knowledge import KnowledgeService, MetaService, build_waystone_regex_plan
 from poe2brain.knowledge.zh_aliases import (
     BuildLanguage,
@@ -495,15 +499,20 @@ def resolve_live_crafting_prices(
     return None, "fallback_reference_0.5.5"
 
 
-def format_domain_error(exc: Exception, *, lang: BuildLanguage = "en") -> dict[str, Any]:
+def format_domain_error(
+    exc: Exception, *, lang: BuildLanguage = "en", open_browser: bool | None = None
+) -> dict[str, Any]:
     if isinstance(exc, BrowserVerificationRequired):
-        return {
+        payload: dict[str, Any] = {
             "ok": False,
             "error_type": "BrowserVerificationRequired",
             "error": str(exc),
             "browser_url": exc.browser_url,
             "hint": exc.hint_zh if lang == "zh" else exc.hint,
         }
+        if should_auto_open_browser(open_browser):
+            payload["browser_opened"] = open_browser_handoff(exc.browser_url)
+        return payload
     if isinstance(exc, RealmUnavailableError):
         return {
             "ok": False, "game_realm": "cn", "error_type": "RealmUnavailableError",
@@ -572,13 +581,16 @@ def format_domain_error(exc: Exception, *, lang: BuildLanguage = "en") -> dict[s
 
 
 def _safe_tool_call(
-    fn: Callable[[], dict[str, Any]], *, lang: BuildLanguage = "en"
+    fn: Callable[[], dict[str, Any]],
+    *,
+    lang: BuildLanguage = "en",
+    open_browser: bool | None = None,
 ) -> dict[str, Any]:
     try:
         result = fn()
         return chinese_build_report(result) if lang == "zh" else result
     except Exception as exc:
-        return format_domain_error(exc, lang=lang)
+        return format_domain_error(exc, lang=lang, open_browser=open_browser)
 
 
 def collect_engine_status() -> EngineStatus:
@@ -1250,6 +1262,7 @@ def poe2_pob_load(
     level: int | None = None,
     lang: BuildLanguage = "en",
     skill_group: int | None = None,
+    open_browser: bool = False,
 ) -> dict[str, Any]:
     """Load a PoB code, converted 国服 page, share URL, XML or .build.
 
@@ -1264,7 +1277,7 @@ def poe2_pob_load(
         out["slot"] = slot
         return out
 
-    return _safe_tool_call(_run, lang=lang)
+    return _safe_tool_call(_run, lang=lang, open_browser=open_browser or None)
 
 
 @_mcp_tool
@@ -1287,6 +1300,7 @@ def poe2_pob_audit(
     slot: str = "main",
     apply_dewater: bool = False,
     lang: BuildLanguage = "en",
+    open_browser: bool = False,
 ) -> dict[str, Any]:
     """Dewatering audit: strip PoB-warrior config inflation vs sustainable Pinnacle stats."""
 
@@ -1302,7 +1316,7 @@ def poe2_pob_audit(
             save_pob_slot_snapshot(svc, slot)
         return audit.model_dump(mode="json")
 
-    return _safe_tool_call(_run, lang=lang)
+    return _safe_tool_call(_run, lang=lang, open_browser=open_browser or None)
 
 
 @_mcp_tool
@@ -1801,8 +1815,22 @@ def execute_pob_import_character(
     realm: str = "poe2",
     slot: str = "main",
     list_only: bool = False,
+    oauth_action: Literal["status", "start", "complete"] | None = None,
+    oauth_callback: str | None = None,
+    open_browser: bool = False,
 ) -> dict[str, Any]:
     from poe2brain.pob.oauth import GggOAuthClient
+
+    if oauth_action is not None:
+        oauth = GggOAuthClient()
+        if oauth_action == "status":
+            return oauth.status().model_dump(mode="json")
+        if oauth_action == "start":
+            return oauth.start_login(open_browser=open_browser).model_dump(mode="json")
+        if oauth_action == "complete":
+            if not oauth_callback:
+                raise ValueError("Provide oauth_callback URL or code when oauth_action='complete'.")
+            return oauth.complete_login(oauth_callback).model_dump(mode="json")
 
     if get_game_realm() == GameRealm.CN:
         from poe2brain.pob.cn import cn_export_name
@@ -1871,6 +1899,9 @@ def poe2_pob_import_character(
     slot: str = "main",
     list_only: bool = False,
     lang: BuildLanguage = "en",
+    oauth_action: Literal["status", "start", "complete"] | None = None,
+    oauth_callback: str | None = None,
+    open_browser: bool = False,
 ) -> dict[str, Any]:
     """Import a converted 国服 character page, PoB Code, or GGG account character."""
     return _safe_tool_call(
@@ -1879,8 +1910,12 @@ def poe2_pob_import_character(
             realm=realm,
             slot=slot,
             list_only=list_only,
+            oauth_action=oauth_action,
+            oauth_callback=oauth_callback,
+            open_browser=open_browser,
         ),
         lang=lang,
+        open_browser=open_browser or None,
     )
 
 
@@ -2189,6 +2224,7 @@ def poe2_scan_arbitrage(
     limit: int = 25,
     league: str = DEFAULT_LEAGUE,
     force_refresh: bool = False,
+    open_browser: bool = False,
 ) -> dict[str, Any]:
     """Scan PoE2 0.5.5 arbitrage plays or build a Gold ladder (unified budget '500'/'5d' + gold)."""
     return _safe_tool_call(
@@ -2207,7 +2243,8 @@ def poe2_scan_arbitrage(
             limit=limit,
             league=league,
             force_refresh=force_refresh,
-        )
+        ),
+        open_browser=open_browser or None,
     )
 
 
@@ -2230,6 +2267,7 @@ def poe2_price_check(
     securable_only: bool = True,
     league: str = DEFAULT_LEAGUE,
     roll_tolerance: float = 0.9,
+    open_browser: bool = False,
 ) -> dict[str, Any]:
     """Price-check a PoE2 item across live exchange and trade2 listings with fixer warnings."""
 
@@ -2243,7 +2281,7 @@ def poe2_price_check(
         )
         return res.model_dump(mode="json")
 
-    return _safe_tool_call(_run)
+    return _safe_tool_call(_run, open_browser=open_browser or None)
 
 
 @_mcp_tool
@@ -2260,6 +2298,7 @@ def poe2_find_upgrades(
     no_pob: bool = False,
     normalize_craft_topoff: bool = True,
     stat_filters: list[str] | None = None,
+    open_browser: bool = False,
 ) -> dict[str, Any]:
     """Find live trade2 slot upgrades and rank via headless PoB2 GetMiscCalculator()."""
     return _safe_tool_call(
@@ -2276,7 +2315,8 @@ def poe2_find_upgrades(
             normalize_craft_topoff=normalize_craft_topoff,
             limit=limit,
             league=league,
-        )
+        ),
+        open_browser=open_browser or None,
     )
 
 
@@ -2288,6 +2328,7 @@ def poe2_plan_upgrades(
     slot: str = "main",
     objective: BudgetObjective = "dps",
     league: str = DEFAULT_LEAGUE,
+    open_browser: bool = False,
 ) -> dict[str, Any]:
     """Plan gear in PoB2 per Exalted budget using supplied offers or live international buyouts."""
     return _safe_tool_call(
@@ -2298,7 +2339,8 @@ def poe2_plan_upgrades(
             slot=slot,
             objective=objective,
             league=league,
-        )
+        ),
+        open_browser=open_browser or None,
     )
 
 
@@ -3314,6 +3356,7 @@ def poe2_ninja_character(
     audit: bool = False,
     force_refresh: bool = False,
     lang: BuildLanguage = "en",
+    open_browser: bool = False,
 ) -> dict[str, Any]:
     """Import a live poe.ninja character, probe time-machine timeline, or load/audit in PoB2."""
     return _safe_tool_call(
@@ -3329,6 +3372,7 @@ def poe2_ninja_character(
             force_refresh=force_refresh,
         ),
         lang=lang,
+        open_browser=open_browser or None,
     )
 
 

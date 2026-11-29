@@ -1325,3 +1325,106 @@ def test_price_check_challenge_opens_existing_trade_results() -> None:
         assert error.value.browser_url == "https://www.pathofexile.com/trade2/search/poe2/Standard/result42"
     finally:
         client.close()
+
+
+@pytest.mark.asyncio
+async def test_html_cloudflare_challenge_detected_and_stale_cache_preserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import webbrowser
+
+    from typer.testing import CliRunner
+
+    from poe2brain.cli import app
+    from poe2brain.http import BrowserVerificationRequired, aget_cached_json, get_cached_json
+    from poe2brain.mcp_server import format_domain_error
+
+    html_challenge = (
+        "<!doctype html><html><head><title>Just a moment...</title></head>"
+        '<body><script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1">'
+        "</script></body></html>"
+    )
+    calls = 0
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(200, json={"items": [42]})
+        if calls == 2:
+            return httpx.Response(
+                403,
+                text=html_challenge,
+                headers={"content-type": "text/html; charset=UTF-8", "server": "cloudflare"},
+            )
+        return httpx.Response(
+            429,
+            text="<html><head><title>Just a moment...</title></head></html>",
+            headers={"content-type": "text/html", "cf-ray": "abc123-SEA"},
+        )
+
+    transport = httpx.MockTransport(upstream)
+    client = Poe2HttpClient(
+        sync_transport=transport, async_transport=transport, rate_limiter=GGGRateLimiter()
+    )
+    econ_url = "https://poe.ninja/poe2/api/economy/exchange/current/overview"
+    char_url = "https://poe.ninja/poe2/pob/raw/overview/code"
+    now = 1000.0
+    try:
+        fresh = get_cached_json(
+            econ_url, ttl_seconds=60.0, cache_dir=tmp_path, client=client, now_fn=lambda: now
+        )
+        assert fresh == {"items": [42]}
+        cached_files = list(tmp_path.glob("*.json"))
+        assert len(cached_files) == 1
+
+        # Expired TTL + 403 Cloudflare HTML challenge without cf-mitigated header:
+        # serves stale snapshot AND keeps the cache file on disk instead of unlinking!
+        now = 2000.0
+        stale_sync = get_cached_json(
+            econ_url, ttl_seconds=60.0, cache_dir=tmp_path, client=client, now_fn=lambda: now
+        )
+        assert stale_sync == {"items": [42]}
+        assert cached_files[0].is_file()
+
+        stale_async = await aget_cached_json(
+            econ_url, ttl_seconds=60.0, cache_dir=tmp_path, client=client, now_fn=lambda: now
+        )
+        assert stale_async == {"items": [42]}
+        assert calls == 3
+
+        # Interactive build endpoint challenged with HTML 429 (no cf-mitigated header):
+        # raises BrowserVerificationRequired immediately without 429 retry sleep,
+        # and also preserves stale cache when cached!
+        with pytest.raises(BrowserVerificationRequired) as exc_info:
+            get_cached_json(
+                char_url,
+                ttl_seconds=60.0,
+                cache_dir=tmp_path,
+                client=client,
+                force_refresh=True,
+                now_fn=lambda: now,
+            )
+        assert exc_info.value.browser_url == "https://poe.ninja/poe2/builds"
+        assert calls == 4
+
+        opened_urls: list[str] = []
+        monkeypatch.setattr(webbrowser, "open", lambda target: opened_urls.append(target) or True)
+        payload = format_domain_error(exc_info.value, lang="zh", open_browser=True)
+        assert payload["browser_opened"] is True
+        assert opened_urls == ["https://poe.ninja/poe2/builds"]
+
+        runner = CliRunner()
+        monkeypatch.setattr(
+            "poe2brain.cli.collect_engine_status",
+            lambda: (_ for _ in ()).throw(exc_info.value),
+        )
+        cli_res = runner.invoke(app, ["--open-browser", "status", "--json"])
+        assert cli_res.exit_code == 1
+        assert opened_urls == [
+            "https://poe.ninja/poe2/builds",
+            "https://poe.ninja/poe2/builds",
+        ]
+    finally:
+        client.close()
+        await client.aclose()

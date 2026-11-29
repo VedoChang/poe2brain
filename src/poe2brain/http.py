@@ -12,6 +12,7 @@ import re
 import tempfile
 import threading
 import time
+import webbrowser
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -25,9 +26,17 @@ from poe2brain.config import GGG_TRADE2_WEB_BASE_URL, USER_AGENT, get_http_cache
 
 RATE_LIMIT_SAFETY_BUFFER_SECONDS: float = 1.0
 MAX_QUERY_PARAM_BYTES: int = 4096
+OPEN_BROWSER_ON_CHALLENGE_ENV: str = "POE2BRAIN_OPEN_BROWSER_ON_CHALLENGE"
 
 _LOG = logging.getLogger(__name__)
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9._-]+")
+_CF_HTML_CHALLENGE_MARKERS: tuple[str, ...] = (
+    "/cdn-cgi/challenge-platform/",
+    "cf-chl-bypass",
+    "__cf_chl_",
+    "cf-challenge",
+    'id="challenge-error-text"',
+)
 
 
 class BrowserVerificationRequired(RuntimeError):
@@ -38,10 +47,48 @@ class BrowserVerificationRequired(RuntimeError):
         self.hint_zh = hint_zh or hint
 
 
+def should_auto_open_browser(open_browser: bool | None = None) -> bool:
+    if open_browser is not None:
+        return open_browser
+    return os.environ.get(OPEN_BROWSER_ON_CHALLENGE_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def open_browser_handoff(url: str) -> bool:
+    try:
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
+
+def is_cloudflare_challenge(response: httpx.Response) -> bool:
+    if response.headers.get("cf-mitigated", "").lower() == "challenge":
+        return True
+    if response.status_code not in {403, 429, 503}:
+        return False
+    if "application/json" in response.headers.get("content-type", "").lower():
+        return False
+    body_low = response.text[:16384].lower()
+    if any(marker in body_low for marker in _CF_HTML_CHALLENGE_MARKERS):
+        return True
+    cf_header = bool(
+        response.headers.get("cf-ray")
+        or "cloudflare" in response.headers.get("server", "").lower()
+    )
+    return (cf_header or "cloudflare" in body_low) and (
+        "<title>just a moment" in body_low
+        or "attention required! | cloudflare" in body_low
+    )
+
+
 def check_browser_challenge(
     response: httpx.Response, *, browser_url: str | None = None
 ) -> None:
-    if response.headers.get("cf-mitigated", "").lower() != "challenge":
+    if not is_cloudflare_challenge(response):
         return
 
     request = (response.history[0] if response.history else response).request
@@ -478,7 +525,12 @@ class Poe2HttpClient:
             if is_ggg:
                 self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
             check_browser_challenge(resp, browser_url=browser_url)
-            if retry_on_429 and resp.status_code == 429 and attempt + 1 < attempts:
+            if (
+                retry_on_429
+                and resp.status_code == 429
+                and not is_cloudflare_challenge(resp)
+                and attempt + 1 < attempts
+            ):
                 if not is_ggg:
                     wait_s = max(
                         1.0,
@@ -526,7 +578,12 @@ class Poe2HttpClient:
             if is_ggg:
                 self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
             check_browser_challenge(resp, browser_url=browser_url)
-            if retry_on_429 and resp.status_code == 429 and attempt + 1 < attempts:
+            if (
+                retry_on_429
+                and resp.status_code == 429
+                and not is_cloudflare_challenge(resp)
+                and attempt + 1 < attempts
+            ):
                 if not is_ggg:
                     wait_s = max(
                         1.0,
@@ -562,6 +619,7 @@ class Poe2HttpClient:
         cache_dir: Path | None = None,
         force_refresh: bool = False,
         retry_on_429: bool = True,
+        browser_url: str | None = None,
     ) -> str:
         req_headers = httpx.Headers({"Accept": "text/plain, */*"})
         req_headers.update(headers)
@@ -584,7 +642,7 @@ class Poe2HttpClient:
                     raise
                 if is_ggg:
                     self.rate_limiter.update_from_headers(resp.headers, url=url, bucket=bucket)
-                check_browser_challenge(resp)
+                check_browser_challenge(resp, browser_url=browser_url)
                 if retry_on_429 and resp.status_code == 429 and attempt + 1 < attempts:
                     if not is_ggg:
                         wait_s = compute_rate_limit_delay(
@@ -627,8 +685,16 @@ class Poe2HttpClient:
         json_body: Any,
         params: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
+        browser_url: str | None = None,
     ) -> Any:
-        return self.request_json("POST", url, params=params, json_body=json_body, headers=headers)
+        return self.request_json(
+            "POST",
+            url,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            browser_url=browser_url,
+        )
 
     async def aget_json(
         self,
@@ -649,9 +715,15 @@ class Poe2HttpClient:
         json_body: Any,
         params: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
+        browser_url: str | None = None,
     ) -> Any:
         return await self.arequest_json(
-            "POST", url, params=params, json_body=json_body, headers=headers
+            "POST",
+            url,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            browser_url=browser_url,
         )
 
 
@@ -700,10 +772,13 @@ def _stale_cache_entry(
     if path is None:
         return None
     if isinstance(error, httpx.HTTPStatusError):
-        status = error.response.status_code
-        if status in {401, 403, 404, 407, 410}:
-            path.unlink(missing_ok=True)
-        transient = status in {408, 429} or 500 <= status < 600
+        if is_cloudflare_challenge(error.response):
+            transient = True
+        else:
+            status = error.response.status_code
+            if status in {401, 403, 404, 407, 410}:
+                path.unlink(missing_ok=True)
+            transient = status in {408, 429} or 500 <= status < 600
     else:
         transient = isinstance(
             error, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
@@ -753,6 +828,10 @@ def get_cached_json(
             finally:
                 if owned:
                     http_client.close()
+    except BrowserVerificationRequired:
+        if allow_stale_on_error and existing is not None:
+            return existing[1]
+        raise
     except httpx.HTTPError as exc:
         stale = _stale_cache_entry(cache_path, exc, allow_stale_on_error)
         if stale is not None:
@@ -804,6 +883,10 @@ async def aget_cached_json(
             finally:
                 if owned:
                     await http_client.aclose()
+    except BrowserVerificationRequired:
+        if allow_stale_on_error and existing is not None:
+            return existing[1]
+        raise
     except httpx.HTTPError as exc:
         stale = _stale_cache_entry(cache_path, exc, allow_stale_on_error)
         if stale is not None:
