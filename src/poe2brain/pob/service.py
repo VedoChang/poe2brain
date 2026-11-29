@@ -587,8 +587,9 @@ def _to_build_stats(
         )
     if ambiguous_grants:
         import_warnings.append(
-            f"Ambiguous item/passive-granted skills ({', '.join(ambiguous_grants)}) matched "
-            "multiple sources and kept their exported socket groups."
+            f"Skill(s) {', '.join(ambiguous_grants)} appear on equipped item/passive grants and "
+            "as standalone socket groups — both remain enabled (check for duplicate Spirit "
+            "reservation if you only use the item-granted version)."
         )
 
     payload: dict[str, Any] = {
@@ -2097,6 +2098,8 @@ class BuildService:
 
         warnings: list[str] = list(sust_stats.import_warnings)
         warning_codes: list[str] = []
+        if skills_info.get("ambiguousGrantedSkills"):
+            warning_codes.append("ambiguous_granted_skills")
         skill_weapon_sets: list[SkillWeaponSetBinding] = []
         for sg in (skills_info.get("socketGroups") or []):
             if not sg.get("enabled", True):

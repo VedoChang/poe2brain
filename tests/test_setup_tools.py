@@ -88,6 +88,17 @@ def test_setup_mcp_clients_and_uninstall_roundtrip(tmp_path: Path) -> None:
 
     assert "cherry" in res["clients"]
     assert "poe2brain" in res["clients"]["cherry"]["json"]
+    assert "assistant_prompt_zh" in res["clients"]["cherry"]
+
+    ag_res = setup_mcp_clients(
+        ["antigravity", "windsurf"],
+        profile="core",
+        repo_dir=fake_repo,
+        uv_path="/usr/local/bin/uv",
+        home=fake_home,
+    )
+    assert Path(ag_res["clients"]["antigravity"]["path"]).is_file()
+    assert Path(ag_res["clients"]["windsurf"]["path"]).is_file()
 
     # Idempotent update to full profile + clean uninstall
     setup_mcp_clients(

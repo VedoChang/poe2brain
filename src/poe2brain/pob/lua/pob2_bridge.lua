@@ -655,33 +655,37 @@ local function bindImportedGrantedSkills()
 	for _, group in ipairs(groups) do
 		local gem = group.gemList[1]
 		local effect = gem and data.skills[gem.skillId]
-		if not group.source and gem and grants[gem.nameSpec] and (not gem.skillId or effect and (effect.fromItem or effect.fromTree)) then
-			local matched, isAmbiguous = nil, false
-			for _, source in ipairs(grants[gem.nameSpec]) do
-				if (not gem.skillId or gem.skillId == source.gemList[1].skillId) and (not group.slot or group.slot == source.slot)
-					and ((group.set1 ~= false and source.set1 ~= false) or (group.set2 ~= false and source.set2 ~= false)) then
-					if matched then
-						isAmbiguous = true
-						break
-					end
-					matched = source
-				end
-			end
-			if matched and not isAmbiguous then
-				if not gem.skillId then
-					for _, entry in pairs(data.gems) do
-						if entry.name == gem.nameSpec and not (entry.grantedEffect.fromItem or entry.grantedEffect.fromTree) then
+		if not group.source and gem and grants[gem.nameSpec] then
+			if not gem.skillId or (effect and (effect.fromItem or effect.fromTree)) then
+				local matched, isAmbiguous = nil, false
+				for _, source in ipairs(grants[gem.nameSpec]) do
+					if (not gem.skillId or gem.skillId == source.gemList[1].skillId) and (not group.slot or group.slot == source.slot)
+						and ((group.set1 ~= false and source.set1 ~= false) or (group.set2 ~= false and source.set2 ~= false)) then
+						if matched then
 							isAmbiguous = true
 							break
 						end
+						matched = source
 					end
 				end
-				if isAmbiguous or claimed[matched] or #matched.gemList ~= 1 then
+				if matched and not isAmbiguous then
+					if not gem.skillId then
+						for _, entry in pairs(data.gems) do
+							if entry.name == gem.nameSpec and not (entry.grantedEffect.fromItem or entry.grantedEffect.fromTree) then
+								isAmbiguous = true
+								break
+							end
+						end
+					end
+					if isAmbiguous or claimed[matched] or #matched.gemList ~= 1 then
+						recordAmbiguous(gem.nameSpec)
+					else
+						claimed[matched] = group
+					end
+				elseif isAmbiguous then
 					recordAmbiguous(gem.nameSpec)
-				else
-					claimed[matched] = group
 				end
-			elseif isAmbiguous then
+			else
 				recordAmbiguous(gem.nameSpec)
 			end
 		end

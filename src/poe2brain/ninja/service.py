@@ -2157,7 +2157,11 @@ class NinjaBuildsService:
                 else:
                     raise LookupError(
                         f"Character {resolved_acct}/{resolved_char} not found on poe.ninja "
-                        f"overview {ov_slug!r} (HTTP 404)."
+                        f"overview {ov_slug!r} (HTTP 404 — poe.ninja only indexes high-level "
+                        "ladder characters, or the profile is private). For campaign or "
+                        "off-ladder characters, import a local PoB2 build (`poe2_pob_import_local` "
+                        "/ `poe2_pob_load`) or create a baseline (`poe2_pob_create` + "
+                        "`poe2_plan_upgrades`)."
                     )
         elif m_ninja_share:
             paste_id = m_ninja_share.group(1)

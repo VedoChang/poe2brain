@@ -1416,13 +1416,39 @@ def poe2_pob_suggest_nodes(
             top_n=top,
             include_keystones=include_keystones,
         )
-        return {
+        cur_stats = svc.get_stats(slot=slot)
+        uncapped: dict[str, float] = {}
+        for rname, gap in (
+            ("fire", cur_stats.missing_fire_resist),
+            ("cold", cur_stats.missing_cold_resist),
+            ("lightning", cur_stats.missing_lightning_resist),
+        ):
+            if gap > 0:
+                uncapped[rname] = round(gap, 1)
+        payload: dict[str, Any] = {
             "slot": slot,
             "mode": mode,
             "stat": stat,
             "count": len(nodes),
             "upgrades": [n.model_dump(mode="json") for n in nodes],
         }
+        if cur_stats.level >= 45 and uncapped:
+            payload["survival_check"] = {
+                "level": cur_stats.level,
+                "fire_resist": cur_stats.fire_resist,
+                "cold_resist": cur_stats.cold_resist,
+                "lightning_resist": cur_stats.lightning_resist,
+                "chaos_resist": cur_stats.chaos_resist,
+                "missing_elemental_resistances": uncapped,
+                "life": cur_stats.life,
+                "energy_shield": cur_stats.energy_shield,
+                "total_ehp": cur_stats.total_ehp,
+                "note": (
+                    "Elemental resistances are below cap after Act/Endgame penalties; "
+                    "plan gear/rune/passive resistance budget alongside pure DPS nodes."
+                ),
+            }
+        return payload
 
     return _safe_tool_call(_run, lang=lang)
 

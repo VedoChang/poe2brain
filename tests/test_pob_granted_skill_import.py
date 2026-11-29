@@ -75,7 +75,10 @@ def test_bind_imported_supports_to_actual_item_and_passive_grants(
         'Grants Skill: Level 20 Archmage</Item><ItemSet id="1">'
         '<Slot name="Amulet" itemId="1"/></ItemSet></Items>'
     )
-    build_service.load_build(character("Archmage", items=amulet), slot=slot)
+    loaded_arch = build_service.load_build(character("Archmage", items=amulet), slot=slot)
+    assert any("Archmage" in w and "Spirit" in w for w in loaded_arch.import_warnings)
+    arch_audit = build_service.audit_build(slot)
+    assert "ambiguous_granted_skills" in arch_audit.warning_codes
     groups = ET.fromstring(build_service.export_build(slot=slot, fmt="xml")).findall(
         "Skills/SkillSet/Skill"
     )

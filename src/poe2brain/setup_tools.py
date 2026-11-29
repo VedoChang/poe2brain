@@ -63,7 +63,15 @@ CORE_MCP_TOOL_NAMES: frozenset[str] = frozenset(
     }
 )
 
-SUPPORTED_MCP_CLIENTS: tuple[str, ...] = ("cursor", "trae", "claude", "codex", "cherry")
+SUPPORTED_MCP_CLIENTS: tuple[str, ...] = (
+    "cursor",
+    "trae",
+    "claude",
+    "codex",
+    "antigravity",
+    "windsurf",
+    "cherry",
+)
 SUPPORTED_MCP_PROFILES: tuple[str, ...] = ("full", "core")
 
 
@@ -154,6 +162,8 @@ def _client_config_paths(home: Path | None = None) -> dict[str, list[Path]]:
         "trae": trae_paths,
         "claude": [h / ".claude.json"],
         "codex": [h / ".codex" / "config.toml"],
+        "antigravity": [h / ".gemini" / "antigravity" / "mcp_config.json"],
+        "windsurf": [h / ".codeium" / "windsurf" / "mcp_config.json"],
     }
 
 
@@ -297,7 +307,9 @@ def setup_mcp_clients(
         if name == "cherry-studio":
             name = "cherry"
         if name == "all":
-            normalized.extend(["cursor", "trae", "claude", "codex", "cherry"])
+            normalized.extend(
+                ["cursor", "trae", "claude", "codex", "antigravity", "windsurf", "cherry"]
+            )
         elif name in SUPPORTED_MCP_CLIENTS:
             normalized.append(name)
         else:
@@ -321,8 +333,14 @@ def setup_mcp_clients(
                 "copied_to_clipboard": copied,
                 "steps_zh": [
                     "打开 Cherry Studio → 设置 → MCP 服务器 → 添加服务器 → 从 JSON 导入",
-                    "粘贴下方（或已复制的）JSON 并保存开启开关即可",
+                    "粘贴下方（或已复制的）JSON 并保存开启开关",
+                    "回到聊天窗口，点亮输入框下方的「MCP 工具/小锤子」图标并勾选 poe2brain",
                 ],
+                "assistant_prompt_zh": (
+                    "流放之路2机制、连法、配装、做装与市集价格必须先调 poe2brain 核实，"
+                    "绝不凭记忆按一代老机制答；中文对话传 lang='zh'，"
+                    "并先核对抗性上限、精魂与双武器组。"
+                ),
                 "json": json_snippet,
             }
             continue
