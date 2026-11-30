@@ -683,9 +683,9 @@ def test_economy_service_normalization_bulk_zero_guard_and_no_stash_url(tmp_path
         ninja_exchange_types=("Currency", "Ritual"),
     )
     try:
-        # Guardrail: poe.ninja /stash/ endpoint is explicitly forbidden
+        # Guardrail: PoE1-only /stash/current/currency/ endpoint is explicitly forbidden
         with pytest.raises(ValueError, match="stash"):
-            econ._ninja_url("/economy/stash/current/item/overview")
+            econ._ninja_url("/economy/stash/current/currency/overview")
 
         leagues = econ.list_leagues()
         assert leagues[0].id == "Forbidden Rites"

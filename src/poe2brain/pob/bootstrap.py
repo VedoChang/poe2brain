@@ -81,6 +81,20 @@ def _expected_tree_folder(patch: str = POE2_PATCH) -> str:
     return "0_5"
 
 
+_OWN_GH_RELEASE_RE = "https://github.com/lifan-builds/poe2brain/releases/download/"
+
+
+def _gitcode_release_asset_url(raw_url: str) -> str | None:
+    if not raw_url.startswith(_OWN_GH_RELEASE_RE):
+        return None
+    tail = raw_url[len(_OWN_GH_RELEASE_RE) :]
+    parts = tail.split("/", 1)
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    tag, asset = parts
+    return f"https://gitcode.com/lifan-builds/poe2brain/-/releases/{tag}/downloads/{asset}"
+
+
 def _candidate_github_urls(
     raw_url: str,
     *,
@@ -89,6 +103,7 @@ def _candidate_github_urls(
 ) -> list[str]:
     """Return ordered download URLs honoring explicit mirror, --cn, and automatic fallback."""
     explicit = (mirror or os.environ.get("POE2BRAIN_GITHUB_MIRROR", "")).strip()
+    gitcode_url = _gitcode_release_asset_url(raw_url)
     urls: list[str] = []
 
     def _prefixed(prefix: str) -> str:
@@ -97,13 +112,19 @@ def _candidate_github_urls(
 
     if explicit:
         urls.append(_prefixed(explicit))
+        if gitcode_url:
+            urls.append(gitcode_url)
         urls.append(raw_url)
     elif cn:
+        if gitcode_url:
+            urls.append(gitcode_url)
         for m in CN_GITHUB_MIRRORS:
             urls.append(_prefixed(m))
         urls.append(raw_url)
     else:
         urls.append(raw_url)
+        if gitcode_url:
+            urls.append(gitcode_url)
         for m in CN_GITHUB_MIRRORS:
             urls.append(_prefixed(m))
     return list(dict.fromkeys(urls))

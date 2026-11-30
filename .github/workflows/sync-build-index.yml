@@ -2,18 +2,14 @@ name: Sync Build Index (Rolling Release)
 
 on:
   schedule:
-    # Daily incremental refresh & headless PoB2 dewatering at 06:17 UTC
-    - cron: "17 6 * * *"
+    # Twice-daily incremental community/ladder refresh & headless PoB2 dewatering
+    - cron: "17 6,18 * * *"
   workflow_dispatch:
     inputs:
       league:
         description: "PoE2 league name (defaults to config DEFAULT_LEAGUE)"
         required: false
         default: "Forbidden Rites"
-      max_live_fetches:
-        description: "Max polite live poe.ninja PoB fetches per run"
-        required: false
-        default: "150"
       force_reaudit:
         description: "Force headless PoB2 re-audit across all builds"
         required: false
@@ -62,8 +58,9 @@ jobs:
         run: |
           ARGS=(
             --out-dir dist/build-index
-            --max-live-fetches "${{ inputs.max_live_fetches || '150' }}"
             --community-feed "https://poe2brain.clifan.com/api/ninja/submissions"
+            --community-feed "https://cn.poe2brain.clifan.com/api/ninja/submissions"
+            --community-feed "data/curated_builds.json"
           )
           if [ -n "${{ inputs.league }}" ]; then
             ARGS+=(--league "${{ inputs.league }}")
@@ -73,13 +70,14 @@ jobs:
           fi
           uv run python scripts/sync_build_index.py "${ARGS[@]}"
 
-      - name: Publish rolling build-index GitHub Release
+      - name: Publish rolling build-index GitHub Release & CN GitCode Mirror
         env:
           GH_TOKEN: ${{ github.token }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
         run: |
           TAG="build-index"
           UPDATED_AT="$(uv run python -c "import json; print(json.load(open('dist/build-index/manifest.json'))['updated_at'])")"
-          SUMMARY="$(uv run python - <<'PY'
+          uv run python - <<'PY' > dist/build-index-notes.md
           import json
           with open("dist/build-index/manifest.json", encoding="utf-8") as fh:
               m = json.load(fh)
@@ -99,16 +97,22 @@ jobs:
               )
           print("\n".join(lines))
           PY
-          )"
 
+          TITLE="PoE2 Build Index (Rolling · ${UPDATED_AT})"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/build-index/* --clobber
-            gh release edit "${TAG}" \
-              --title "PoE2 Build Index (Rolling · ${UPDATED_AT})" \
-              --notes "${SUMMARY}"
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file dist/build-index-notes.md
           else
             gh release create "${TAG}" dist/build-index/* \
-              --title "PoE2 Build Index (Rolling · ${UPDATED_AT})" \
-              --notes "${SUMMARY}" \
+              --title "${TITLE}" \
+              --notes-file dist/build-index-notes.md \
               --prerelease=false
           fi
+
+          uv run python scripts/publish_gitcode_release.py \
+            --tag "${TAG}" \
+            --title "${TITLE}" \
+            --notes-file dist/build-index-notes.md \
+            --prerelease \
+            --skip-if-no-token \
+            dist/build-index/*

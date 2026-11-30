@@ -1,0 +1,121 @@
+name: Watch PoE2 Upstreams & Patch Drift
+
+on:
+  schedule:
+    - cron: "43 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: "Force SQLite gamedata rebuild & PR check even without upstream SHA change"
+        required: false
+        type: boolean
+        default: false
+      apply_league:
+        description: "Also update DEFAULT_LEAGUE when a new PoE2 challenge league launches"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: watch-upstreams
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Check PoB2, RePoE2, EE2 & Live League Drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Check upstream commits, TreeData folders & active league
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run python scripts/check_upstreams.py \
+            --json-out dist/upstream_check.json \
+            --md-out dist/upstream_check.md
+          DRIFT="$(uv run python -c "import json; print('true' if json.load(open('dist/upstream_check.json'))['drift_detected'] else 'false')")"
+          echo "drift=${DRIFT}" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache headless LuaJIT runtime
+        if: steps.check.outputs.drift == 'true' || inputs.force_rebuild == true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/poe2brain/pob2/bin
+          key: luajit-linux-${{ hashFiles('scripts/bootstrap_pob2.sh') }}
+
+      - name: Rebuild SQLite gamedata & bootstrap latest PathOfBuilding-PoE2
+        if: steps.check.outputs.drift == 'true' || inputs.force_rebuild == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARGS=(--apply --json-out dist/upstream_apply.json --md-out dist/upstream_pr.md)
+          if [ "${{ inputs.apply_league }}" = "true" ]; then
+            ARGS+=(--apply-league)
+          fi
+          uv run python scripts/check_upstreams.py "${ARGS[@]}"
+
+      - name: Run ruff & full offline + headless PoB2 test suite
+        id: verify
+        if: steps.check.outputs.drift == 'true' || inputs.force_rebuild == true
+        continue-on-error: true
+        run: |
+          uv run ruff check .
+          uv run pytest -v -k "not test_live_"
+
+      - name: Open or update automated upstream-sync Pull Request
+        if: steps.check.outputs.drift == 'true' || inputs.force_rebuild == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+        run: |
+          if git diff --quiet -- src/ data/; then
+            echo "No tracked gamedata or pin files changed after rebuild."
+            exit 0
+          fi
+
+          BRANCH="chore/upstream-gamedata-sync"
+          git add src/poe2brain/config.py data/
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Sync upstream PoE2 gamedata & PathOfBuilding-PoE2 pin"
+          git push --force origin "HEAD:refs/heads/${BRANCH}"
+
+          STATUS_NOTE="All offline & headless PoB2 tests passed."
+          DRAFT_ARGS=()
+          if [ "${VERIFY_OUTCOME}" != "success" ]; then
+            STATUS_NOTE="WARNING: Verification failed in ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} — opened as draft for manual inspection."
+            DRAFT_ARGS+=(--draft)
+          fi
+          printf "\n### Verification\n- %s\n" "${STATUS_NOTE}" >> dist/upstream_pr.md
+
+          TITLE="Sync upstream PoE2 gamedata & PathOfBuilding-PoE2"
+          EXISTING_PR="$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "${EXISTING_PR}" ]; then
+            gh pr edit "${EXISTING_PR}" --title "${TITLE}" --body-file dist/upstream_pr.md
+          else
+            gh pr create \
+              --base main \
+              --head "${BRANCH}" \
+              --title "${TITLE}" \
+              --body-file dist/upstream_pr.md \
+              "${DRAFT_ARGS[@]}"
+          fi

@@ -1787,6 +1787,50 @@ class MetaService:
         )
         return report.ascendancy_rankings
 
+    def _try_load_remote_ladder_bundle(
+        self, base_league: str
+    ) -> dict[str, LadderModeSnapshot] | None:
+        if self.http_client._sync_transport is not None:
+            return None
+        import gzip
+
+        from poe2brain.config import GameRealm, get_build_index_manifest_url, get_game_realm
+        from poe2brain.ninja.store import normalize_league_slug
+        from poe2brain.pob.bootstrap import _candidate_github_urls
+
+        slug = normalize_league_slug(base_league)
+        manifest_url = get_build_index_manifest_url()
+        asset_url = manifest_url.rsplit("/", 1)[0] + f"/ladder_{slug}.json.gz"
+        prefer_cn = get_game_realm() == GameRealm.CN
+        candidates = (
+            _candidate_github_urls(asset_url, cn=prefer_cn)
+            if asset_url.startswith("https://github.com/")
+            else [asset_url]
+        )
+        for cand_url in candidates:
+            try:
+                resp = self.http_client.get_response(cand_url)
+                if resp.status_code == 404:
+                    return None
+                resp.raise_for_status()
+                raw = (
+                    gzip.decompress(resp.content)
+                    if resp.content[:2] == b"\x1f\x8b"
+                    else resp.content
+                )
+                payload = json.loads(raw.decode("utf-8"))
+                modes_raw = payload.get("modes") if isinstance(payload, Mapping) else None
+                if not isinstance(modes_raw, Mapping) or not modes_raw:
+                    return None
+                return {
+                    str(k): LadderModeSnapshot.model_validate(v)
+                    for k, v in modes_raw.items()
+                    if isinstance(v, Mapping)
+                }
+            except Exception:
+                continue
+        return None
+
     def get_ladder_meta(
         self,
         league: str = DEFAULT_LEAGUE,
@@ -1801,20 +1845,34 @@ class MetaService:
         requested_mode = _mode_for_league_name(league, family)
         notes: list[str] = []
 
-        # 1. Fetch multi-mode playrates across SC, HC, SSF, and HCSSF from poe.ninja
-        ninja_modes = self._fetch_poeninja_mode_snapshots(
-            family,
-            force_refresh=force_refresh,
-            notes=notes,
+        remote_modes = (
+            self._try_load_remote_ladder_bundle(family["sc_trade"])
+            if not force_refresh and not self.ggg_oauth_token
+            else None
         )
 
-        # 2. Probe official GGG ladder endpoint for requested league; merge leader details
-        ggg_primary = self._try_fetch_ggg_ladder_snapshot(
-            family[requested_mode],
-            requested_mode,
-            top_n=top_n,
-            force_refresh=force_refresh,
-            notes=notes,
+        # 1. Fetch multi-mode playrates across SC, HC, SSF, and HCSSF
+        ninja_modes = (
+            dict(remote_modes)
+            if remote_modes
+            else self._fetch_poeninja_mode_snapshots(
+                family,
+                force_refresh=force_refresh,
+                notes=notes,
+            )
+        )
+
+        # 2. Probe official GGG ladder endpoint for requested league when not already bundled
+        ggg_primary = (
+            None
+            if remote_modes and requested_mode in remote_modes
+            else self._try_fetch_ggg_ladder_snapshot(
+                family[requested_mode],
+                requested_mode,
+                top_n=top_n,
+                force_refresh=force_refresh,
+                notes=notes,
+            )
         )
 
         mode_breakdown: dict[str, LadderModeSnapshot] = dict(ninja_modes)

@@ -1,0 +1,93 @@
+name: Sync Market & Filter Snapshot (Hourly Rolling Release)
+
+on:
+  schedule:
+    # Hourly refresh aligned with poe.ninja's ~60m PoE2 economy cadence
+    - cron: "7 * * * *"
+  workflow_dispatch:
+    inputs:
+      league:
+        description: "Optional PoE2 league override (auto-discovers active challenge league when blank)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-market-snapshot
+  cancel-in-progress: false
+
+jobs:
+  sync-market:
+    name: Build & Publish PoE2 Economy + NeverSink Snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Aggregate economy, uniques, boss EV & NeverSink bundle
+        env:
+          GGG_OAUTH_CLIENT_ID: ${{ secrets.GGG_OAUTH_CLIENT_ID }}
+          GGG_OAUTH_CLIENT_SECRET: ${{ secrets.GGG_OAUTH_CLIENT_SECRET }}
+        run: |
+          ARGS=(--out-dir dist/market-data)
+          if [ -n "${{ inputs.league }}" ]; then
+            ARGS+=(--league "${{ inputs.league }}")
+          fi
+          uv run python scripts/sync_market_snapshot.py "${ARGS[@]}"
+
+      - name: Publish rolling market-data GitHub Release & CN GitCode Mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+        run: |
+          TAG="market-data"
+          UPDATED_AT="$(uv run python -c "import json; print(json.load(open('dist/market-data/manifest.json'))['updated_at'])")"
+          uv run python - <<'PY' > dist/market-data-notes.md
+          import json
+          with open("dist/market-data/manifest.json", encoding="utf-8") as fh:
+              m = json.load(fh)
+          lines = [
+              f"Rolling hourly PoE2 `{m['patch']}` economy & NeverSink snapshot (updated `{m['updated_at']}`).",
+              "",
+              "| League | Mode | Priced Items | 1 Divine (Ex) | 1 Chaos (Ex) | Asset |",
+              "|---|---|---:|---:|---:|---|",
+          ]
+          for s in m["slices"]:
+              lines.append(
+                  f"| {s['league']} | `{s['mode']}` | {s['priced_count']} | "
+                  f"{s['divine_exalted']:.1f} | {s['chaos_exalted']:.2f} | `{s['asset']}` |"
+              )
+          print("\n".join(lines))
+          PY
+
+          TITLE="PoE2 Market & Filter Snapshot (Rolling · ${UPDATED_AT})"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/market-data/* --clobber
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file dist/market-data-notes.md
+          else
+            gh release create "${TAG}" dist/market-data/* \
+              --title "${TITLE}" \
+              --notes-file dist/market-data-notes.md \
+              --prerelease=false
+          fi
+
+          uv run python scripts/publish_gitcode_release.py \
+            --tag "${TAG}" \
+            --title "${TITLE}" \
+            --notes-file dist/market-data-notes.md \
+            --prerelease \
+            --skip-if-no-token \
+            dist/market-data/*

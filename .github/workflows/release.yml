@@ -65,9 +65,10 @@ jobs:
           name: python-package-distributions
           path: dist/
 
-      - name: Create or update GitHub Release
+      - name: Create or update GitHub Release & CN GitCode Mirror
         env:
           GH_TOKEN: ${{ github.token }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
@@ -77,6 +78,28 @@ jobs:
               --title "poe2brain ${RELEASE_TAG}" \
               --generate-notes
           fi
+
+          NOTES="$(gh release view "${RELEASE_TAG}" --json body --jq '.body // ""')"
+          uv run python scripts/publish_gitcode_release.py \
+            --tag "${RELEASE_TAG}" \
+            --title "poe2brain ${RELEASE_TAG}" \
+            --notes "${NOTES}" \
+            --skip-if-no-token \
+            dist/*
+
+      - name: Dispatch release sync to poe2brain-web (when WEB_SYNC_PAT is configured)
+        env:
+          WEB_SYNC_PAT: ${{ secrets.WEB_SYNC_PAT }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [ -z "${WEB_SYNC_PAT}" ]; then
+            echo "WEB_SYNC_PAT unset; poe2brain-web scheduled sync will pick up ${RELEASE_TAG}."
+            exit 0
+          fi
+          GH_TOKEN="${WEB_SYNC_PAT}" gh api \
+            repos/lifan-builds/poe2brain-web/dispatches \
+            -f event_type="poe2brain-release" \
+            -f "client_payload[tag]=${RELEASE_TAG}"
 
   publish-pypi:
     name: Publish to PyPI (when configured)

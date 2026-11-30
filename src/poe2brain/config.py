@@ -76,6 +76,9 @@ POENINJA_POE2_BASE_URL: str = "https://poe.ninja/poe2/api"
 DEFAULT_BUILD_INDEX_MANIFEST_URL: str = (
     f"{REPO_URL}/releases/download/build-index/manifest.json"
 )
+DEFAULT_MARKET_SNAPSHOT_MANIFEST_URL: str = (
+    f"{REPO_URL}/releases/download/market-data/manifest.json"
+)
 
 LUAJIT_COMMIT: str = "2460b3ff93a1c955de3d62cfc825de7d68dc272e"
 LUAUTF8_VERSION: str = "0.1.6"
@@ -239,6 +242,13 @@ def get_build_index_manifest_url() -> str:
     if override and override.strip():
         return override.strip()
     return DEFAULT_BUILD_INDEX_MANIFEST_URL
+
+
+def get_market_snapshot_manifest_url() -> str:
+    override = os.environ.get("POE2BRAIN_MARKET_SNAPSHOT_URL")
+    if override and override.strip():
+        return override.strip()
+    return DEFAULT_MARKET_SNAPSHOT_MANIFEST_URL
 
 
 def get_gamedata_db_path() -> Path:

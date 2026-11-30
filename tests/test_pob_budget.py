@@ -90,7 +90,7 @@ def test_duplicate_listing_cannot_fill_both_rings_and_cheaper_tie_wins(buyer: Bu
     assert report.plans[0].spent_exalted == 2
 
 
-def test_live_shortlist_preserves_each_budget_and_complementary_pair(
+def test_budget_shortlist_preserves_each_budget_and_complementary_pair(
     buyer: BuildService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(budget_offers, "MAX_BUDGET_COMBINATIONS", 9)
@@ -120,7 +120,7 @@ def test_live_shortlist_preserves_each_budget_and_complementary_pair(
     assert high.spent_exalted == 0.3
 
 
-def test_live_shortlists_only_when_affordable_assignments_exceed_limit() -> None:
+def test_budget_shortlists_only_when_affordable_assignments_exceed_limit() -> None:
     groups = [
         [offer(slot, f"{slot}-{i}", 0.2, "+1 to maximum Life") for i in range(20)]
         for slot in ("Ring 1", "Ring 2")

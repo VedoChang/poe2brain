@@ -857,12 +857,53 @@ class NeverSinkAdapter:
         self._http = http_client
 
     def fetch_neversink_text(self, strictness: StrictnessTier = StrictnessTier.SEMI_STRICT) -> str:
+        from poe2brain.config import GameRealm, get_game_realm, get_market_snapshot_manifest_url
+        from poe2brain.pob.bootstrap import _candidate_github_urls
+
         fname = STRICTNESS_TO_NEVERSINK_FILE[strictness]
         url = f"{NEVERSINK_RAW_BASE_URL}/{quote(fname)}"
         own_client = self._http is None
         client = self._http or Poe2HttpClient()
         try:
-            return client.get_text(url, ttl_seconds=86400.0)
+            if client._sync_transport is not None:
+                return client.get_text(url, ttl_seconds=86400.0)
+
+            prefer_cn = get_game_realm() == GameRealm.CN
+            candidates = _candidate_github_urls(url, cn=prefer_cn)
+            last_err: Exception | None = None
+            for cand_url in candidates:
+                try:
+                    text = client.get_text(cand_url, ttl_seconds=86400.0)
+                    if "Show" in text and len(text) > 500:
+                        return text
+                except Exception as exc:
+                    last_err = exc
+
+            # Fallback to pre-validated NeverSink bundle in rolling market-data release
+            manifest_url = get_market_snapshot_manifest_url()
+            bundle_url = manifest_url.rsplit("/", 1)[0] + "/neversink_filters.json.gz"
+            for b_cand in _candidate_github_urls(bundle_url, cn=prefer_cn):
+                try:
+                    import gzip
+                    import json
+
+                    resp = client.get_response(b_cand)
+                    resp.raise_for_status()
+                    raw = (
+                        gzip.decompress(resp.content)
+                        if resp.content[:2] == b"\x1f\x8b"
+                        else resp.content
+                    )
+                    bundle = json.loads(raw.decode("utf-8"))
+                    filters_map = bundle.get("filters") if isinstance(bundle, dict) else None
+                    if isinstance(filters_map, dict) and strictness.value in filters_map:
+                        return str(filters_map[strictness.value])
+                except Exception:
+                    continue
+
+            if last_err is not None:
+                raise last_err
+            raise RuntimeError(f"Unable to fetch NeverSink filter {fname!r}")
         finally:
             if own_client:
                 client.close()

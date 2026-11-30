@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import difflib
+import gzip
+import hashlib
+import json
+import os
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -10,14 +14,19 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 import httpx
 
 from poe2brain.config import (
     DEFAULT_LEAGUE,
+    POE2_PATCH,
     POE2SCOUT_API_BASE_URL,
     POENINJA_POE2_BASE_URL,
+    GameRealm,
+    get_game_realm,
+    get_http_cache_dir,
+    get_market_snapshot_manifest_url,
     normalize_league_name,
 )
 from poe2brain.http import Poe2HttpClient, get_cached_json
@@ -42,6 +51,30 @@ POENINJA_EXCHANGE_TYPES: tuple[str, ...] = (
     "UncutGems",
     "LineageSupportGems",
 )
+
+POENINJA_STASH_ITEM_TYPES: tuple[str, ...] = (
+    "UniqueWeapons",
+    "UniqueArmours",
+    "UniqueAccessories",
+    "UniqueFlasks",
+    "UniqueCharms",
+    "UniqueJewels",
+    "UniqueSanctumRelics",
+    "UniqueTablets",
+    "PrecursorTablets",
+)
+
+_NINJA_ITEM_TYPE_TO_CATEGORY: dict[str, str] = {
+    "UniqueWeapons": "weapon",
+    "UniqueArmours": "armour",
+    "UniqueAccessories": "accessory",
+    "UniqueFlasks": "flask",
+    "UniqueCharms": "flask",
+    "UniqueJewels": "jewel",
+    "UniqueSanctumRelics": "sanctum",
+    "UniqueTablets": "map",
+    "PrecursorTablets": "precursortablets",
+}
 
 POE2SCOUT_UNIQUE_CATEGORIES: tuple[str, ...] = (
     "accessory",
@@ -383,10 +416,10 @@ class _LeagueSnapshot:
 
 
 class EconomyService:
-    """PoE2 Tier-1 Economy & Exchange service (`poe2scout` + `poe.ninja`).
+    """PoE2 Tier-1 Economy & Exchange service (`poe2scout` + `poe.ninja` + `market-data`).
 
     Exalted Orb (`exalted = 1.0`) is the unit currency in Path of Exile 2.
-    Never calls `poe.ninja`'s deprecated/404 `/stash/` endpoints.
+    Never calls `poe.ninja`'s PoE1-only `/stash/current/currency/` endpoints.
     """
 
     def __init__(
@@ -399,6 +432,8 @@ class EconomyService:
         poe2scout_base_url: str = POE2SCOUT_API_BASE_URL,
         poeninja_base_url: str = POENINJA_POE2_BASE_URL,
         ninja_exchange_types: Sequence[str] = POENINJA_EXCHANGE_TYPES,
+        ninja_item_types: Sequence[str] = (),
+        remote_snapshot_manifest_url: str | None = None,
         now_fn: Callable[[], float] = time.time,
     ) -> None:
         injected = http_client or client
@@ -409,6 +444,20 @@ class EconomyService:
         self.poe2scout_base_url = poe2scout_base_url.rstrip("/")
         self.poeninja_base_url = poeninja_base_url.rstrip("/")
         self.ninja_exchange_types = tuple(ninja_exchange_types)
+        self.ninja_item_types = tuple(ninja_item_types)
+        if remote_snapshot_manifest_url is not None:
+            self.remote_snapshot_manifest_url = remote_snapshot_manifest_url.strip() or None
+        else:
+            auto_remote = (
+                (injected is None or injected._sync_transport is None)
+                and self.poe2scout_base_url == POE2SCOUT_API_BASE_URL.rstrip("/")
+                and self.poeninja_base_url == POENINJA_POE2_BASE_URL.rstrip("/")
+                and os.environ.get("POE2BRAIN_REMOTE_MARKET_SYNC", "1").strip().lower()
+                not in {"0", "false", "no", "off"}
+            )
+            self.remote_snapshot_manifest_url = (
+                get_market_snapshot_manifest_url() if auto_remote else None
+            )
         self._now_fn = now_fn
         self._snapshots: dict[str, _LeagueSnapshot] = {}
 
@@ -428,10 +477,11 @@ class EconomyService:
 
     def _ninja_url(self, path: str) -> str:
         rel = path if path.startswith("/") else f"/{path}"
-        if "/stash/" in rel.lower() or rel.lower().endswith("/stash"):
+        low = rel.lower()
+        if "/stash/current/currency" in low or low.endswith("/stash"):
             raise ValueError(
-                "poe.ninja /stash/ endpoints are disabled (HTTP 404) on PoE2 leagues; "
-                "use /economy/exchange/current/overview or poe2scout Uniques/ByCategory."
+                "poe.ninja /stash/current/currency/ endpoints are PoE1-only (HTTP 404 on PoE2); "
+                "use /economy/exchange/current/overview or /economy/stash/current/item/overview."
             )
         return f"{self.poeninja_base_url}{rel}"
 
@@ -490,6 +540,27 @@ class EconomyService:
         data = self._cached_get(
             url,
             params={"league": league, "type": exchange_type},
+            force_refresh=force_refresh,
+        )
+        return dict(data) if isinstance(data, Mapping) else {}
+
+    def get_item_overview(
+        self,
+        item_type: str = "UniqueJewels",
+        league: str = DEFAULT_LEAGUE,
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        if item_type not in POENINJA_STASH_ITEM_TYPES:
+            raise ValueError(
+                f"Unsupported poe.ninja PoE2 stash item type {item_type!r}; "
+                f"expected one of {POENINJA_STASH_ITEM_TYPES}"
+            )
+        url = self._ninja_url("/economy/stash/current/item/overview")
+        league = normalize_league_name(league)
+        data = self._cached_get(
+            url,
+            params={"league": league, "type": item_type},
             force_refresh=force_refresh,
         )
         return dict(data) if isinstance(data, Mapping) else {}
@@ -1578,6 +1649,132 @@ class EconomyService:
 
         raise KeyError(f"Could not resolve poe2scout ItemId for {item_id_or_query!r} in {league!r}")
 
+    def _try_load_remote_snapshot(self, league: str) -> _LeagueSnapshot | None:
+        manifest_url = self.remote_snapshot_manifest_url
+        if not manifest_url:
+            return None
+        base_cache = self.cache_dir if self.cache_dir is not None else get_http_cache_dir()
+        cache_root = base_cache / "market_bundle"
+        cache_root.mkdir(parents=True, exist_ok=True)
+        url_tag = hashlib.sha256(manifest_url.encode("utf-8")).hexdigest()[:12]
+        manifest_cache = cache_root / f"manifest_{url_tag}.json"
+        now = self._now_fn()
+
+        manifest: dict[str, Any] | None = None
+        if manifest_cache.is_file():
+            try:
+                cached_doc = json.loads(manifest_cache.read_text(encoding="utf-8"))
+                fetched_ts = float(cached_doc.get("_fetched_at") or 0.0)
+                if (now - fetched_ts) <= min(self.ttl_seconds, 900.0) and isinstance(
+                    cached_doc.get("manifest"), dict
+                ):
+                    manifest = cached_doc["manifest"]
+            except (OSError, ValueError):
+                manifest = None
+
+        prefer_cn = get_game_realm() == GameRealm.CN
+        from poe2brain.pob.bootstrap import _candidate_github_urls
+
+        if manifest is None:
+            candidates = (
+                _candidate_github_urls(manifest_url, cn=prefer_cn)
+                if manifest_url.startswith("https://github.com/")
+                else [manifest_url]
+            )
+            for cand_url in candidates:
+                try:
+                    resp = self.http_client.get_response(cand_url)
+                    if resp.status_code == 404:
+                        continue
+                    resp.raise_for_status()
+                    parsed = resp.json()
+                    if isinstance(parsed, dict) and isinstance(parsed.get("slices"), list):
+                        manifest = parsed
+                        try:
+                            manifest_cache.write_text(
+                                json.dumps({"_fetched_at": now, "manifest": manifest}),
+                                encoding="utf-8",
+                            )
+                        except OSError:
+                            pass
+                        break
+                except Exception:
+                    continue
+
+        if manifest is None:
+            return None
+
+        target_low = league.strip().lower()
+        slice_info: Mapping[str, Any] | None = None
+        for sl in manifest.get("slices") or []:
+            if (
+                isinstance(sl, Mapping)
+                and str(sl.get("league") or "").strip().lower() == target_low
+            ):
+                slice_info = sl
+                break
+        if slice_info is None:
+            return None
+
+        expected_sha = str(slice_info.get("sha256") or "").strip().lower()
+        asset_ref = str(slice_info.get("url") or slice_info.get("asset") or "").strip()
+        if not asset_ref:
+            return None
+        asset_url = asset_ref if "://" in asset_ref else urljoin(manifest_url, asset_ref)
+
+        url_digest = hashlib.sha256(asset_url.encode("utf-8")).hexdigest()[:16]
+        slice_cache = (
+            cache_root / f"slice_{expected_sha[:24]}.json.gz"
+            if expected_sha
+            else cache_root / f"slice_{url_digest}.json.gz"
+        )
+        raw_gz: bytes | None = None
+        if expected_sha and slice_cache.is_file():
+            try:
+                cand_bytes = slice_cache.read_bytes()
+                if hashlib.sha256(cand_bytes).hexdigest().lower() == expected_sha:
+                    raw_gz = cand_bytes
+            except OSError:
+                raw_gz = None
+
+        if raw_gz is None:
+            asset_candidates = (
+                _candidate_github_urls(asset_url, cn=prefer_cn)
+                if asset_url.startswith("https://github.com/")
+                else [asset_url]
+            )
+            for cand_asset in asset_candidates:
+                try:
+                    s_resp = self.http_client.get_response(cand_asset)
+                    s_resp.raise_for_status()
+                    body = s_resp.content
+                    if expected_sha and hashlib.sha256(body).hexdigest().lower() != expected_sha:
+                        continue
+                    raw_gz = body
+                    try:
+                        slice_cache.write_bytes(body)
+                    except OSError:
+                        pass
+                    break
+                except Exception:
+                    continue
+
+        if raw_gz is None:
+            return None
+
+        try:
+            text = (
+                gzip.decompress(raw_gz).decode("utf-8")
+                if raw_gz[:2] == b"\x1f\x8b"
+                else raw_gz.decode("utf-8")
+            )
+            payload = json.loads(text)
+            if not isinstance(payload, Mapping):
+                return None
+            return load_snapshot_from_dict(payload, fetched_at=now)
+        except Exception:
+            return None
+
     def _ensure_snapshot(self, league: str, *, force_refresh: bool = False) -> _LeagueSnapshot:
         league = normalize_league_name(league)
         now = self._now_fn()
@@ -1588,6 +1785,12 @@ class EconomyService:
             and (now - cached.fetched_at) <= self.ttl_seconds
         ):
             return cached
+
+        if not force_refresh and self.remote_snapshot_manifest_url:
+            remote_snap = self._try_load_remote_snapshot(league)
+            if remote_snap is not None:
+                self._snapshots[league] = remote_snap
+                return remote_snap
 
         enc_league = quote(league, safe="")
 
@@ -1615,6 +1818,7 @@ class EconomyService:
             scout_error = exc
 
         ninja_payloads: dict[str, dict[str, Any]] = {}
+        ninja_item_payloads: dict[str, dict[str, Any]] = {}
         ninja_errors: list[Exception] = []
 
         def _load_ninja(extype: str) -> tuple[str, dict[str, Any] | None, Exception | None]:
@@ -1625,6 +1829,15 @@ class EconomyService:
                 return extype, payload, None
             except (httpx.HTTPError, OSError) as exc:
                 return extype, None, exc
+
+        def _load_ninja_items(itype: str) -> tuple[str, dict[str, Any] | None, Exception | None]:
+            try:
+                payload = self.get_item_overview(
+                    itype, league=league, force_refresh=force_refresh
+                )
+                return itype, payload, None
+            except (httpx.HTTPError, OSError) as exc:
+                return itype, None, exc
 
         if len(self.ninja_exchange_types) > 1:
             with ThreadPoolExecutor(max_workers=min(6, len(self.ninja_exchange_types))) as pool:
@@ -1640,7 +1853,15 @@ class EconomyService:
             elif err is not None:
                 ninja_errors.append(err)
 
-        if not scout_refs and not scout_items and not ninja_payloads:
+        if self.ninja_item_types:
+            with ThreadPoolExecutor(max_workers=min(4, len(self.ninja_item_types))) as pool:
+                for itype, payload, err in pool.map(_load_ninja_items, self.ninja_item_types):
+                    if payload:
+                        ninja_item_payloads[itype] = payload
+                    elif err is not None:
+                        ninja_errors.append(err)
+
+        if not scout_refs and not scout_items and not ninja_payloads and not ninja_item_payloads:
             if scout_error is not None:
                 raise scout_error
             if ninja_errors:
@@ -1652,6 +1873,7 @@ class EconomyService:
             scout_refs=scout_refs,
             scout_items=scout_items,
             ninja_payloads=ninja_payloads,
+            ninja_item_payloads=ninja_item_payloads,
         )
         self._snapshots[league] = snap
         return snap
@@ -1685,6 +1907,8 @@ def _normalize_category_filter(category: str | None) -> str | None:
         return "uncutgems"
     if norm in ("lineage", "lineagesupport", "lineage-supports"):
         return "lineagesupportgems"
+    if norm in ("tablet", "tablets", "precursortablet", "precursor-tablets"):
+        return "precursortablets"
     return norm
 
 
@@ -1770,6 +1994,7 @@ def _build_league_snapshot(
     scout_refs: Sequence[Mapping[str, Any]],
     scout_items: Sequence[Mapping[str, Any]],
     ninja_payloads: Mapping[str, Mapping[str, Any]],
+    ninja_item_payloads: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> _LeagueSnapshot:
     ref_map: dict[str, float] = {"exalted": 1.0}
     for r in scout_refs:
@@ -1781,7 +2006,7 @@ def _build_league_snapshot(
 
     ninja_div_ex: float | None = None
     ninja_chaos_per_div: float | None = None
-    for payload in ninja_payloads.values():
+    for payload in (*ninja_payloads.values(), *(ninja_item_payloads or {}).values()):
         core = payload.get("core")
         if isinstance(core, Mapping) and str(core.get("primary") or "").lower() == "divine":
             crates = core.get("rates")
@@ -1999,6 +2224,85 @@ def _build_league_snapshot(
             _register_alias(details_id, target_id)
             _register_alias(display_name, target_id)
 
+    # 2b. Enrich with poe.ninja documented stash item overviews (Uniques, Charms, Precursor Tablets)
+    for itype, payload in (ninja_item_payloads or {}).items():
+        core = payload.get("core") if isinstance(payload.get("core"), Mapping) else {}
+        item_cat = _NINJA_ITEM_TYPE_TO_CATEGORY.get(itype, itype.lower())
+        raw_lines = [ln for ln in (payload.get("lines") or []) if isinstance(ln, Mapping)]
+        # Process uncorrupted, higher-listing rows first so clean floor variants win base slugs
+        raw_lines.sort(
+            key=lambda ln: (
+                bool(ln.get("corrupted", False)),
+                -int(ln.get("listingCount") or 0),
+            )
+        )
+        for line in raw_lines:
+            display_name = str(line.get("name") or "").strip()
+            if not display_name or _is_placeholder_item_name(display_name):
+                continue
+            listing_cnt = int(line.get("listingCount") or 0)
+            if listing_cnt < 3:
+                continue
+            ninja_ex = _extract_ninja_exalted_price(line, core)
+            if ninja_ex is None or ninja_ex <= 0:
+                continue
+            base_type = str(line.get("baseType") or "").strip() or None
+            variant = str(line.get("variant") or "").strip() or None
+            details_id = str(line.get("detailsId") or "").strip().lower() or None
+            is_corrupted = bool(line.get("corrupted", False))
+            spark = line.get("sparkLine") or line.get("sparkline")
+            chg_7d: float | None = None
+            if isinstance(spark, Mapping) and isinstance(spark.get("totalChange"), (int, float)):
+                chg_7d = float(spark["totalChange"])
+
+            base_slug = normalize_market_slug(display_name)
+            if itype == "PrecursorTablets" and variant:
+                target_id = normalize_market_slug(f"{display_name}-{variant}")
+            else:
+                target_id = alias_to_id.get(base_slug) or base_slug
+            if not target_id:
+                continue
+
+            existing = entries_by_id.get(target_id)
+            disp_full = (
+                f"{display_name} ({variant})"
+                if (itype == "PrecursorTablets" and variant)
+                else display_name
+            )
+            if existing is None:
+                entries_by_id[target_id] = _MergedMarketEntry(
+                    id=target_id,
+                    name=disp_full,
+                    category=item_cat,
+                    league=league,
+                    item_id=None,
+                    base_type=base_type,
+                    scout_exalted=None,
+                    ninja_exalted=ninja_ex,
+                    volume_divine=None,
+                    max_volume_currency=None,
+                    change_7d_pct=chg_7d,
+                    quote=None,
+                )
+            else:
+                if existing.change_7d_pct is None and chg_7d is not None:
+                    existing.change_7d_pct = chg_7d
+                # Preserve poe2scout uncorrupted unique floor when present; fill missing quotes
+                if (
+                    existing.scout_exalted is None
+                    and existing.ninja_exalted is None
+                    and not is_corrupted
+                ):
+                    existing.ninja_exalted = ninja_ex
+
+            _register_alias(target_id, target_id)
+            if not is_corrupted:
+                _register_alias(display_name, target_id)
+                if base_type:
+                    _register_alias(f"{display_name} {base_type}", target_id)
+            if details_id and details_id not in entries_by_id:
+                _register_alias(details_id, target_id)
+
     # 3. Resolve self-consistent reference rates (`exalted=1`, `chaos.chaos=1`, `divine.divine=1`)
     def _pick_exalted(cid: str, entry: _MergedMarketEntry) -> tuple[float | None, str]:
         if cid == "exalted":
@@ -2106,6 +2410,89 @@ def _build_league_snapshot(
         if target_slug in rates.rates_in_exalted:
             rates.rates_in_exalted.setdefault(alias_key, rates.rates_in_exalted[target_slug])
 
+    return _LeagueSnapshot(
+        fetched_at=fetched_at,
+        rates=rates,
+        entries_by_id=entries_by_id,
+        alias_to_id=alias_to_id,
+    )
+
+
+def export_snapshot_dict(
+    snap: _LeagueSnapshot,
+    *,
+    patch: str = POE2_PATCH,
+    updated_at: str | None = None,
+) -> dict[str, Any]:
+    entries_out: list[dict[str, Any]] = []
+    for cid in sorted(snap.entries_by_id):
+        e = snap.entries_by_id[cid]
+        entries_out.append(
+            {
+                "id": e.id,
+                "name": e.name,
+                "category": e.category,
+                "league": e.league,
+                "item_id": e.item_id,
+                "base_type": e.base_type,
+                "scout_exalted": e.scout_exalted,
+                "ninja_exalted": e.ninja_exalted,
+                "volume_divine": e.volume_divine,
+                "max_volume_currency": e.max_volume_currency,
+                "change_7d_pct": e.change_7d_pct,
+                "quote": e.quote.model_dump(mode="json") if e.quote is not None else None,
+            }
+        )
+    return {
+        "schema_version": 1,
+        "patch": patch,
+        "league": snap.rates.league,
+        "updated_at": updated_at,
+        "rates": snap.rates.model_dump(mode="json"),
+        "entries": entries_out,
+        "aliases": dict(sorted(snap.alias_to_id.items())),
+    }
+
+
+def load_snapshot_from_dict(
+    payload: Mapping[str, Any],
+    *,
+    fetched_at: float,
+) -> _LeagueSnapshot:
+    rates = ReferenceRates.model_validate(payload["rates"])
+    entries_by_id: dict[str, _MergedMarketEntry] = {}
+    for row in payload.get("entries") or []:
+        if not isinstance(row, Mapping) or not row.get("id"):
+            continue
+        q_raw = row.get("quote")
+        quote_obj = CurrencyQuote.model_validate(q_raw) if isinstance(q_raw, Mapping) else None
+        cid = str(row["id"])
+        entries_by_id[cid] = _MergedMarketEntry(
+            id=cid,
+            name=str(row.get("name") or cid),
+            category=str(row.get("category") or "currency"),
+            league=str(row.get("league") or rates.league),
+            item_id=int(row["item_id"]) if isinstance(row.get("item_id"), int) else None,
+            base_type=str(row["base_type"]) if row.get("base_type") else None,
+            scout_exalted=_positive_float(row.get("scout_exalted")),
+            ninja_exalted=_positive_float(row.get("ninja_exalted")),
+            volume_divine=_positive_float(row.get("volume_divine")),
+            max_volume_currency=(
+                str(row["max_volume_currency"]) if row.get("max_volume_currency") else None
+            ),
+            change_7d_pct=(
+                float(row["change_7d_pct"])
+                if isinstance(row.get("change_7d_pct"), (int, float))
+                else None
+            ),
+            quote=quote_obj,
+        )
+    raw_aliases = payload.get("aliases")
+    alias_to_id = (
+        {str(k): str(v) for k, v in raw_aliases.items() if str(v) in entries_by_id}
+        if isinstance(raw_aliases, Mapping)
+        else {}
+    )
     return _LeagueSnapshot(
         fetched_at=fetched_at,
         rates=rates,

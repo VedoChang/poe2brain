@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
-"""Incremental PoE2 build-index publisher for GitHub Actions + rolling GitHub Releases.
+"""Incremental PoE2 build-index publisher for GitHub Actions + rolling Releases.
 
-Ingests builds from sustainable live sources:
+Ingests builds strictly from ToS-compliant, sustainable sources (zero automated
+scraping of poe.ninja's internal `/poe2/builds` or `/poe2/pob` endpoints):
   1. Previous published `build-index` manifest/slices (incremental diffing — skips unchanged builds)
   2. Official GGG OAuth 2.1 PoE2 Ladder API (`service:leagues:ladder` across SC/HC/SSF/HCSSF)
-     when `GGG_OAUTH_CLIENT_ID` & `GGG_OAUTH_CLIENT_SECRET` are configured
-  3. Polite live refresh via `poe.ninja` `HTTP 200` `/poe2/pob/raw/overview/code`
-  4. Opt-in community submissions feed (public `pobb.in` / `poe.ninja` / `poe2db` / `maxroll` URLs)
-  5. Optional one-time bootstrap seed (`--bootstrap-file`) when starting from an empty index
+     when `GGG_OAUTH_CLIENT_ID` & `GGG_OAUTH_CLIENT_SECRET` are configured, updating live
+     ladder rank/level/XP and publishing `ladder_<league_slug>.json.gz`
+  3. Opt-in community & creator submissions feeds (`poe2db.tw`, `pobb.in`, `maxroll.gg`,
+     or inline `pob_code`) across global and Mainland China playgrounds
+  4. Optional bootstrap seed (`--bootstrap-file`) when initializing a new league
 
 Runs headless LuaJIT Path of Building 2 dewatering only for newly added or changed `pob_hash`
-entries, and writes release-ready artifacts:
+(or `POE2_PATCH`) entries, and writes release-ready artifacts:
   - `manifest.json`
   - `builds_<league_slug>_<mode>.json.gz`
-  - `web_builds.json` (lightweight edge payload for poe2brain.clifan.com)
+  - `ladder_<league_slug>.json.gz` (when GGG OAuth ladder credentials are present)
+  - `web_builds.json` (multi-mode lightweight edge payload for poe2brain.clifan.com)
 """
 
 from __future__ import annotations
@@ -28,11 +31,10 @@ import json
 import os
 import tempfile
 import time
-from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlparse
 
 import httpx
 
@@ -45,28 +47,21 @@ from poe2brain.config import (
     USER_AGENT,
 )
 from poe2brain.http import Poe2HttpClient
+from poe2brain.knowledge.meta import MetaService
 from poe2brain.ninja.service import (
-    POENINJA_CHAR_POB_RAW_URL,
-    POENINJA_ORIGIN,
     NinjaBuildsService,
     _derive_mobility_and_chase,
     _league_family_specs,
 )
-from poe2brain.ninja.store import compute_pob_hash, normalize_league_slug, utc_now_iso
+from poe2brain.ninja.store import BuildStore, compute_pob_hash, normalize_league_slug, utc_now_iso
 from poe2brain.ninja.xml_inspector import inspect_pob2_xml_or_code
 
+_CLOSED_BATCH_HOSTS = frozenset({"poe.ninja", "www.poe.ninja", "poe2.ninja"})
 
-def _parse_iso_utc(raw: str | None) -> datetime | None:
-    if not raw or not raw.strip():
-        return None
-    cleaned = raw.strip()
-    if cleaned.endswith("Z"):
-        cleaned = cleaned[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(cleaned)
-        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-    except ValueError:
-        return None
+
+def _is_closed_batch_build_url(raw_url: str) -> bool:
+    host = (urlparse(raw_url).hostname or "").lower()
+    return host in _CLOSED_BATCH_HOSTS
 
 
 def _write_deterministic_gzip_json(path: Path, payload: Mapping[str, Any]) -> str:
@@ -84,7 +79,7 @@ def _load_previous_from_dir(prev_dir: Path) -> dict[tuple[str, str], list[dict[s
     slices: dict[tuple[str, str], list[dict[str, Any]]] = {}
     if not prev_dir.is_dir():
         return slices
-    for gz_path in sorted(prev_dir.glob("*.json.gz")):
+    for gz_path in sorted(prev_dir.glob("builds_*.json.gz")):
         try:
             with gzip.open(gz_path, "rt", encoding="utf-8") as fh:
                 payload = json.load(fh)
@@ -106,12 +101,12 @@ def _load_previous_from_manifest_url(
 ) -> dict[tuple[str, str], list[dict[str, Any]]]:
     slices: dict[tuple[str, str], list[dict[str, Any]]] = {}
     try:
-        resp = client.sync_client.get(manifest_url, follow_redirects=True)
+        resp = client.get_response(manifest_url)
         if resp.status_code == 404:
             return slices
         resp.raise_for_status()
         manifest = resp.json()
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, ValueError, RuntimeError) as exc:
         print(
             f"[sync_build_index] Previous manifest unavailable "
             f"({type(exc).__name__}); starting clean."
@@ -126,10 +121,10 @@ def _load_previous_from_manifest_url(
             continue
         url = asset if "://" in asset else urljoin(manifest_url, asset)
         try:
-            sr = client.sync_client.get(url, follow_redirects=True)
+            sr = client.get_response(url)
             sr.raise_for_status()
             payload = json.loads(gzip.decompress(sr.content).decode("utf-8"))
-        except (httpx.HTTPError, OSError, ValueError) as exc:
+        except (httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
             print(f"[sync_build_index] Skipped previous slice {asset}: {exc}")
             continue
         lslug = str(
@@ -143,8 +138,12 @@ def _load_previous_from_manifest_url(
     return slices
 
 
-def _fetch_ggg_client_token(
-    client: Poe2HttpClient, client_id: str, client_secret: str
+def fetch_ggg_client_token(
+    client: Poe2HttpClient,
+    client_id: str,
+    client_secret: str,
+    *,
+    scope: str = "service:leagues:ladder",
 ) -> str | None:
     try:
         resp = client.sync_client.post(
@@ -153,7 +152,7 @@ def _fetch_ggg_client_token(
                 "client_id": client_id,
                 "client_secret": client_secret,
                 "grant_type": "client_credentials",
-                "scope": "service:leagues:ladder",
+                "scope": scope,
             },
             headers={"User-Agent": USER_AGENT},
         )
@@ -162,21 +161,22 @@ def _fetch_ggg_client_token(
         return token or None
     except (httpx.HTTPError, ValueError) as exc:
         print(
-            f"[sync_build_index] GGG OAuth client_credentials failed "
+            f"[sync_build_index] GGG OAuth client_credentials ({scope}) failed "
             f"({type(exc).__name__}): {exc}"
         )
         return None
 
 
-def _fetch_ggg_ladder_entries(
+def fetch_ggg_ladder_entries(
     client: Poe2HttpClient,
     *,
     league_name: str,
     access_token: str,
     limit: int = 200,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int]:
     """Fetch top PoE2 ladder identities from official GGG OAuth API (`service:leagues:ladder`)."""
     out: list[dict[str, Any]] = []
+    total_reported = 0
     enc_league = quote(league_name, safe="")
     page_size = 200
     offset = 0
@@ -184,7 +184,7 @@ def _fetch_ggg_ladder_entries(
         batch_limit = min(page_size, limit - offset)
         url = f"{GGG_API_BASE_URL}/league/{enc_league}/ladder"
         try:
-            resp = client.sync_client.get(
+            data = client.get_json(
                 url,
                 params={"realm": "poe2", "limit": str(batch_limit), "offset": str(offset)},
                 headers={
@@ -192,12 +192,13 @@ def _fetch_ggg_ladder_entries(
                     "User-Agent": USER_AGENT,
                 },
             )
-            resp.raise_for_status()
-            data = resp.json()
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, RuntimeError) as exc:
             print(f"[sync_build_index] GGG ladder fetch failed for {league_name!r}: {exc}")
             break
-        entries = (data.get("ladder") or {}).get("entries") or data.get("entries") or []
+        ladder_obj = data.get("ladder") if isinstance(data.get("ladder"), Mapping) else data
+        if isinstance(ladder_obj, Mapping) and isinstance(ladder_obj.get("total"), int):
+            total_reported = max(total_reported, int(ladder_obj["total"]))
+        entries = (ladder_obj.get("entries") if isinstance(ladder_obj, Mapping) else None) or []
         if not entries:
             break
         for ent in entries:
@@ -207,6 +208,8 @@ def _fetch_ggg_ladder_entries(
             char_name = str(char.get("name") or "").strip()
             if not acct_name or not char_name:
                 continue
+            depth_obj = char.get("depth") if isinstance(char.get("depth"), Mapping) else {}
+            depth_val = depth_obj.get("solo") or depth_obj.get("default")
             out.append(
                 {
                     "account": acct_name,
@@ -215,42 +218,144 @@ def _fetch_ggg_ladder_entries(
                     "experience": int(char.get("experience") or 0),
                     "rank": int(ent.get("rank") or 0) or None,
                     "class_name": str(char.get("class") or "Unknown"),
+                    "dead": bool(ent.get("dead", False)),
+                    "delve_depth": int(depth_val) if isinstance(depth_val, (int, float)) else None,
                 }
             )
         if len(entries) < batch_limit:
             break
         offset += batch_limit
         time.sleep(0.5)
-    return out
+    return out, total_reported or len(out)
+
+
+def _summarize_ggg_mode_ladder(
+    meta_svc: MetaService,
+    *,
+    league_name: str,
+    mode_key: str,
+    rows: Sequence[Mapping[str, Any]],
+    total_characters: int,
+) -> dict[str, Any]:
+    asc_counts: dict[str, int] = {}
+    cls_counts: dict[str, int] = {}
+    leaders: list[dict[str, Any]] = []
+    lv100 = 0
+    dead_cnt = 0
+    levels: list[int] = []
+
+    for idx, row in enumerate(rows, start=1):
+        resolved = meta_svc._resolve_character_class_and_ascendancy(
+            str(row.get("class_name") or "")
+        )
+        if resolved is None:
+            continue
+        base_cls, asc_name = resolved
+        lvl = int(row.get("level") or 1)
+        levels.append(lvl)
+        if lvl >= 100:
+            lv100 += 1
+        if row.get("dead"):
+            dead_cnt += 1
+        cls_counts[base_cls] = cls_counts.get(base_cls, 0) + 1
+        if asc_name:
+            asc_counts[asc_name] = asc_counts.get(asc_name, 0) + 1
+        if len(leaders) < 15:
+            leaders.append(
+                {
+                    "rank": int(row.get("rank") or idx),
+                    "character_name": row["character"],
+                    "account_name": row["account"],
+                    "class_name": base_cls,
+                    "ascendancy_name": asc_name,
+                    "level": lvl,
+                    "experience": row.get("experience"),
+                    "dead": bool(row.get("dead", False)),
+                    "delve_depth": row.get("delve_depth"),
+                }
+            )
+
+    sampled = max(1, sum(cls_counts.values()))
+    asc_shares = [
+        {
+            "ascendancy_name": asc,
+            "class_name": meta_svc._asc_to_class[asc],
+            "share_pct": round((cnt / sampled) * 100.0, 2),
+            "character_count": cnt,
+            "trend": 0,
+        }
+        for asc, cnt in sorted(asc_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    cls_shares = [
+        {
+            "class_name": cls_nm,
+            "share_pct": round((cnt / sampled) * 100.0, 2),
+            "character_count": cnt,
+            "ascendancies": [a["ascendancy_name"] for a in asc_shares if a["class_name"] == cls_nm],
+        }
+        for cls_nm, cnt in sorted(cls_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    return {
+        "league_name": league_name,
+        "mode": mode_key,
+        "hardcore": mode_key in ("hc_trade", "hc_ssf"),
+        "ssf": mode_key in ("ssf", "hc_ssf"),
+        "source": "ggg_oauth_ladder",
+        "total_characters": max(total_characters, len(rows)),
+        "sampled_characters": sum(cls_counts.values()),
+        "level_100_count": lv100,
+        "dead_count": dead_cnt,
+        "min_level": min(levels) if levels else None,
+        "max_level": max(levels) if levels else None,
+        "unlisted_share_pct": 0.0,
+        "ascendancy_shares": asc_shares,
+        "class_shares": cls_shares,
+        "xp_leaders": leaders[:10],
+        "delve_leaders": [],
+    }
 
 
 def _load_community_submissions(
-    client: Poe2HttpClient, feed: str | None
+    client: Poe2HttpClient, feeds: Sequence[str]
 ) -> list[dict[str, Any]]:
-    if not feed or not feed.strip():
-        return []
-    raw_feed = feed.strip()
-    try:
-        if raw_feed.startswith(("http://", "https://")):
-            r = client.sync_client.get(raw_feed, follow_redirects=True)
-            if r.status_code == 404:
-                return []
-            r.raise_for_status()
-            data = r.json()
-        else:
-            p = Path(raw_feed)
-            if not p.is_file():
-                return []
-            data = json.loads(p.read_text(encoding="utf-8"))
-    except (httpx.HTTPError, OSError, ValueError) as exc:
-        print(f"[sync_build_index] Community feed skipped ({type(exc).__name__}): {exc}")
-        return []
+    merged: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for feed in feeds:
+        raw_feed = (feed or "").strip()
+        if not raw_feed:
+            continue
+        try:
+            if raw_feed.startswith(("http://", "https://")):
+                r = client.get_response(raw_feed)
+                if r.status_code == 404:
+                    continue
+                r.raise_for_status()
+                data = r.json()
+            else:
+                p = Path(raw_feed)
+                if not p.is_file():
+                    continue
+                data = json.loads(p.read_text(encoding="utf-8"))
+        except (httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
+            print(
+                f"[sync_build_index] Community feed {raw_feed} skipped "
+                f"({type(exc).__name__}): {exc}"
+            )
+            continue
 
-    if isinstance(data, list):
-        return [x for x in data if isinstance(x, dict)]
-    if isinstance(data, Mapping) and isinstance(data.get("submissions"), list):
-        return [x for x in data["submissions"] if isinstance(x, dict)]
-    return []
+        items: list[Any] = []
+        if isinstance(data, list):
+            items = data
+        elif isinstance(data, Mapping) and isinstance(data.get("submissions"), list):
+            items = data["submissions"]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            dedup_key = str(item.get("url") or item.get("pob_code") or "").strip()
+            if dedup_key and dedup_key not in seen_keys:
+                seen_keys.add(dedup_key)
+                merged.append(item)
+    return merged
 
 
 def _hydrate_pob_record(
@@ -265,6 +370,7 @@ def _hydrate_pob_record(
     live_refreshed: bool,
     existing: Mapping[str, Any] | None = None,
     experience: int | None = None,
+    rank: int | None = None,
 ) -> dict[str, Any]:
     insp = inspect_pob2_xml_or_code(code)
     pob_hash = compute_pob_hash(code)
@@ -306,10 +412,11 @@ def _hydrate_pob_record(
     )
     if experience is not None:
         rec["experience"] = experience
+    if rank is not None:
+        rec["rank_within_ascendancy"] = rank
     mob_tags, chase_uniques = _derive_mobility_and_chase(rec)
     rec["mobility_tags"] = mob_tags
     rec["t0_chase_uniques"] = chase_uniques
-    # Invalidate cached PoB2 audit if the underlying PoB code changed
     if existing is not None and existing.get("pob_hash") != pob_hash:
         for k in (
             "dewatered_dps",
@@ -399,16 +506,22 @@ def _enrich_records_with_pob2(
 def _build_web_payload(
     *,
     league: str,
+    league_slug: str,
     updated_at: str,
-    primary_slice_path: Path,
+    slice_paths: Sequence[Path],
     sources: list[str],
     modes_summary: dict[str, int],
 ) -> dict[str, Any]:
-    """Generate the compact, PoB-code-free `web_builds.json` for poe2brain.clifan.com."""
+    """Generate the compact, multi-mode PoB-code-free `web_builds.json` for poe2brain.clifan.com."""
     with tempfile.TemporaryDirectory() as td:
+        temp_dir = Path(td)
+        store = BuildStore(temp_dir / "builds.sqlite")
+        for sp in slice_paths:
+            store.import_json_gz(sp, default_league_slug=league_slug)
+
         with NinjaBuildsService(
-            corpus_path=primary_slice_path,
-            cache_dir=Path(td),
+            build_store_path=store.db_path,
+            cache_dir=temp_dir,
             auto_sync_index=False,
         ) as ns:
             presets_out: dict[str, list[str]] = {}
@@ -492,10 +605,8 @@ def sync_build_index(
     previous_dir: Path | None = None,
     previous_manifest_url: str | None = None,
     bootstrap_file: Path | None = None,
-    community_feed: str | None = None,
+    community_feeds: Sequence[str] = (),
     ggg_limit: int = 200,
-    max_live_fetches: int = 120,
-    stale_hours: float = 72.0,
     max_pob_audits: int = 300,
     skip_pob_audit: bool = False,
     force_reaudit: bool = False,
@@ -506,7 +617,6 @@ def sync_build_index(
     base_league = family["sc_trade"][0]
     league_slug = normalize_league_slug(base_league)
     updated_at = utc_now_iso()
-    stale_cutoff = datetime.now(UTC) - timedelta(hours=stale_hours)
 
     client = Poe2HttpClient()
     try:
@@ -526,11 +636,11 @@ def sync_build_index(
                 row = dict(rec)
                 if row.get("dewatered_dps") is not None and not row.get("audit_patch"):
                     row["audit_patch"] = b_patch
+                row["live_refreshed"] = False
                 b_rows.append(row)
             slices[(league_slug, "sc_trade")] = b_rows
             print(f"[sync_build_index] Bootstrapped {len(b_rows)} records from {bootstrap_file}.")
 
-        # Index existing records by (league_slug, mode) -> {(acct_low, char_low): rec}
         by_slice: dict[tuple[str, str], dict[tuple[str, str], dict[str, Any]]] = {}
         for key, rows in slices.items():
             bucket = by_slice.setdefault(key, {})
@@ -546,174 +656,160 @@ def sync_build_index(
                 ):
                     clean = dict(rec)
                     clean.setdefault("mode", key[1])
+                    clean["live_refreshed"] = False
                     clean.setdefault("pob_hash", compute_pob_hash(clean.get("pob_code")))
                     bucket[ident] = clean
-
-        # Fetch live snapshot-versions slugs per mode from poe.ninja
-        with NinjaBuildsService(http_client=client, auto_sync_index=False) as nsvc:
-            snap_state = nsvc.get_snapshot_state(base_league, force_refresh=True)
 
         # 2. Official GGG OAuth 2.1 Ladder ingestion across all 4 modes (when credentials exist)
         ggg_id = os.environ.get("GGG_OAUTH_CLIENT_ID", "").strip()
         ggg_secret = os.environ.get("GGG_OAUTH_CLIENT_SECRET", "").strip()
-        live_fetches_used = 0
+        ladder_asset_name: str | None = None
+        ladder_sha: str | None = None
 
         if ggg_id and ggg_secret:
-            token = _fetch_ggg_client_token(client, ggg_id, ggg_secret)
+            token = fetch_ggg_client_token(client, ggg_id, ggg_secret)
             if token:
-                for mode_key, (disp_name, lurl, default_snap) in family.items():
-                    m_snap = snap_state.modes.get(mode_key)
-                    ov_slug = (m_snap.snapshot_name if m_snap else None) or default_snap
-                    ladder_rows = _fetch_ggg_ladder_entries(
-                        client, league_name=disp_name, access_token=token, limit=ggg_limit
+                ladder_modes: dict[str, dict[str, Any]] = {}
+                with MetaService(http_client=client) as meta_svc:
+                    meta_svc._ensure_tree_loaded()
+                    for mode_key, (disp_name, _, _) in family.items():
+                        ladder_rows, total_chars = fetch_ggg_ladder_entries(
+                            client, league_name=disp_name, access_token=token, limit=ggg_limit
+                        )
+                        print(
+                            f"[sync_build_index] GGG ladder {disp_name!r} ({mode_key}): "
+                            f"{len(ladder_rows)} entries"
+                        )
+                        if not ladder_rows:
+                            continue
+                        ladder_modes[mode_key] = _summarize_ggg_mode_ladder(
+                            meta_svc,
+                            league_name=disp_name,
+                            mode_key=mode_key,
+                            rows=ladder_rows,
+                            total_characters=total_chars,
+                        )
+                        bucket = by_slice.get((league_slug, mode_key))
+                        if bucket:
+                            for lrow in ladder_rows:
+                                ident = (lrow["account"].lower(), lrow["character"].lower())
+                                prev = bucket.get(ident)
+                                if prev is not None:
+                                    prev["level"] = lrow["level"]
+                                    prev["experience"] = lrow["experience"]
+                                    if lrow.get("rank"):
+                                        prev["rank_within_ascendancy"] = lrow["rank"]
+                                    prev["live_refreshed"] = True
+
+                if ladder_modes:
+                    ladder_asset_name = f"ladder_{league_slug}.json.gz"
+                    ladder_payload = {
+                        "schema_version": 1,
+                        "patch": POE2_PATCH,
+                        "league": base_league,
+                        "league_slug": league_slug,
+                        "updated_at": updated_at,
+                        "modes": ladder_modes,
+                    }
+                    ladder_sha = _write_deterministic_gzip_json(
+                        out_dir / ladder_asset_name, ladder_payload
                     )
                     print(
-                        f"[sync_build_index] GGG ladder {disp_name!r} ({mode_key}): "
-                        f"{len(ladder_rows)} entries"
+                        f"[sync_build_index] Wrote {ladder_asset_name} "
+                        f"({len(ladder_modes)} GGG ladder modes)."
                     )
-                    bucket = by_slice.setdefault((league_slug, mode_key), {})
-                    for lrow in ladder_rows:
-                        if live_fetches_used >= max_live_fetches:
-                            break
-                        ident = (lrow["account"].lower(), lrow["character"].lower())
-                        prev = bucket.get(ident)
-                        if (
-                            prev is not None
-                            and prev.get("experience") == lrow["experience"]
-                            and prev.get("level") == lrow["level"]
-                            and prev.get("pob_code")
-                        ):
-                            continue
-                        try:
-                            r = client.sync_client.get(
-                                POENINJA_CHAR_POB_RAW_URL,
-                                params={
-                                    "overview": ov_slug,
-                                    "type": "exp",
-                                    "account": lrow["account"],
-                                    "name": lrow["character"],
-                                },
-                                headers={"Accept": "text/plain, */*"},
-                            )
-                            live_fetches_used += 1
-                            time.sleep(pace_seconds)
-                            if r.status_code != 200 or not r.text.strip():
-                                continue
-                            acct_q = quote(lrow["account"], safe="")
-                            char_q = quote(lrow["character"], safe="")
-                            ninja_url = (
-                                f"{POENINJA_ORIGIN}/poe2/builds/{lurl}/character/"
-                                f"{acct_q}/{char_q}"
-                            )
-                            bucket[ident] = _hydrate_pob_record(
-                                code=r.text.strip(),
-                                account=lrow["account"],
-                                character=lrow["character"],
-                                league=disp_name,
-                                mode=mode_key,
-                                ninja_url=ninja_url,
-                                source="ggg_ladder_live",
-                                live_refreshed=True,
-                                existing=prev,
-                                experience=lrow["experience"],
-                            )
-                        except (httpx.HTTPError, ValueError):
-                            continue
+        else:
+            print(
+                "[sync_build_index] GGG_OAUTH_CLIENT_ID / GGG_OAUTH_CLIENT_SECRET unset; "
+                "skipping GGG OAuth ladder sync."
+            )
 
-        # 3. Polite live refresh of stalest existing records via /poe2/pob/raw/overview/code
-        stale_candidates: list[tuple[str, tuple[str, str], tuple[str, str], dict[str, Any]]] = []
-        for s_key, bucket in by_slice.items():
-            for ident, rec in bucket.items():
-                dt = _parse_iso_utc(str(rec.get("fetched_at") or ""))
-                if dt is None or dt < stale_cutoff:
-                    stale_candidates.append((str(rec.get("fetched_at") or ""), s_key, ident, rec))
-        stale_candidates.sort(key=lambda item: item[0])
-
-        refreshed_count = 0
-        for _, s_key, ident, rec in stale_candidates:
-            if live_fetches_used >= max_live_fetches:
-                break
-            mode_key = s_key[1]
-            disp_name, lurl, default_snap = family.get(mode_key, family["sc_trade"])
-            m_snap = snap_state.modes.get(mode_key)
-            ov_slug = (m_snap.snapshot_name if m_snap else None) or default_snap
-            try:
-                r = client.sync_client.get(
-                    POENINJA_CHAR_POB_RAW_URL,
-                    params={
-                        "overview": ov_slug,
-                        "type": "exp",
-                        "account": rec["account"],
-                        "name": rec["character"],
-                    },
-                    headers={"Accept": "text/plain, */*"},
-                )
-                live_fetches_used += 1
-                time.sleep(pace_seconds)
-                if r.status_code == 200 and r.text.strip():
-                    ninja_url = str(rec.get("ninja_url") or "") or (
-                        f"{POENINJA_ORIGIN}/poe2/builds/{lurl}/character/"
-                        f"{quote(rec['account'], safe='')}/{quote(rec['character'], safe='')}"
-                    )
-                    by_slice[s_key][ident] = _hydrate_pob_record(
-                        code=r.text.strip(),
-                        account=rec["account"],
-                        character=rec["character"],
-                        league=disp_name,
-                        mode=mode_key,
-                        ninja_url=ninja_url,
-                        source="poeninja_live_pob",
-                        live_refreshed=True,
-                        existing=rec,
-                    )
-                    refreshed_count += 1
-            except (httpx.HTTPError, ValueError):
-                continue
-
-        print(
-            f"[sync_build_index] Live fetches used: {live_fetches_used}/{max_live_fetches} "
-            f"(refreshed {refreshed_count} existing builds)."
-        )
-
-        # 4. Community opt-in submissions feed
-        submissions = _load_community_submissions(client, community_feed)
+        # 3. Opt-in community & creator submissions feeds (skipping closed poe.ninja batch URLs)
+        submissions = _load_community_submissions(client, community_feeds)
         if submissions:
             with NinjaBuildsService(
                 http_client=client,
                 auto_sync_index=False,
                 min_uncached_char_interval_seconds=pace_seconds,
             ) as c_nsvc:
-                bucket = by_slice.setdefault((league_slug, "sc_trade"), {})
                 added_comm = 0
-                for sub in submissions[:50]:
+                skipped_closed = 0
+                for sub in submissions[:100]:
+                    inline_code = str(sub.get("pob_code") or "").strip()
                     src_url = str(sub.get("url") or "").strip()
+                    raw_league = str(sub.get("league") or base_league).strip()
+                    sub_mode_hint = str(sub.get("mode") or "").strip()
+                    inferred_mode, sub_family = _league_family_specs(raw_league)
+                    eff_mode = (
+                        sub_mode_hint
+                        if sub_mode_hint in ("sc_trade", "hc_trade", "ssf", "hc_ssf")
+                        else inferred_mode
+                    )
+                    eff_league_name = sub_family.get(eff_mode, family["sc_trade"])[0]
+                    eff_slug = normalize_league_slug(eff_league_name)
+                    bucket = by_slice.setdefault((eff_slug, eff_mode), {})
+
+                    if inline_code:
+                        acct = str(sub.get("account") or "community").strip()
+                        char = (
+                            str(sub.get("character") or "").strip()
+                            or f"build-{compute_pob_hash(inline_code)[:8]}"
+                        )
+                        ident = (acct.lower(), char.lower())
+                        bucket[ident] = _hydrate_pob_record(
+                            code=inline_code,
+                            account=acct,
+                            character=char,
+                            league=eff_league_name,
+                            mode=eff_mode,
+                            ninja_url=src_url,
+                            source=str(sub.get("source") or "community_pob"),
+                            live_refreshed=True,
+                            existing=bucket.get(ident),
+                        )
+                        added_comm += 1
+                        continue
+
                     if not src_url:
                         continue
+                    if _is_closed_batch_build_url(src_url):
+                        skipped_closed += 1
+                        continue
+
                     try:
                         imp = c_nsvc.fetch_character(src_url)
                         acct = imp.account or "community"
                         char = imp.character or f"build-{compute_pob_hash(imp.pob_code)[:8]}"
                         ident = (acct.lower(), char.lower())
-                        bucket[ident] = _hydrate_pob_record(
+                        final_league = imp.league or eff_league_name
+                        final_mode, _ = _league_family_specs(final_league)
+                        if sub_mode_hint in ("sc_trade", "hc_trade", "ssf", "hc_ssf"):
+                            final_mode = sub_mode_hint
+                        target_bucket = by_slice.setdefault(
+                            (normalize_league_slug(final_league), final_mode), {}
+                        )
+                        target_bucket[ident] = _hydrate_pob_record(
                             code=imp.pob_code,
                             account=acct,
                             character=char,
-                            league=imp.league or base_league,
-                            mode="sc_trade",
+                            league=final_league,
+                            mode=final_mode,
                             ninja_url=imp.ninja_url or src_url,
                             source="community_pob",
                             live_refreshed=True,
-                            existing=bucket.get(ident),
+                            existing=target_bucket.get(ident),
                         )
                         added_comm += 1
-                    except Exception:
+                    except Exception as exc:
+                        print(f"[sync_build_index] Skipped submission {src_url}: {exc}")
                         continue
-                print(f"[sync_build_index] Merged {added_comm} community submissions.")
+                print(
+                    f"[sync_build_index] Merged {added_comm} community submissions "
+                    f"(skipped {skipped_closed} closed-API URLs)."
+                )
 
-        # 5. Headless PoB2 dewatering audit (only changed/unaudited builds)
-        all_records_flat = [
-            rec for bucket in by_slice.values() for rec in bucket.values()
-        ]
+        # 4. Headless PoB2 dewatering audit (only changed/unaudited/patch-bumped builds)
+        all_records_flat = [rec for bucket in by_slice.values() for rec in bucket.values()]
         if not skip_pob_audit:
             audited = _enrich_records_with_pob2(
                 all_records_flat,
@@ -722,11 +818,11 @@ def sync_build_index(
             )
             print(f"[sync_build_index] PoB2 dewatered {audited} new/changed builds.")
 
-        # 6. Write deterministic slice archives, manifest.json, and web_builds.json
+        # 5. Write deterministic slice archives, manifest.json, and multi-mode web_builds.json
         manifest_slices: list[dict[str, Any]] = []
         modes_summary: dict[str, int] = {}
         all_sources: set[str] = set()
-        primary_slice_path: Path | None = None
+        league_slice_paths: list[Path] = []
 
         for (sl_league, sl_mode), bucket in sorted(by_slice.items()):
             records = sorted(
@@ -743,7 +839,8 @@ def sync_build_index(
             disp_league = family.get(sl_mode, family["sc_trade"])[0]
             slice_sources = sorted({str(r.get("source") or "build_index") for r in records})
             all_sources.update(slice_sources)
-            modes_summary[sl_mode] = len(records)
+            if sl_league == league_slug:
+                modes_summary[sl_mode] = len(records)
 
             asset_name = f"builds_{sl_league}_{sl_mode}.json.gz"
             asset_path = out_dir / asset_name
@@ -759,10 +856,8 @@ def sync_build_index(
                 "builds": records,
             }
             sha = _write_deterministic_gzip_json(asset_path, slice_payload)
-            if sl_league == league_slug and sl_mode == "sc_trade":
-                primary_slice_path = asset_path
-            elif primary_slice_path is None:
-                primary_slice_path = asset_path
+            if sl_league == league_slug:
+                league_slice_paths.append(asset_path)
 
             manifest_slices.append(
                 {
@@ -781,11 +876,12 @@ def sync_build_index(
                 }
             )
 
-        if primary_slice_path is not None:
+        if league_slice_paths:
             web_payload = _build_web_payload(
                 league=base_league,
+                league_slug=league_slug,
                 updated_at=updated_at,
-                primary_slice_path=primary_slice_path,
+                slice_paths=league_slice_paths,
                 sources=sorted(all_sources),
                 modes_summary=modes_summary,
             )
@@ -799,7 +895,7 @@ def sync_build_index(
                 f"({web_path.stat().st_size / 1024:.1f} KB, {len(web_payload['builds'])} builds)."
             )
 
-        manifest = {
+        manifest: dict[str, Any] = {
             "schema_version": 1,
             "patch": POE2_PATCH,
             "updated_at": updated_at,
@@ -808,6 +904,10 @@ def sync_build_index(
             "web_index_asset": "web_builds.json",
             "slices": manifest_slices,
         }
+        if ladder_asset_name and ladder_sha:
+            manifest["ladder_asset"] = ladder_asset_name
+            manifest["ladder_sha256"] = ladder_sha
+
         manifest_path = out_dir / "manifest.json"
         manifest_path.write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
@@ -830,10 +930,8 @@ def main() -> None:
         help="Remote manifest URL to load incremental baseline from (pass '' to disable).",
     )
     parser.add_argument("--bootstrap-file", type=Path, default=None)
-    parser.add_argument("--community-feed", default=None)
+    parser.add_argument("--community-feed", action="append", default=[])
     parser.add_argument("--ggg-limit", type=int, default=200)
-    parser.add_argument("--max-live-fetches", type=int, default=120)
-    parser.add_argument("--stale-hours", type=float, default=72.0)
     parser.add_argument("--max-pob-audits", type=int, default=300)
     parser.add_argument("--skip-pob-audit", action="store_true")
     parser.add_argument("--force-reaudit", action="store_true")
@@ -846,10 +944,8 @@ def main() -> None:
         previous_dir=args.previous_dir,
         previous_manifest_url=args.previous_manifest_url or None,
         bootstrap_file=args.bootstrap_file,
-        community_feed=args.community_feed,
+        community_feeds=args.community_feed,
         ggg_limit=args.ggg_limit,
-        max_live_fetches=args.max_live_fetches,
-        stale_hours=args.stale_hours,
         max_pob_audits=args.max_pob_audits,
         skip_pob_audit=args.skip_pob_audit,
         force_reaudit=args.force_reaudit,

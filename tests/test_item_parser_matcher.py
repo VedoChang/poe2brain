@@ -874,7 +874,7 @@ def test_trade_advisor_routing_and_deduplication() -> None:
         http_client.close()
 
 
-def test_trade_advisor_live_candidates_with_pob2_text() -> None:
+def test_live_trade_advisor_candidates_with_pob2_text() -> None:
     """Live round-trip: find real PoE2 Boots upgrades in Forbidden Rites with ready PoB2 text."""
     advisor = TradeAdvisor()
     res = advisor.find_trade_candidates(

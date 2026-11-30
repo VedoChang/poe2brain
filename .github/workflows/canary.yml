@@ -1,0 +1,73 @@
+name: Upstream & CN Mirror Canary
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      league:
+        description: "Optional PoE2 league override"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-canary
+  cancel-in-progress: true
+
+jobs:
+  canary:
+    name: Probe Upstream APIs, Edges & CN Mirrors
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run upstream & mirror canary
+        id: probe
+        continue-on-error: true
+        run: |
+          ARGS=(--json-out dist/canary_report.json --md-out dist/canary_summary.md)
+          if [ -n "${{ inputs.league }}" ]; then
+            ARGS+=(--league "${{ inputs.league }}")
+          fi
+          uv run python scripts/run_canary.py "${ARGS[@]}"
+
+      - name: Open or close tracking issue on required-feed regression
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.probe.outcome }}
+        run: |
+          TITLE="[Canary] PoE2 upstream feed or edge regression detected"
+          EXISTING_NUM="$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')"
+          if [ "${OUTCOME}" != "success" ]; then
+            BODY="$(cat dist/canary_summary.md)"
+            RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            FULL_BODY="${BODY}"$'\n'"Workflow run: ${RUN_URL}"
+            if [ -n "${EXISTING_NUM}" ]; then
+              gh issue comment "${EXISTING_NUM}" --body "${FULL_BODY}"
+            else
+              gh issue create --title "${TITLE}" --body "${FULL_BODY}"
+            fi
+            exit 1
+          elif [ -n "${EXISTING_NUM}" ]; then
+            gh issue close "${EXISTING_NUM}" --comment "All required PoE2 upstream feeds recovered in ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}."
+          fi
+
+      - name: Enforce canary result on manual dispatch
+        if: steps.probe.outcome != 'success'
+        run: exit 1
