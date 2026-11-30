@@ -32,22 +32,6 @@ def strip_inline_markup(text: str) -> str:
     return " ".join(cleaned.split())
 
 
-_SPIRIT_BEASTS: dict[str, str] = {
-    "巨熊": "Bear",
-    "头狼": "Wolf",
-    "野猪": "Boar",
-    "蛮牛": "Ox",
-    "枭": "Owl",
-    "豹": "Cat",
-    "狂猿": "Primate",
-    "蛇": "Serpent",
-}
-_RADIUS_SIZES: dict[str, str] = {
-    "小型": "Small",
-    "中型": "Medium",
-    "大型": "Large",
-    "极大型": "Very Large",
-}
 _ZH_DMG_TYPES: dict[str, str] = {
     "物理": "Physical",
     "火焰": "Fire",
@@ -55,76 +39,24 @@ _ZH_DMG_TYPES: dict[str, str] = {
     "冰冷": "Cold",
     "闪电": "Lightning",
     "混沌": "Chaos",
-    "元素": "Elemental",
 }
 
+# Only CN client phrasings absent from official `zh_item_modifiers` templates.
 _CN_CLIENT_MOD_PATTERNS: tuple[tuple[re.Pattern[str], Any], ...] = (
     (re.compile(r"^具有 (\d+) 个咒符位$"), lambda m: f"Has {m[1]} Charm Slot"),
-    (re.compile(r"^(?:咒符|护符)栏 \+(\d+)$"), lambda m: f"+{m[1]} Charm Slot"),
     (
-        re.compile(r"^回复速度(提高|降低) (\d+)%$"),
-        lambda m: f"{m[2]}% {'increased' if m[1] == '提高' else 'reduced'} Recovery rate",
-    ),
-    (
-        re.compile(r"^充能次数(提高|降低) (\d+)%$"),
-        lambda m: f"{m[2]}% {'increased' if m[1] == '提高' else 'reduced'} Charges",
-    ),
-    (
-        re.compile(r"^获得的(?:护符|咒符)充能(提高|降低) (\d+)%$"),
-        lambda m: f"{m[2]}% {'increased' if m[1] == '提高' else 'reduced'} Charm Charges gained",
+        re.compile(r"^(回复速度|充能次数)(提高|降低) (\d+)%$"),
+        lambda m: (
+            f"{m[3]}% {'increased' if m[2] == '提高' else 'reduced'} "
+            f"{'Recovery rate' if m[1] == '回复速度' else 'Charges'}"
+        ),
     ),
     (
         re.compile(r"^(?:护符|咒符)每秒获得 (\d+(?:\.\d+)?) 次充能$"),
         lambda m: f"Charms gain {m[1]} Charges per second",
     ),
-    (
-        re.compile(r"^每秒获得 (\d+(?:\.\d+)?) 次充能$"),
-        lambda m: f"Gains {m[1]} Charges per Second",
-    ),
-    (
-        re.compile(r"^将范围升级为(小型|中型|大型|极大型)$"),
-        lambda m: f"Upgrades radius to {_RADIUS_SIZES[m[1]]}",
-    ),
-    (
-        re.compile(r"^(前缀|后缀)效果提高 (\d+)%$"),
-        lambda m: (
-            f"{m[2]}% increased Effect of {'Prefix' if m[1] == '前缀' else 'Suffix'} Modifiers"
-        ),
-    ),
-    (
-        re.compile(r"^你每拥有一个重复的法师遗产，所有法师遗产效果提高 (\d+)%$"),
-        lambda m: (
-            f"All Mage's Legacies have {m[1]}% increased effect "
-            "per duplicate Mage's Legacy you have"
-        ),
-    ),
     (re.compile(r"^(\d+) 个毁面首领$"), lambda m: f"{m[1]} Broken Boss Faces"),
-    (
-        re.compile(r"^\+?(\d+)% 的护甲同样作用于元素伤害$"),
-        lambda m: f"+{m[1]}% of Armour also applies to Elemental Damage",
-    ),
-    (
-        re.compile(r"^获得相当于闪避值 (\d+)% 的(?:偏转值|偏斜值)$"),
-        lambda m: f"Gain Deflection Rating equal to {m[1]}% of Evasion Rating",
-    ),
-    (
-        re.compile(r"^能量护盾充能时间提前 (\d+)%$"),
-        lambda m: f"{m[1]}% faster start of Energy Shield Recharge",
-    ),
-    (
-        re.compile(r"^药剂的魔力回复提高 (\d+)%$"),
-        lambda m: f"{m[1]}% increased Mana Recovery from Flasks",
-    ),
-    (
-        re.compile(r"^药剂的生命回复提高 (\d+)%$"),
-        lambda m: f"{m[1]}% increased Life Recovery from Flasks",
-    ),
     (re.compile(r"^生命药剂回复总降 (\d+)%$"), lambda m: f"{m[1]}% less Life Flask Recovery"),
-    (
-        re.compile(r"^效果期间，每秒回复符文结界上限的 (\d+(?:\.\d+)?)%$"),
-        lambda m: f"Regenerate {m[1]}% of maximum Runic Ward per second during Effect",
-    ),
-    (re.compile(r"^格挡时回复 (\d+) 层符文结界$"), lambda m: f"Recover {m[1]} Runic Ward on Block"),
     (
         re.compile(r"^符文结界全满时，所有元素抗性上限 \+(\d+)%$"),
         lambda m: f"+{m[1]}% to all Maximum Elemental Resistances while on Full Runic Ward",
@@ -148,10 +80,6 @@ _CN_CLIENT_MOD_PATTERNS: tuple[tuple[re.Pattern[str], Any], ...] = (
     (
         re.compile(r"^每消耗总计 (\d+) 点怒火，获得 (\d+) 点德鲁伊之力$"),
         lambda m: f"Gain {m[2]} Druidic Prowess per {m[1]} Rage Spent",
-    ),
-    (
-        re.compile(r"^使用时被(巨熊|头狼|野猪|蛮牛|枭|豹|狂猿|蛇)之灵附身 (\d+) 秒$"),
-        lambda m: f"Possessed by Spirit Of The {_SPIRIT_BEASTS[m[1]]} for {m[2]} seconds on use",
     ),
     (
         re.compile(
@@ -180,49 +108,12 @@ _CN_CLIENT_MOD_PATTERNS: tuple[tuple[re.Pattern[str], Any], ...] = (
         ),
     ),
     (
-        re.compile(r"^光环技能的强度提高 (\d+)%$"),
-        lambda m: f"{m[1]}% increased Magnitude of Aura Skills",
-    ),
-    (
-        re.compile(r"^非凡技能获得的能量提高 (\d+)%$"),
-        lambda m: f"{m[1]}% increased Energy gained by Meta Skills",
-    ),
-    (
-        re.compile(r"^捷技能的保留效能提高 (\d+)%$"),
-        lambda m: f"{m[1]}% increased Reservation Efficiency of Herald Skills",
-    ),
-    (
         re.compile(r"^召唤生物技能的保留效能降低 (\d+)%$"),
         lambda m: f"{m[1]}% reduced Reservation Efficiency of Minion Skills",
     ),
     (
-        re.compile(r"^你的印记技能效果提高 (\d+)%$"),
-        lambda m: f"{m[1]}% increased Effect of your Marks",
-    ),
-    (re.compile(r"^曝露效果提高 (\d+)%$"), lambda m: f"{m[1]}% increased Exposure Effect"),
-    (re.compile(r"^致盲效果提高 (\d+)%$"), lambda m: f"{m[1]}% increased Blind Effect"),
-    (
-        re.compile(r"^\+(\d+)% 的溢出几率发射(一支额外箭矢|一个额外投射物)$"),
-        lambda m: (
-            f"+{m[1]}% Surpassing chance to fire an additional "
-            f"{'Arrow' if '箭矢' in m[2] else 'Projectile'}"
-        ),
-    ),
-    (
-        re.compile(r"^攻击获得相当于伤害 (\d+)% 的额外(火焰|冰霜|闪电|混沌)伤害$"),
-        lambda m: f"Attacks Gain {m[1]}% of Damage as Extra {_ZH_DMG_TYPES[m[2]]} Damage",
-    ),
-    (
-        re.compile(r"^获得相当于伤害 (\d+)% 的额外(火焰|冰霜|闪电|混沌)伤害$"),
-        lambda m: f"Gain {m[1]}% of Damage as Extra {_ZH_DMG_TYPES[m[2]]} Damage",
-    ),
-    (
         re.compile(r"^召唤生物获得相当于物理伤害 (\d+)% 的额外(火焰|冰霜|闪电|混沌)伤害$"),
         lambda m: f"Minions Gain {m[1]}% of Physical Damage as Extra {_ZH_DMG_TYPES[m[2]]} Damage",
-    ),
-    (
-        re.compile(r"^巨熊形态技能将 (\d+)% 的物理伤害转化为火焰伤害$"),
-        lambda m: f"Bear Form Skills Convert {m[1]}% of Physical Damage to Fire Damage",
     ),
 )
 
@@ -403,11 +294,6 @@ def canonical_item_modifier(line: str) -> str:
     if text in templates:
         return tags + templates[text]
 
-    for pattern, builder in _CN_CLIENT_MOD_PATTERNS:
-        m_pat = pattern.match(text)
-        if m_pat:
-            return tags + str(builder(m_pat))
-
     span_variants: list[list[tuple[int, int]]] = []
     for roll in _NUMBER_RE.finditer(text):
         start, end = roll.start(), roll.end()
@@ -418,26 +304,32 @@ def canonical_item_modifier(line: str) -> str:
             opts.append((start + 1, end))
         span_variants.append(opts)
 
-    if not span_variants or len(span_variants) > 6:
-        return line
+    if 1 <= len(span_variants) <= 6:
+        matches: set[str] = set()
+        for arity in range(1, len(span_variants) + 1):
+            for indices in combinations(range(len(span_variants)), arity):
+                for chosen in product(*(span_variants[i] for i in indices)):
+                    parts: list[str] = []
+                    values: list[str] = []
+                    cursor = 0
+                    for start, end in chosen:
+                        parts.append(text[cursor:start])
+                        parts.append("#")
+                        values.append(text[start:end])
+                        cursor = end
+                    parts.append(text[cursor:])
+                    template = templates.get("".join(parts))
+                    if template and template.count("#") == arity:
+                        matches.add(_substitute_placeholders(template, tuple(values)))
+        if len(matches) == 1:
+            return tags + matches.pop()
 
-    matches: set[str] = set()
-    for arity in range(1, len(span_variants) + 1):
-        for indices in combinations(range(len(span_variants)), arity):
-            for chosen in product(*(span_variants[i] for i in indices)):
-                parts: list[str] = []
-                values: list[str] = []
-                cursor = 0
-                for start, end in chosen:
-                    parts.append(text[cursor:start])
-                    parts.append("#")
-                    values.append(text[start:end])
-                    cursor = end
-                parts.append(text[cursor:])
-                template = templates.get("".join(parts))
-                if template and template.count("#") == arity:
-                    matches.add(_substitute_placeholders(template, tuple(values)))
-    return tags + matches.pop() if len(matches) == 1 else line
+    for pattern, builder in _CN_CLIENT_MOD_PATTERNS:
+        m_pat = pattern.match(text)
+        if m_pat:
+            return tags + str(builder(m_pat))
+
+    return line
 
 
 def chinese_build_report(report: dict[str, Any], *, display: bool = False) -> dict[str, Any]:

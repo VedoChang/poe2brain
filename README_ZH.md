@@ -180,7 +180,7 @@ uv run poe2 version --json
   uv run poe2 pob import-local --list
   uv run poe2 pob import-local --slot main
   ```
-- **国服角色：** 在 WeGame 一键分享角色后，将分享链接交给 PoE2DB 转换。用 `uv run poe2 pob import-character "转换后的角色页网址" --slot main` 导入。[国服导入步骤](docs/zh/CN_REALM.md)
+- **国服角色：** 在 WeGame 一键分享角色后，直接运行 `uv run poe2 pob import-character "https://www.wegame.com.cn/helper/poe2/#/share/…" --slot main` 免中转导入（也兼容 PoE2DB 角色页或 PoB 码）。[国服导入步骤](docs/zh/CN_REALM.md)
 - **方式 B（国际服）：官方 GGG OAuth 2.1 PKCE 登录（与 PoB2 相同的官方授权流程）**
   ```bash
   uv run poe2 auth login

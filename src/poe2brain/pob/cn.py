@@ -127,7 +127,46 @@ _UNIQUE_ICON_LEAF_MAP: dict[str, str] = {
     "alphashowl": "Alpha's Howl",
 }
 
-# Mainland Tencent client unique names that differ from zh-TW/OpenCC spellings.
+_KEYWORD_BASE_FALLBACKS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("咒符", "护符"), "Golden Charm"),
+    (("魔力",), "Ultimate Mana Flask"),
+    (("生命",), "Ultimate Life Flask"),
+    (("法器",), "Crystal Focus"),
+    (("轻盾", "圆盾"), "Plated Buckler"),
+    (("盾", "格挡"), "Crucible Tower Shield"),
+    (("箭袋",), "Broadhead Quiver"),
+    (("战矛", "长矛"), "Hunting Spear"),
+    (("战弩", "十字弓", "弩"), "Dyad Crossbow"),
+    (("弓",), "Gemini Bow"),
+    (("细杖", "节杖"), "Slicing Quarterstaff"),
+    (("长杖",), "Chiming Staff"),
+    (("权杖",), "Shrine Sceptre"),
+    (("法杖",), "Attuned Wand"),
+)
+_SLOT_BASE_FALLBACKS: dict[str, str] = {
+    "Amulet": "Solar Amulet",
+    "Ring": "Gold Ring",
+    "Ring2": "Gold Ring",
+    "Belt": "Utility Belt",
+    "Helm": "Gold Circlet",
+    "BodyArmour": "Altar Robe",
+    "Gloves": "Intricate Gloves",
+    "Boots": "Threaded Shoes",
+}
+
+
+def _fallback_base_for_slot(raw_eq: Mapping[str, Any], raw_base_zh: str) -> str:
+    prop_txt = " ".join(
+        strip_inline_markup(str(p.get("name") or ""))
+        for p in (raw_eq.get("properties") or [])
+        if isinstance(p, dict)
+    )
+    combined = f"{raw_base_zh} {prop_txt}"
+    for keywords, base_en in _KEYWORD_BASE_FALLBACKS:
+        if any(kw in combined for kw in keywords):
+            return base_en
+    inv = str(raw_eq.get("inventoryId") or "")
+    return _SLOT_BASE_FALLBACKS.get(inv) or raw_base_zh or "Gold Ring"
 _MAINLAND_UNIQUE_NAMES: dict[str, str] = {
     "法师之血": "Mageblood",
     "新生希望": "Nascent Hope",
@@ -388,20 +427,9 @@ def _wegame_gamedata_index() -> dict[str, Any]:
                     active_gems_by_en[low] = gid
             gem_kind_by_en.setdefault(low, gkind)
 
-        for row in db.query_all(
-            "SELECT id, name, spectre_spirit, companion_spirit_pct FROM spectres"
-        ):
-            sid = str(row["id"])
+        for row in db.query_all("SELECT id, name FROM spectres"):
             sname = str(row["name"])
-            entry = (
-                sid,
-                sname,
-                int(row["spectre_spirit"]) if row["spectre_spirit"] is not None else None,
-                float(row["companion_spirit_pct"])
-                if row["companion_spirit_pct"] is not None
-                else None,
-            )
-            spectres_by_zh_or_en[sname.lower()] = entry
+            spectres_by_zh_or_en[sname.lower()] = (str(row["id"]), sname)
 
         for row in db.query_all(
             "SELECT quest_key, act_label, area, source, reward_kind, stat_text, options_json "
@@ -550,56 +578,7 @@ def _resolve_equipment_identity(
         base_en = eligible[0][0]
 
     if not base_en:
-        inv = str(raw_eq.get("inventoryId") or "")
-        prop_txt = " ".join(
-            strip_inline_markup(str(p.get("name") or ""))
-            for p in (raw_eq.get("properties") or [])
-            if isinstance(p, dict)
-        )
-        if "咒符" in raw_base_zh or "护符" in raw_base_zh or "咒符" in prop_txt:
-            base_en = "Golden Charm"
-        elif "魔力" in raw_base_zh:
-            base_en = "Ultimate Mana Flask"
-        elif "生命" in raw_base_zh:
-            base_en = "Ultimate Life Flask"
-        elif "法器" in raw_base_zh or "法器" in prop_txt:
-            base_en = "Crystal Focus"
-        elif "轻盾" in raw_base_zh or "圆盾" in raw_base_zh:
-            base_en = "Plated Buckler"
-        elif "盾" in raw_base_zh or "格挡" in prop_txt:
-            base_en = "Crucible Tower Shield"
-        elif "箭袋" in raw_base_zh:
-            base_en = "Broadhead Quiver"
-        elif "战矛" in raw_base_zh or "长矛" in raw_base_zh:
-            base_en = "Hunting Spear"
-        elif "战弩" in raw_base_zh or "十字弓" in raw_base_zh or "弩" in raw_base_zh:
-            base_en = "Dyad Crossbow"
-        elif "弓" in raw_base_zh:
-            base_en = "Gemini Bow"
-        elif "细杖" in raw_base_zh or "节杖" in raw_base_zh:
-            base_en = "Slicing Quarterstaff"
-        elif "长杖" in raw_base_zh:
-            base_en = "Chiming Staff"
-        elif "权杖" in raw_base_zh:
-            base_en = "Shrine Sceptre"
-        elif "法杖" in raw_base_zh:
-            base_en = "Attuned Wand"
-        elif inv == "Amulet" or "项链" in raw_base_zh or "护身符" in raw_base_zh:
-            base_en = "Solar Amulet"
-        elif inv.startswith("Ring") or "戒指" in raw_base_zh:
-            base_en = "Gold Ring"
-        elif inv == "Belt" or "腰带" in raw_base_zh:
-            base_en = "Utility Belt"
-        elif inv == "Helm":
-            base_en = "Gold Circlet"
-        elif inv == "BodyArmour":
-            base_en = "Altar Robe"
-        elif inv == "Gloves":
-            base_en = "Intricate Gloves"
-        elif inv == "Boots":
-            base_en = "Threaded Shoes"
-        else:
-            base_en = raw_base_zh or "Gold Ring"
+        base_en = _fallback_base_for_slot(raw_eq, raw_base_zh)
 
     if is_unique:
         rarity = "UNIQUE"
@@ -676,8 +655,8 @@ def _is_granted_skill_socket(si: Mapping[str, Any]) -> bool:
 
 def _extract_gem_level_quality_reservation(
     props: Any,
-) -> tuple[int, int, int, int | None, float | None]:
-    """Return `(base_level, corrupt_level, base_quality, spirit_flat, spirit_pct)`."""
+) -> tuple[int, int, int, int | None]:
+    """Return `(base_level, corrupt_level, base_quality, spirit_flat)`."""
     eff_level = 20
     base_gem_level: int | None = None
     corrupt_level = 0
@@ -685,7 +664,6 @@ def _extract_gem_level_quality_reservation(
     eff_quality = 0
     support_quality_bonus = 0
     spirit_flat: int | None = None
-    spirit_pct: float | None = None
 
     for prop in props or []:
         if not isinstance(prop, Mapping):
@@ -707,14 +685,13 @@ def _extract_gem_level_quality_reservation(
             m = re.search(r"\d+", val0)
             if m:
                 eff_quality = int(m.group(0))
-        elif pname in {"保留", "额外保留", "Reservation", "Additional Reservation"} and (
-            "精魂" in val0 or "Spirit" in val0
+        elif (
+            pname in {"保留", "额外保留", "Reservation", "Additional Reservation"}
+            and ("精魂" in val0 or "Spirit" in val0)
+            and "%" not in val0
         ):
-            m_pct = re.search(r"(\d+(?:\.\d+)?)\s*%", val0)
             m_flat = re.search(r"\d+", val0)
-            if m_pct:
-                spirit_pct = float(m_pct.group(1))
-            elif m_flat:
+            if m_flat:
                 spirit_flat = int(m_flat.group(0))
         elif not pname:
             m_base = re.search(
@@ -745,7 +722,7 @@ def _extract_gem_level_quality_reservation(
         else max(1, min(40, eff_level - corrupt_level - support_level_bonus))
     )
     final_quality = max(0, min(40, eff_quality - support_quality_bonus))
-    return final_base_level, corrupt_level, final_quality, spirit_flat, spirit_pct
+    return final_base_level, corrupt_level, final_quality, spirit_flat
 
 
 def _resolve_gem_entry(
@@ -1269,7 +1246,7 @@ def wegame_bundle_to_pob2_xml(
             if not resolved:
                 continue
             gid, name_spec, is_sup, spec_id = resolved
-            b_lvl, c_lvl, qual, sp_flat, _ = _extract_gem_level_quality_reservation(
+            b_lvl, c_lvl, qual, sp_flat = _extract_gem_level_quality_reservation(
                 g_obj.get("properties")
             )
             if g_pos == 0 and sp_flat:
