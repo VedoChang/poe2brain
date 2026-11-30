@@ -110,37 +110,52 @@ def publish_gitcode_release(
     files: list[Path],
     target_commitish: str = "main",
     prerelease: bool = False,
+    allow_permission_skip: bool = False,
 ) -> list[str]:
     uploaded_urls: list[str] = []
     with httpx.Client(
-        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "PRIVATE-TOKEN": token,
+        },
         follow_redirects=True,
         timeout=60.0,
     ) as client:
-        ensure_gitcode_release(
-            client,
-            owner=owner,
-            repo=repo,
-            token=token,
-            tag=tag,
-            title=title,
-            notes=notes,
-            target_commitish=target_commitish,
-            prerelease=prerelease,
-        )
-        for fp in files:
-            if not fp.is_file():
-                continue
-            dl_url = upload_gitcode_asset(
+        try:
+            ensure_gitcode_release(
                 client,
                 owner=owner,
                 repo=repo,
                 token=token,
                 tag=tag,
-                file_path=fp,
+                title=title,
+                notes=notes,
+                target_commitish=target_commitish,
+                prerelease=prerelease,
             )
-            uploaded_urls.append(dl_url)
-            print(f"[gitcode_release] Uploaded {fp.name} -> {dl_url}")
+            for fp in files:
+                if not fp.is_file():
+                    continue
+                dl_url = upload_gitcode_asset(
+                    client,
+                    owner=owner,
+                    repo=repo,
+                    token=token,
+                    tag=tag,
+                    file_path=fp,
+                )
+                uploaded_urls.append(dl_url)
+                print(f"[gitcode_release] Uploaded {fp.name} -> {dl_url}")
+        except httpx.HTTPStatusError as exc:
+            if allow_permission_skip and exc.response.status_code in {401, 403}:
+                print(
+                    f"::warning::GITCODE_TOKEN returned HTTP {exc.response.status_code} on "
+                    "GitCode Releases API (enable 'projects/releases' scope on GitCode PAT "
+                    "to mirror release attachments); continuing with GitHub Release."
+                )
+                return uploaded_urls
+            raise
     return uploaded_urls
 
 
@@ -184,6 +199,7 @@ def main() -> None:
         files=list(args.files),
         target_commitish=args.target,
         prerelease=args.prerelease,
+        allow_permission_skip=args.skip_if_no_token,
     )
 
 
