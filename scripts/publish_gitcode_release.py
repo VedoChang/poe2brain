@@ -96,7 +96,7 @@ def upload_gitcode_asset(
     payload = file_path.read_bytes()
     put_resp = client.put(put_url, content=payload, headers=put_headers, timeout=180.0)
     put_resp.raise_for_status()
-    return f"https://gitcode.com/{owner}/{repo}/-/releases/{tag}/downloads/{file_path.name}"
+    return f"https://gitcode.com/{owner}/{repo}/releases/download/{tag}/{file_path.name}"
 
 
 def publish_gitcode_release(

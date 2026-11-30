@@ -41,7 +41,7 @@ def test_gitcode_release_mirror_priority_for_own_releases(monkeypatch: pytest.Mo
     monkeypatch.delenv("POE2BRAIN_GITHUB_MIRROR", raising=False)
     gh_asset = "https://github.com/lifan-builds/poe2brain/releases/download/market-data/manifest.json"
     expected_gc = (
-        "https://gitcode.com/lifan-builds/poe2brain/-/releases/market-data/downloads/manifest.json"
+        "https://gitcode.com/lifan-builds/poe2brain/releases/download/market-data/manifest.json"
     )
 
     cn_urls = _candidate_github_urls(gh_asset, cn=True)
