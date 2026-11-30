@@ -92,7 +92,7 @@ def _gitcode_release_asset_url(raw_url: str) -> str | None:
     if len(parts) != 2 or not parts[0] or not parts[1]:
         return None
     tag, asset = parts
-    return f"https://gitcode.com/lifan-builds/poe2brain/-/releases/{tag}/downloads/{asset}"
+    return f"https://gitcode.com/lifan-builds/poe2brain/releases/download/{tag}/{asset}"
 
 
 def _candidate_github_urls(
