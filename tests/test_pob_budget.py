@@ -329,9 +329,25 @@ def test_budget_limits_reject_instead_of_truncating(buyer: BuildService) -> None
     ]
     with pytest.raises(ValueError, match="256"):
         plan_budget_upgrades(buyer, slot="buyer", offers=many, budgets=[10])
-    with pytest.raises(ValueError, match="at most 4"):
+    eleven_slots = [
+        "Weapon 1",
+        "Weapon 2",
+        "Helmet",
+        "Body Armour",
+        "Gloves",
+        "Boots",
+        "Amulet",
+        "Ring 1",
+        "Ring 2",
+        "Belt",
+        "Flask 1",
+    ]
+    with pytest.raises(ValueError, match="at most 10"):
         plan_budget_upgrades(
-            buyer, slot="buyer", offers=[*many, offer("Helmet", "Fifth Slot", 1)], budgets=[10]
+            buyer,
+            slot="buyer",
+            offers=[offer(s, f"eleven-{s}", 1, "+5 to maximum Life") for s in eleven_slots],
+            budgets=[20],
         )
     empty = plan_budget_upgrades(buyer, slot="buyer", offers=many, budgets=[0.5])
     assert (

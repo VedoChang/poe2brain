@@ -87,6 +87,25 @@ def candidate_local_pob2_build_dirs(
         appdata = os.environ.get("APPDATA", "").strip()
         if appdata:
             dirs.append(Path(appdata) / "Path of Building Community (PoE2)" / "Builds")
+        local_app = os.environ.get("LOCALAPPDATA", "").strip()
+        if local_app:
+            la = Path(local_app)
+            dirs.extend(
+                [
+                    la / "Programs" / "Path of Building Community (PoE2)" / "Builds",
+                    la / "Path of Building Community (PoE2)" / "Builds",
+                    la / "Path of Building (PoE2)" / "Builds",
+                ]
+            )
+        for drive in ("C:", "D:", "E:", "F:"):
+            dirs.extend(
+                [
+                    Path(f"{drive}/Path of Building Community (PoE2)/Builds"),
+                    Path(f"{drive}/Path of Building (PoE2)/Builds"),
+                    Path(f"{drive}/Games/Path of Building Community (PoE2)/Builds"),
+                    Path(f"{drive}/PoB2/Builds"),
+                ]
+            )
     elif plat.startswith("darwin") or plat == "macos":
         dirs.extend(
             [

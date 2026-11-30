@@ -1349,7 +1349,10 @@ def pob_weights_cmd(
 def pob_nodes_cmd(
     mode: Annotated[
         str,
-        typer.Option("--mode", help="Ranking mode: perPoint, total, anoint, or megalomaniac."),
+        typer.Option(
+            "--mode",
+            help="Ranking mode: perPoint, total, anoint, megalomaniac, or search.",
+        ),
     ] = "perPoint",
     slot: Annotated[str, typer.Option("--slot", help="Named PoB2 build slot.")] = "main",
     top: Annotated[
@@ -1364,6 +1367,14 @@ def pob_nodes_cmd(
     include_keystones: Annotated[
         bool, typer.Option("--include-keystones", help="Include Keystones in ranking.")
     ] = False,
+    query: Annotated[
+        str | None,
+        typer.Option("--query", help="Stat or notable search query (for --mode search)."),
+    ] = None,
+    budget_points: Annotated[
+        int,
+        typer.Option("--budget-points", help="Passive point budget for multi-cluster pathing."),
+    ] = 0,
     max_exalted: Annotated[
         float | None,
         typer.Option("--max-exalted", help="Optional max price in Exalted (megalomaniac mode)."),
@@ -1379,15 +1390,31 @@ def pob_nodes_cmd(
     json_output: JsonOpt = False,
     lang: BuildLangOpt = "en",
 ) -> None:
-    """Rank reachable notables, Amulet anoints (anoint), or Megalomaniac combos + Trade2 URL."""
+    """Rank reachable notables, anoints, Megalomaniac combos, or search/path the passive tree."""
 
     def _compute() -> dict[str, Any]:
-        if mode not in ("perPoint", "total", "anoint", "megalomaniac"):
+        if mode not in ("perPoint", "total", "anoint", "megalomaniac", "search"):
             raise ValueError(
-                f"Invalid --mode {mode!r}; expected perPoint, total, anoint, or megalomaniac."
+                f"Invalid --mode {mode!r}; expected perPoint, total, anoint, "
+                "megalomaniac, or search."
             )
         svc = get_build_service()
         ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
+        if mode == "search" or query:
+            if not query:
+                raise ValueError(
+                    "Pass --query (e.g. 'Chaos Resistance' or '格挡') with --mode search."
+                )
+            rep = svc.search_passive_tree(
+                query,
+                slot=slot,
+                max_path_dist=max(max_dist, 30),
+                top_n=top,
+                budget_points=budget_points,
+            )
+            out = rep.model_dump(mode="json")
+            out["mode"] = "search"
+            return out
         if mode == "megalomaniac":
             rep = svc.find_megalomaniac_upgrades(
                 slot=slot,
@@ -1418,6 +1445,21 @@ def pob_nodes_cmd(
         }
 
     def _render(data: dict[str, Any]) -> None:
+        if data.get("mode") == "search":
+            table = Table(title=f"Passive Tree Search ({data.get('resolved_query')})")
+            table.add_column("Notable", style="bold cyan")
+            table.add_column("Dist", justify="right")
+            table.add_column("DPS Δ", justify="right")
+            for n in data.get("matches", []):
+                dist = "-" if n["path_dist"] is None else str(n["path_dist"])
+                table.add_row(n["name"], dist, f"{n['full_path_delta']:+,.1f}")
+            console.print(table)
+            if data.get("planned_notables"):
+                console.print(
+                    f"[green]Planned Path ({data['points_used']} pts)[/green]: "
+                    + " -> ".join(data["planned_notables"])
+                )
+            return
         if data.get("mode") == "megalomaniac":
             table = Table(title=f"Top Megalomaniac 2-Notable Combos ({data['stat']})")
             table.add_column("Notables", style="bold cyan")
@@ -3011,14 +3053,15 @@ def trade_upgrades_cmd(
 @trade_app.command("plan")
 def trade_plan_cmd(
     budget: Annotated[
-        list[float], typer.Option("--budget", help="Exalted budget. Repeat for each cap.")
+        list[str],
+        typer.Option("--budget", help="Exalted or Divine ('500d') budget. Repeat for each cap."),
     ],
     offers: Annotated[
         Path | None, typer.Option("--offers", help="File containing a JSON array of priced offers.")
     ] = None,
     equip_slot: Annotated[
         list[str] | None,
-        typer.Option("--equip-slot", help="Live trade slot. Repeat for up to four."),
+        typer.Option("--equip-slot", help="Live trade slot. Repeat for up to ten."),
     ] = None,
     slot: Annotated[str, typer.Option("--slot", help="Saved PoB2 build slot.")] = "main",
     objective: Annotated[

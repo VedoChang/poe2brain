@@ -949,15 +949,48 @@ def execute_find_upgrades(
     return out
 
 
+def _resolve_plan_budgets_exalted(
+    budgets: Sequence[float | str] | float | str, *, league: str
+) -> list[float]:
+    raw_items = [budgets] if isinstance(budgets, (int, float, str)) else list(budgets)
+    if not raw_items:
+        raise ValueError("Provide at least one budget ceiling.")
+    resolved: list[float] = []
+    div_rate: float | None = None
+    for item in raw_items:
+        if isinstance(item, str):
+            s = item.strip().lower()
+            if s.endswith(("d", "div", "divine")):
+                num_str = re.sub(r"(?:divine|div|d)$", "", s).strip()
+                amt = float(num_str)
+                if div_rate is None:
+                    rates = get_economy_service().get_reference_rates(league)
+                    if rates.divine_exalted <= 0:
+                        raise ValueError(
+                            f"Live Divine->Exalted rate unavailable in {league!r}; "
+                            "pass Exalted budgets directly."
+                        )
+                    div_rate = float(rates.divine_exalted)
+                resolved.append(round(amt * div_rate, 4))
+                continue
+            if s.endswith(("e", "ex", "exalted")):
+                s = re.sub(r"(?:exalted|ex|e)$", "", s).strip()
+            resolved.append(float(s))
+        else:
+            resolved.append(float(item))
+    return resolved
+
+
 def execute_plan_upgrades(
     *,
-    budgets: list[float],
+    budgets: Sequence[float | str] | float | str,
     offers: list[BudgetOffer] | None = None,
     equip_slots: list[str] | None = None,
     slot: str = "main",
     objective: BudgetObjective = "dps",
     league: str = DEFAULT_LEAGUE,
 ) -> dict[str, Any]:
+    ex_budgets = _resolve_plan_budgets_exalted(budgets, league=league)
     if offers is None:
         if not equip_slots:
             raise ValueError("Supply an offers array or equipment slots for a live search.")
@@ -972,7 +1005,7 @@ def execute_plan_upgrades(
             get_trade2_client(),
             slot=slot,
             equip_slots=equip_slots or [],
-            budgets=budgets,
+            budgets=ex_budgets,
             objective=objective,
             league=league,
         )
@@ -983,7 +1016,7 @@ def execute_plan_upgrades(
         ]
         source = {"kind": "supplied"}
     report = plan_budget_upgrades(
-        svc, slot=slot, offers=offers, budgets=budgets, objective=objective
+        svc, slot=slot, offers=offers, budgets=ex_budgets, objective=objective
     )
     return {**report.model_dump(mode="json"), "offer_source": source}
 
@@ -1399,22 +1432,37 @@ def poe2_pob_stat_weights(
 
 @_mcp_tool
 def poe2_pob_suggest_nodes(
-    mode: Literal["perPoint", "total", "anoint", "megalomaniac"] = "perPoint",
+    mode: Literal["perPoint", "total", "anoint", "megalomaniac", "search"] = "perPoint",
     slot: str = "main",
     top: int = 10,
     stat: str = "FullDPS",
     max_path_dist: int = 8,
     include_keystones: bool = False,
+    query: str | None = None,
+    budget_points: int = 0,
     max_exalted: float | None = None,
     securable_only: bool = True,
     league: str = DEFAULT_LEAGUE,
     lang: BuildLanguage = "en",
 ) -> dict[str, Any]:
-    """Rank reachable notables, Amulet anoints (anoint), or Megalomaniac combos + Trade2 search."""
+    """Rank reachable notables, anoints, Megalomaniac combos, or search/path the passive tree."""
 
     def _run() -> dict[str, Any]:
         svc = get_build_service()
         ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
+        if mode == "search" or query:
+            if not query:
+                raise ValueError(
+                    "Pass `query` (e.g. 'Chaos Resistance', 'Spirit', '格挡') for mode='search'."
+                )
+            rep = svc.search_passive_tree(
+                query,
+                slot=slot,
+                max_path_dist=max(max_path_dist, 30),
+                top_n=top,
+                budget_points=budget_points,
+            )
+            return rep.model_dump(mode="json")
         if mode == "megalomaniac":
             rep = svc.find_megalomaniac_upgrades(
                 slot=slot,
@@ -1884,9 +1932,14 @@ def execute_pob_import_character(
                 raise ValueError("Provide oauth_callback URL or code when oauth_action='complete'.")
             return oauth.complete_login(oauth_callback).model_dump(mode="json")
 
-    if get_game_realm() == GameRealm.CN:
-        from poe2brain.pob.cn import cn_export_name
+    from poe2brain.pob.cn import cn_export_name
 
+    is_cn_url = bool(
+        character_name
+        and "://" in character_name
+        and any(h in character_name.lower() for h in ("wegame.com.cn", "poe2db.tw/cn/qq_build"))
+    )
+    if get_game_realm() == GameRealm.CN or is_cn_url:
         if list_only or not character_name:
             return {"realm": "cn", "instructions": CN_IMPORT_HELP}
         source = character_name.strip()
@@ -2374,7 +2427,7 @@ def poe2_find_upgrades(
 
 @_mcp_tool
 def poe2_plan_upgrades(
-    budgets: list[float],
+    budgets: list[float | str] | str,
     offers: list[BudgetOffer] | None = None,
     equip_slots: list[str] | None = None,
     slot: str = "main",

@@ -343,3 +343,148 @@ def test_conditional_support_and_speed_padding_detection() -> None:
         mana_sustainable=True,
     )
     assert _detect_conditional_support_padding(skills_clean, stats_clean) == []
+
+
+def test_bilibili_untested_journeys_fuzzy_zh_10slot_budget_totem_swap_hc_and_non_c_pob(
+    shared_pob_service: BuildService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pytest
+
+    from poe2brain.config import normalize_league_name
+    from poe2brain.knowledge import KnowledgeService, MetaService
+    from poe2brain.mcp_server import execute_plan_upgrades
+    from poe2brain.pob.budget import BudgetOffer
+    from poe2brain.pob.local_sync import candidate_local_pob2_build_dirs
+
+    # 1. Tri-locale (en + zh-CN + zh-TW) + CJK trigram FTS5 + PoB2 ground-truth SQLite tables
+    ks = KnowledgeService()
+    ms = MetaService()
+    assert ks.inspect_unique("法血").name == "Mageblood"
+    assert ks.inspect_unique("魔血").name == "Mageblood"
+    assert ks.inspect_unique("斯瓦林").name == "Svalinn"
+    assert ks.inspect_unique("不朽恨意").name == "Undying Hate"
+    assert ks.inspect_unique("不朽之恨").name == "Undying Hate"
+    assert ks.inspect_unique("从无到有").name == "From Nothing"
+    assert ks.inspect_unique("无根之源").name == "From Nothing"
+    assert ks.inspect_unique("英雄悲剧").name == "Heroic Tragedy"
+    ice_strike = ks.inspect_gem("霜星連擊")
+    assert ice_strike.name == "Ice Strike"
+    assert ks.inspect_gem("幽寒打").name == "Ice Strike"
+    assert ks.inspect_gem("冰击").name == "Ice Strike"
+    assert ice_strike.skill_types and ice_strike.stat_sets
+    arc_gem = ks.inspect_gem("Arc")
+    assert arc_gem.cast_time == 1.1 and arc_gem.crit_chance == 9.0 and arc_gem.mana_cost_l20 == 81
+    assert ks.inspect_gem("冰射").name == "Ice Shot"
+    assert ms.inspect_ascendancy("武圣").ascendancies[0].name == "Martial Artist"
+    spectre_hits = ks.search("Lightless Abomination", limit=5)
+    assert any(h.kind == "spectre" and h.metadata.get("spectre_spirit") == 90 for h in spectre_hits)
+    quest_hits = ks.search("Halls Of The Dead", limit=5)
+    assert any(h.kind == "quest_reward" for h in quest_hits)
+    cjk_tri_hits = ks.search("霜星连击", limit=5)
+    assert any(h.title == "Ice Strike" for h in cjk_tri_hits)
+
+    # 2. Hardcore / SSF Chinese & English league normalization (cnfwxs '专家服')
+    assert normalize_league_name("专家服") == "HC Forbidden Rites"
+    assert normalize_league_name("hc") == "HC Forbidden Rites"
+    assert normalize_league_name("独狼") == "SSF Forbidden Rites"
+    assert normalize_league_name("专家独狼") == "HC SSF Forbidden Rites"
+
+    # 3. Non-C: drive portable PoB2 discovery on Windows (好想tt你)
+    monkeypatch.setenv("LOCALAPPDATA", "D:/Users/Gamer/AppData/Local")
+    win_dirs = [p.as_posix() for p in candidate_local_pob2_build_dirs(platform_override="win32")]
+    assert "D:/Path of Building Community (PoE2)/Builds" in win_dirs
+    assert (
+        "D:/Users/Gamer/AppData/Local/Programs/Path of Building Community (PoE2)/Builds"
+        in win_dirs
+    )
+
+    # 4. Native PoE2 Timeless Jewel (英雄悲剧 / Heroic Tragedy) socket & tribute evaluation (wan-so)
+    slot = "bili_journeys_slot"
+    shared_pob_service.create_character("Monk", "Invoker", level=85, slot=slot)
+    shared_pob_service.set_gem_links(["Ice Strike 20/20"], slot=slot)
+    timeless_rep = shared_pob_service.rank_radius_jewels("英雄悲剧", slot=slot, max_path_dist=15)
+    assert timeless_rep.jewel_name == "Heroic Tragedy"
+    assert len(timeless_rep.candidates) >= 1
+    assert any("Tribute:" in c.ring_label for c in timeless_rep.candidates)
+    with pytest.raises(ValueError, match="poe2_pob_eval_item"):
+        shared_pob_service.rank_radius_jewels("从无到有", slot=slot)
+
+    # 5. 10-slot full-character budget gear plan + '500d' ceiling (小浪奇遇记: never overspend)
+    class _FakeRates:
+        divine_exalted = 10.0
+
+    monkeypatch.setattr(
+        "poe2brain.mcp_server.get_economy_service",
+        lambda: type("E", (), {"get_reference_rates": lambda self, lg=None: _FakeRates()})(),
+    )
+    monkeypatch.setattr("poe2brain.mcp_server.get_build_service", lambda: shared_pob_service)
+    monkeypatch.setattr("poe2brain.mcp_server.ensure_pob_slot_loaded", lambda *a, **kw: None)
+
+    ten_slots = [
+        (
+            "Weapon 1",
+            "Wrapped Quarterstaff",
+            "Adds 15 to 30 Physical Damage\n+40 to maximum Life",
+        ),
+        ("Helmet", "Woven Cap", "+60 to maximum Life\n+25% to Fire Resistance"),
+        ("Body Armour", "Tattered Robe", "+80 to maximum Life\n+25% to Cold Resistance"),
+        ("Gloves", "Linen Wraps", "+50 to maximum Life\n+25% to Lightning Resistance"),
+        ("Boots", "Wrapped Sandals", "30% increased Movement Speed\n+50 to maximum Life"),
+        ("Amulet", "Crimson Amulet", "+60 to maximum Life"),
+        ("Ring 1", "Ruby Ring", "+40 to maximum Life\n+20% to Fire Resistance"),
+        ("Ring 2", "Sapphire Ring", "+40 to maximum Life\n+20% to Cold Resistance"),
+        ("Belt", "Rawhide Belt", "+70 to maximum Life"),
+        ("Weapon 1 Swap", "Wrapped Quarterstaff", "+10 to maximum Life"),
+    ]
+    # 9 pieces @ 500 Ex + 1 piece @ 600 Ex = 5,100 Ex > 500d (5,000 Ex): never exceed ceiling!
+    ten_offers = [
+        BudgetOffer(
+            slot=eq_slot,
+            listing_id=f"item_{idx}",
+            price_exalted=600.0 if idx == 9 else 500.0,
+            item_text=f"Rarity: RARE\nPiece {idx}\n{base}\nImplicits: 0\n{mods}",
+        )
+        for idx, (eq_slot, base, mods) in enumerate(ten_slots)
+    ]
+    plan_out = execute_plan_upgrades(
+        budgets=["500d"], offers=ten_offers, slot=slot, objective="defence"
+    )
+    best_plan = plan_out["plans"][0]
+    assert best_plan["budget_exalted"] == 5000.0
+    assert 4000.0 <= best_plan["spent_exalted"] <= 5000.0
+    assert len(best_plan["picks"]) >= 8
+
+    # 6. Weapon-swap Sceptre Aura (Malice) + Set 1 main weapon Spirit isolation (青鸟鸟鸟)
+    swap_slot = "bili_swap_sceptre"
+    shared_pob_service.create_character(
+        "Mercenary", "Gemling Legionnaire", level=88, slot=swap_slot
+    )
+    shared_pob_service.set_gem_links(["Spark 20/20", "Archmage 20/20"], slot=swap_slot)
+    shared_pob_service.equip_item(
+        "Rarity: RARE\nSwap Sceptre\nOmen Sceptre\nImplicits: 1\n"
+        "Grants Skill: Level 18 Malice\n+120 to Spirit",
+        target_slot="Weapon 1 Swap",
+        slot=swap_slot,
+    )
+    swap_audit = shared_pob_service.audit_build(swap_slot)
+    assert swap_audit.weapon_swap_audit is not None
+    assert swap_audit.weapon_swap_audit.alternate_spirit_unreserved > (
+        swap_audit.sustainable_pinnacle_stats.spirit_unreserved
+    )
+    malice_bindings = [b for b in swap_audit.skill_weapon_sets if b.skill_name == "Malice"]
+    assert malice_bindings and malice_bindings[0].weapon_set == "Set 2"
+    assert "CriticalWeakness" in swap_audit.buff_provenance
+    assert any(
+        "Malice" in s and "Set 2" in s for s in swap_audit.buff_provenance["CriticalWeakness"]
+    )
+    assert swap_audit.active_skill_telemetry is not None
+    assert len(swap_audit.active_skill_telemetry.parts) >= 1
+
+    # 7. Passive Tree Graph Search & Steiner Multi-Cluster Pathing (Lv 1-90 survival routing)
+    tree_plan = shared_pob_service.search_passive_tree(
+        "Chaos Resistance", slot=swap_slot, max_path_dist=35, budget_points=25
+    )
+    assert len(tree_plan.matches) >= 1
+    assert tree_plan.points_used <= 25
+    assert len(tree_plan.planned_notables) >= 1

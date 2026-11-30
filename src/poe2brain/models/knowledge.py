@@ -40,6 +40,7 @@ class GemSummary(Poe2Model):
     support_tier: int | None = None
     max_copies_per_char: int | None = None
     spirit_cost: int | None = None
+    description: str | None = None
     tags: list[str] = Field(default_factory=list)
     stat_lines: list[str] = Field(default_factory=list)
 

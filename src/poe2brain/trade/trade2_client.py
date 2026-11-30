@@ -18,6 +18,7 @@ from poe2brain.config import (
     DEFAULT_LEAGUE,
     GGG_TRADE2_BASE_URL,
     GGG_TRADE2_WEB_BASE_URL,
+    normalize_league_name,
 )
 from poe2brain.http import (
     GGGRateLimiter,
@@ -689,6 +690,7 @@ class Trade2Client:
             securable_only=securable_only,
             sort=sort,
         )
+        league = normalize_league_name(league)
         url = f"{self.base_url}/search/poe2/{quote(league, safe='')}"
         resp = self.http_client.post_json(url, json_body=body)
         qid = str(resp.get("id") or "")
@@ -717,6 +719,7 @@ class Trade2Client:
             securable_only=securable_only,
             sort=sort,
         )
+        league = normalize_league_name(league)
         url = f"{self.base_url}/search/poe2/{quote(league, safe='')}"
         resp = await self.http_client.apost_json(url, json_body=body)
         qid = str(resp.get("id") or "")

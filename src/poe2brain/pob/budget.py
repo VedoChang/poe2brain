@@ -14,7 +14,7 @@ from poe2brain.models.builds import BuildStats
 from poe2brain.models.common import Poe2Model
 from poe2brain.pob.service import BuildService, _to_build_stats
 
-MAX_BUDGET_SLOTS = 4
+MAX_BUDGET_SLOTS = 10
 MAX_BUDGET_COMBINATIONS = 256
 BudgetObjective = Literal["dps", "defence"]
 
@@ -148,23 +148,38 @@ def plan_budget_upgrades(
             by_slot[key[0]].append(offer)
     if len(by_slot) > MAX_BUDGET_SLOTS:
         raise ValueError(f"Supply offers for at most {MAX_BUDGET_SLOTS} affordable equipment slots")
-    assignments = []
-    for cost, selection in _assignments(list(by_slot.values()), maximum):
+    slot_groups = [
+        by_slot[k]
+        for k in sorted(by_slot, key=lambda s: (0 if s.startswith("Weapon") else 1, s))
+    ]
+    assignments: list[tuple[Fraction, tuple[BudgetOffer, ...]]] | None = []
+    for cost, selection in _assignments(slot_groups, maximum):
         if len(assignments) == MAX_BUDGET_COMBINATIONS:
-            raise ValueError(
-                f"More than {MAX_BUDGET_COMBINATIONS} affordable purchase combinations. "
-                "Narrow the supplied offers or budget."
-            )
+            if len(by_slot) <= 4:
+                raise ValueError(
+                    f"More than {MAX_BUDGET_COMBINATIONS} affordable purchase combinations. "
+                    "Narrow the supplied offers or budget."
+                )
+            assignments = None
+            break
         assignments.append((cost, selection))
 
     rejected: Counter[str] = Counter()
+    evaluated_count = 1
+    metric = "effective_dps" if objective == "dps" else "total_ehp"
+    secondary = "total_ehp" if objective == "dps" else "effective_dps"
     active_slot = svc.list_slots()["activeSlot"]
     with svc._scratch_slot(slot, prefix="budget", restore_slot=active_slot) as scratch:
         baseline = svc.get_stats(slot=scratch)
         feasible: list[tuple[Fraction, list[BudgetPick], BuildStats]] = [
             (Fraction(0), [], baseline)
         ]
-        for cost, selection in assignments:
+
+        def _eval_selection(
+            cost: Fraction, selection: tuple[BudgetOffer, ...]
+        ) -> tuple[Fraction, list[BudgetPick], BuildStats] | None:
+            nonlocal evaluated_count
+            evaluated_count += 1
             result = svc.bridge.call(
                 "measure_budget_combination",
                 {
@@ -181,7 +196,7 @@ def plan_budget_upgrades(
             )
             if reason := result.get("rejection"):
                 rejected[reason] += 1
-                continue
+                return None
             after = _to_build_stats(
                 result["stats"],
                 character=result["character"],
@@ -190,7 +205,7 @@ def plan_budget_upgrades(
             )
             if reason := _rejection(baseline, after):
                 rejected[reason] += 1
-                continue
+                return None
             picks = []
             for offer in selection:
                 item = result["items"][offer.slot]
@@ -207,11 +222,46 @@ def plan_budget_upgrades(
                         gold_fee=offer.gold_fee,
                     )
                 )
-            feasible.append((cost, picks, after))
+            return (cost, picks, after)
+
+        if assignments is not None:
+            for cost, selection in assignments:
+                if row := _eval_selection(cost, selection):
+                    feasible.append(row)
+        else:
+            beam_width = 16
+            beam: list[tuple[Fraction, tuple[BudgetOffer, ...], list[BudgetPick], BuildStats]] = [
+                (Fraction(0), (), [], baseline)
+            ]
+            for group in slot_groups:
+                candidates = list(beam)
+                for prev_cost, prev_sel, _, _ in beam:
+                    used_ids = {o.listing_id for o in prev_sel}
+                    for offer in group[:4]:
+                        total = prev_cost + Fraction(str(offer.price_exalted))
+                        if total > maximum or offer.listing_id in used_ids:
+                            continue
+                        next_sel = (*prev_sel, offer)
+                        if row := _eval_selection(total, next_sel):
+                            candidates.append((row[0], next_sel, row[1], row[2]))
+                            feasible.append(row)
+                candidates.sort(
+                    key=lambda e: (getattr(e[3], metric), getattr(e[3], secondary), -e[0]),
+                    reverse=True,
+                )
+                cheapest = sorted(candidates, key=lambda e: (e[0], -getattr(e[3], metric)))[:4]
+                merged: list[
+                    tuple[Fraction, tuple[BudgetOffer, ...], list[BudgetPick], BuildStats]
+                ] = []
+                seen_sels: set[tuple[tuple[str, str], ...]] = set()
+                for entry in [*candidates[: beam_width - 4], *cheapest]:
+                    sig = tuple((o.slot, o.listing_id) for o in entry[1])
+                    if sig not in seen_sels:
+                        seen_sels.add(sig)
+                        merged.append(entry)
+                beam = merged[:beam_width]
 
     plans = []
-    metric = "effective_dps" if objective == "dps" else "total_ehp"
-    secondary = "total_ehp" if objective == "dps" else "effective_dps"
     for ceiling in ceilings:
         affordable = [entry for entry in feasible if entry[0] <= ceiling]
         spent, picks, after = max(
@@ -237,7 +287,7 @@ def plan_budget_upgrades(
         baseline=baseline,
         offers_received=len(offers),
         offers_considered=sum(map(len, by_slot.values())),
-        combinations_evaluated=len(assignments) + 1,
+        combinations_evaluated=evaluated_count,
         rejection_counts=dict(rejected),
         plans=plans,
     )

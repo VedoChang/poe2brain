@@ -509,6 +509,47 @@ def parse_pob_essences(essence_lua: Path) -> dict[str, dict]:
     return out
 
 
+def parse_pob_skills(skills_dir: Path) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    if not skills_dir.is_dir():
+        return out
+    stat_pair_re = re.compile(r'\{\s*"([^"]+)"\s*,\s*([+-]?\d+(?:\.\d+)?)')
+    for lua_file in sorted(skills_dir.glob("*.lua")):
+        text = lua_file.read_text(encoding="utf-8", errors="replace")
+        chunks = re.split(r'\nskills\["([^"]+)"\]\s*=\s*\{', "\n" + text)
+        for i in range(1, len(chunks), 2):
+            skill_id = chunks[i]
+            body = chunks[i + 1]
+            desc_m = re.search(r'\bdescription\s*=\s*"([^"]*)"', body)
+            is_lineage = bool(re.search(r"\bisLineage\s*=\s*true\b", body))
+            q_block = re.search(r"\bqualityStats\s*=\s*\{(.*?)\n\t\},", body, re.S)
+            aq_block = re.search(r"\baltQualityStats\s*=\s*\{(.*?)\n\t\},", body, re.S)
+            cs_block = re.search(r"\bconstantStats\s*=\s*\{(.*?)\n\t\t\t\},", body, re.S)
+            q_stats = (
+                [f"{s}: {v} per 1% quality" for s, v in stat_pair_re.findall(q_block.group(1))]
+                if q_block
+                else []
+            )
+            aq_stats = (
+                [f"{s}: {v} per 1% quality" for s, v in stat_pair_re.findall(aq_block.group(1))]
+                if aq_block
+                else []
+            )
+            c_stats = (
+                [f"{s}: {v}" for s, v in stat_pair_re.findall(cs_block.group(1))]
+                if cs_block
+                else []
+            )
+            out[skill_id] = {
+                "description": desc_m.group(1).strip() if desc_m else None,
+                "is_lineage": is_lineage,
+                "quality_stats": q_stats,
+                "alt_quality_stats": aq_stats,
+                "constant_stats": c_stats,
+            }
+    return out
+
+
 def parse_pob_gems(gems_lua: Path) -> dict[str, dict]:
     out: dict[str, dict] = {}
     if not gems_lua.exists():
@@ -521,7 +562,8 @@ def parse_pob_gems(gems_lua: Path) -> dict[str, dict]:
         name_m = re.search(r'name\s*=\s*"([^"]+)"', body)
         base_name = re.search(r'baseTypeName\s*=\s*"([^"]+)"', body)
         gtype_m = re.search(r'gemType\s*=\s*"([^"]+)"', body)
-        tier_m = re.search(r"tier\s*=\s*(\d+)", body)
+        ge_m = re.search(r'grantedEffectId\s*=\s*"([^"]+)"', body)
+        tier_m = re.search(r"\btier\s*=\s*(\d+)", body, re.IGNORECASE)
         tags_m = re.search(r"tags\s*=\s*\{([^}]*)\}", body)
         tag_list = re.findall(r"([a-zA-Z0-9_]+)\s*=\s*true", tags_m.group(1)) if tags_m else []
         req_str = int(m.group(1)) if (m := re.search(r"reqStr\s*=\s*(\d+)", body)) else 0
@@ -531,6 +573,7 @@ def parse_pob_gems(gems_lua: Path) -> dict[str, dict]:
             "name": name_m.group(1) if name_m else meta_id.split("/")[-1],
             "base_type_name": base_name[1] if base_name else None,
             "gem_type": gtype_m.group(1) if gtype_m else "Unknown",
+            "granted_effect_id": ge_m.group(1) if ge_m else None,
             "tier": int(tier_m.group(1)) if tier_m else None,
             "tags": tag_list,
             "req_weights": {"str": req_str, "dex": req_dex, "int": req_int},
@@ -554,6 +597,228 @@ def parse_verisium_crafts(vc_lua: Path) -> list[tuple]:
                 ensure_ascii=False,
             )
             rows.append((f"verisium_transform_{idx}", payload, out_name, "verisium_base_transform"))
+    return rows
+
+
+def parse_pob_skill_mechanics(skills_dir: Path) -> list[tuple]:
+    rows: list[tuple] = []
+    if not skills_dir.is_dir():
+        return rows
+    lvl_re = re.compile(r"\[(\d+)\]\s*=\s*\{([^\n]+)\}")
+    st_re = re.compile(r"SkillType\.([A-Za-z0-9_]+)")
+    set_re = re.compile(
+        r"\[\d+\]\s*=\s*\{\s*label\s*=\s*\"([^\"]+)\"(.*?)(?=\n\t\t\[\d+\]\s*=\s*\{|\n\t\},)",
+        re.S,
+    )
+    for lua_file in sorted(skills_dir.glob("*.lua")):
+        text = lua_file.read_text(encoding="utf-8", errors="replace")
+        chunks = re.split(r'\nskills\["([^"]+)"\]\s*=\s*\{', text)
+        for i in range(1, len(chunks), 2):
+            sid = chunks[i]
+            body = chunks[i + 1]
+            nm_m = re.search(r'\n\tname\s*=\s*"([^"]+)"', body)
+            if not nm_m:
+                continue
+            name = nm_m.group(1)
+            cast_m = re.search(r"\n\tcastTime\s*=\s*([0-9.]+)", body)
+            cast_time = float(cast_m.group(1)) if cast_m else None
+            st_m = re.search(r"\n\tskillTypes\s*=\s*\{([^}]*)\}", body)
+            skill_types = st_re.findall(st_m.group(1)) if st_m else []
+
+            levels_block_m = re.search(r"\n\tlevels\s*=\s*\{(.*?)\n\t\},", body, re.S)
+            lvl_rows: dict[int, str] = {}
+            if levels_block_m:
+                for lnum, lbody in lvl_re.findall(levels_block_m.group(1)):
+                    lvl_rows[int(lnum)] = lbody
+            l1 = lvl_rows.get(1, "")
+            l20 = lvl_rows.get(20) or lvl_rows.get(max(lvl_rows) if lvl_rows else 1, "")
+
+            def _num(pat: str, src: str) -> float | None:
+                m = re.search(pat, src)
+                return float(m.group(1)) if m else None
+
+            crit = _num(r"critChance\s*=\s*([0-9.]+)", l20 or l1)
+            cd = _num(r"cooldown\s*=\s*([0-9.]+)", l20 or l1)
+            sp1 = _num(r"spiritReservationFlat\s*=\s*([0-9.]+)", l1)
+            sp20 = _num(r"spiritReservationFlat\s*=\s*([0-9.]+)", l20)
+            mn1 = _num(r"Mana\s*=\s*([0-9.]+)", l1)
+            mn20 = _num(r"Mana\s*=\s*([0-9.]+)", l20)
+
+            stat_sets = []
+            for label, sbody in set_re.findall(body):
+                be_m = re.search(r"baseEffectiveness\s*=\s*([0-9.]+)", sbody)
+                stats_m = re.search(r"\n\t\t\tstats\s*=\s*\{(.*?)\n\t\t\t\},", sbody, re.S)
+                stat_keys = re.findall(r'"([^"]+)"', stats_m.group(1)) if stats_m else []
+                stat_sets.append(
+                    {
+                        "label": label,
+                        "base_effectiveness": round(float(be_m.group(1)), 4) if be_m else None,
+                        "stats": stat_keys[:10],
+                    }
+                )
+            rows.append(
+                (
+                    sid,
+                    name,
+                    cast_time,
+                    crit,
+                    int(sp1) if sp1 is not None else None,
+                    int(sp20) if sp20 is not None else None,
+                    int(mn1) if mn1 is not None else None,
+                    int(mn20) if mn20 is not None else None,
+                    cd,
+                    json.dumps(skill_types, ensure_ascii=False),
+                    json.dumps(stat_sets, ensure_ascii=False),
+                )
+            )
+    return rows
+
+
+def parse_pob_spectres(spectres_lua: Path) -> list[tuple]:
+    rows: list[tuple] = []
+    if not spectres_lua.is_file():
+        return rows
+    text = spectres_lua.read_text(encoding="utf-8", errors="replace")
+    chunks = re.split(r'\nminions\["([^"]+)"\]\s*=\s*\{', text)
+    for i in range(1, len(chunks), 2):
+        mid = chunks[i]
+        body = chunks[i + 1]
+        nm_m = re.search(r'\n\tname\s*=\s*"([^"]+)"', body)
+        if not nm_m:
+            continue
+        name = nm_m.group(1)
+
+        def _f(key: str, src: str = body) -> float | None:
+            m = re.search(rf"\n\t{key}\s*=\s*(-?[0-9.]+)", src)
+            return float(m.group(1)) if m else None
+
+        cat_m = re.search(r'\n\tmonsterCategory\s*=\s*"([^"]+)"', body)
+        tags_m = re.search(r"\n\tmonsterTags\s*=\s*\{([^}]*)\}", body)
+        loc_m = re.search(r"\n\tspawnLocation\s*=\s*\{(.*?)\n\t\},", body, re.S)
+        sk_m = re.search(r"\n\tskillList\s*=\s*\{(.*?)\n\t\},", body, re.S)
+        sp_res = _f("spectreReservation")
+        comp_res = _f("companionReservation")
+        resists = {
+            "fire": int(_f("fireResist") or 0),
+            "cold": int(_f("coldResist") or 0),
+            "lightning": int(_f("lightningResist") or 0),
+            "chaos": int(_f("chaosResist") or 0),
+        }
+        locs = re.findall(r'"([^"]+)"', loc_m.group(1)) if loc_m else []
+        mtags = re.findall(r'"([^"]+)"', tags_m.group(1)) if tags_m else []
+        mskills = re.findall(r'"([^"]+)"', sk_m.group(1)) if sk_m else []
+        rows.append(
+            (
+                mid,
+                name,
+                cat_m.group(1) if cat_m else "Monster",
+                int(sp_res) if sp_res is not None else None,
+                round(comp_res, 2) if comp_res is not None else None,
+                _f("life") or 1.0,
+                _f("damage") or 1.0,
+                _f("attackTime") or 1.0,
+                int(_f("baseMovementSpeed") or 0),
+                json.dumps(resists, ensure_ascii=False),
+                json.dumps(locs, ensure_ascii=False),
+                json.dumps(mtags, ensure_ascii=False),
+                json.dumps(mskills, ensure_ascii=False),
+            )
+        )
+    return rows
+
+
+def parse_pob_veiled_mods(veiled_lua: Path) -> list[tuple]:
+    rows: list[tuple] = []
+    if not veiled_lua.is_file():
+        return rows
+    text = veiled_lua.read_text(encoding="utf-8", errors="replace")
+    line_re = re.compile(r'^\t\["([^"]+)"\]\s*=\s*\{(.*)\},\s*$', re.M)
+    for idx, (mid, body) in enumerate(line_re.findall(text)):
+        aff_m = re.search(r'affix\s*=\s*"([^"]*)"', body)
+        grp_m = re.search(r'group\s*=\s*"([^"]+)"', body)
+        lvl_m = re.search(r"level\s*=\s*(\d+)", body)
+        wk_m = re.search(r"weightKey\s*=\s*\{([^}]*)\}", body)
+        mt_m = re.search(r"modTags\s*=\s*\{([^}]*)\}", body)
+        # First unnamed string literal after affix = "..." is the stat text
+        after_aff = body[aff_m.end() :] if aff_m else body
+        st_m = re.search(r',\s*"([^"]+)"', after_aff)
+        if not st_m:
+            continue
+        stat_txt = st_m.group(1)
+        fam = grp_m.group(1) if grp_m else mid
+        wkeys = re.findall(r'"([^"]+)"', wk_m.group(1)) if wk_m else []
+        mtags = re.findall(r'"([^"]+)"', mt_m.group(1)) if mt_m else []
+        is_suf = "suffix" in mid.lower() or "suffix" in " ".join(wkeys).lower()
+        side = "suffix" if is_suf else "prefix"
+        pool_tag = next((k for k in wkeys if k != "default"), "abyssal_veiled")
+        rows.append(
+            (
+                f"Abyssal_Unveiled:veiled:{mid}:{idx}",
+                "Abyssal_Unveiled",
+                "veiled",
+                mid,
+                fam,
+                fam,
+                json.dumps([fam], ensure_ascii=False),
+                side,
+                aff_m.group(1) if aff_m else "",
+                1,
+                1,
+                int(lvl_m.group(1)) if lvl_m else 1,
+                1000,
+                "equal_unmeasured",
+                pool_tag,
+                None,
+                0,
+                0,
+                "[]",
+                json.dumps({k: 1000 for k in wkeys if k != "default"}, ensure_ascii=False),
+                json.dumps(mtags, ensure_ascii=False),
+                "[]",
+                stat_txt,
+            )
+        )
+    return rows
+
+
+def parse_pob_quest_rewards(quests_lua: Path) -> list[tuple]:
+    rows: list[tuple] = []
+    if not quests_lua.is_file():
+        return rows
+    text = quests_lua.read_text(encoding="utf-8", errors="replace")
+    for idx, block in enumerate(re.findall(r"\n\t\{(.*?)\n\t\}", text, re.S), start=1):
+        act_m = re.search(r'\["Act"\]\s*=\s*(\d+)', block)
+        desc_m = re.search(r'\["Description"\]\s*=\s*"([^"]+)"', block)
+        area_m = re.search(r'\["Area"\]\s*=\s*"([^"]+)"', block)
+        info_m = re.search(r'\["Info"\]\s*=\s*"([^"]+)"', block)
+        alvl_m = re.search(r'\["AreaLevel"\]\s*=\s*(\d+)', block)
+        stat_m = re.search(r'\["Stat"\]\s*=\s*"([^"]+)"', block)
+        qp_m = re.search(r'\["questPoints"\]\s*=\s*(\d+)', block)
+        opts_m = re.search(r'\["Options"\]\s*=\s*\{(.*?)\n\t\t\}', block, re.S)
+        desc = desc_m.group(1) if desc_m else f"Act {act_m.group(1) if act_m else 0}"
+        area = area_m.group(1) if area_m else ""
+        info = info_m.group(1) if info_m else ""
+        opts = [
+            s.replace("\\n\\t", "; ").strip()
+            for s in (re.findall(r'"([^"]+)"', opts_m.group(1)) if opts_m else [])
+        ]
+        kind = "choice" if opts else ("skill_points" if qp_m else "permanent_stat")
+        stat_txt = stat_m.group(1).replace("\\n\\t", "; ") if stat_m else " / ".join(opts)
+        qkey = f"quest:{idx}:{desc}:{area}:{info}"
+        rows.append(
+            (
+                qkey,
+                int(act_m.group(1)) if act_m else 0,
+                desc,
+                area,
+                int(alvl_m.group(1)) if alvl_m else 1,
+                info,
+                kind,
+                stat_txt,
+                json.dumps(opts, ensure_ascii=False),
+                int(qp_m.group(1)) if qp_m else 0,
+            )
+        )
     return rows
 
 
@@ -650,6 +915,9 @@ def build_database(
             tags_json TEXT NOT NULL,
             req_weights_json TEXT NOT NULL,
             recommended_supports_json TEXT NOT NULL,
+            description TEXT,
+            quality_stats_json TEXT NOT NULL,
+            alt_quality_stats_json TEXT NOT NULL,
             is_live_poe2 INTEGER NOT NULL
         );
 
@@ -752,6 +1020,16 @@ def build_database(
             PRIMARY KEY (category, en_name)
         );
 
+        CREATE TABLE entity_names (
+            category TEXT NOT NULL,
+            en_name TEXT NOT NULL,
+            locale TEXT NOT NULL,
+            zh_name TEXT NOT NULL,
+            PRIMARY KEY (category, en_name, locale, zh_name)
+        );
+        CREATE INDEX idx_entity_names_zh ON entity_names(zh_name);
+        CREATE INDEX idx_entity_names_en ON entity_names(lower(en_name));
+
         CREATE TABLE zh_item_modifiers (
             zh_template TEXT PRIMARY KEY,
             en_template TEXT NOT NULL
@@ -763,6 +1041,50 @@ def build_database(
             exalted REAL NOT NULL
         );
 
+        CREATE TABLE skill_mechanics (
+            skill_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            cast_time REAL,
+            crit_chance REAL,
+            spirit_res_l1 INTEGER,
+            spirit_res_l20 INTEGER,
+            mana_cost_l1 INTEGER,
+            mana_cost_l20 INTEGER,
+            cooldown REAL,
+            skill_types_json TEXT NOT NULL,
+            stat_sets_json TEXT NOT NULL
+        );
+        CREATE INDEX idx_skill_mechanics_name ON skill_mechanics(lower(name));
+
+        CREATE TABLE spectres (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            monster_category TEXT NOT NULL,
+            spectre_spirit INTEGER,
+            companion_spirit_pct REAL,
+            life_mult REAL NOT NULL,
+            damage_mult REAL NOT NULL,
+            attack_time REAL NOT NULL,
+            move_speed INTEGER NOT NULL,
+            resists_json TEXT NOT NULL,
+            spawn_locations_json TEXT NOT NULL,
+            monster_tags_json TEXT NOT NULL,
+            skills_json TEXT NOT NULL
+        );
+
+        CREATE TABLE quest_rewards (
+            quest_key TEXT PRIMARY KEY,
+            act INTEGER NOT NULL,
+            act_label TEXT NOT NULL,
+            area TEXT NOT NULL,
+            area_level INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            reward_kind TEXT NOT NULL,
+            stat_text TEXT NOT NULL,
+            options_json TEXT NOT NULL,
+            quest_points INTEGER NOT NULL
+        );
+
         CREATE VIRTUAL TABLE knowledge_fts USING fts5(
             doc_type,
             doc_id,
@@ -770,6 +1092,15 @@ def build_database(
             category,
             body,
             tokenize = 'porter unicode61'
+        );
+
+        CREATE VIRTUAL TABLE knowledge_cjk_fts USING fts5(
+            doc_type,
+            doc_id,
+            title,
+            zh_names,
+            category,
+            tokenize = 'trigram'
         );
         """
     )
@@ -819,6 +1150,7 @@ def build_database(
     cur.executemany("INSERT INTO mechanics_facts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", mf_rows)
 
     pob_gems = parse_pob_gems(pob_data_dir / "Gems.lua")
+    pob_skills = parse_pob_skills(pob_data_dir / "Skills")
     all_gem_ids = sorted(set(pob_gems.keys()) | set(skill_gems_raw.keys()))
     gem_rows = []
     seen_gem_names: set[str] = set()
@@ -838,19 +1170,25 @@ def build_database(
         tags = pg.get("tags") or []
         pob_gtype = (pg.get("gem_type") or rg.get("gem_type") or "active").lower()
         tier = pg.get("tier")
+        ge_id = pg.get("granted_effect_id") or rg.get("granted_effect_id")
+        ps = pob_skills.get(str(ge_id)) if ge_id else None
         ee2_entry = ee2_by_name.get(name) or {}
 
         is_support = "support" in pob_gtype or "SupportGem" in gid
-        is_lineage = False
-        if is_support:
+        is_lineage = bool(ps and ps.get("is_lineage"))
+        if is_support and not is_lineage:
             if "'" in name or (
-                ee2_entry.get("craftable") is None and "Support" not in name and tier is None
+                ee2_entry.get("craftable") is None
+                and "Support" not in name
+                and (tier is None or tier == 0)
             ):
                 is_lineage = True
-            if re.search(r"\b(I|II|III|IV|V)$", name):
-                roman = name.split()[-1]
-                tier = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5}.get(roman, tier)
-                is_lineage = False
+        if is_support and re.search(r"\b(I|II|III|IV|V)$", name):
+            roman = name.split()[-1]
+            tier = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5}.get(roman, tier)
+            is_lineage = False
+        if tier == 0:
+            tier = None
 
         if is_lineage:
             gem_kind = "lineage_support"
@@ -869,6 +1207,13 @@ def build_database(
             max_copies = None
 
         rec_supports = rg.get("recommended_supports") or []
+        gem_desc = (ps.get("description") if ps else None) or clean_ggg_markup(
+            (bitem.get("properties") or {}).get("description") or ""
+        ) or None
+        q_stats = list((ps or {}).get("quality_stats") or [])
+        if ps and not q_stats and is_support and ps.get("constant_stats"):
+            q_stats = list(ps["constant_stats"])
+        aq_stats = list((ps or {}).get("alt_quality_stats") or [])
         gem_rows.append(
             (
                 gid,
@@ -880,22 +1225,23 @@ def build_database(
                 json.dumps(tags, ensure_ascii=False),
                 json.dumps(pg.get("req_weights") or {}, ensure_ascii=False),
                 json.dumps(rec_supports, ensure_ascii=False),
+                gem_desc,
+                json.dumps(q_stats, ensure_ascii=False),
+                json.dumps(aq_stats, ensure_ascii=False),
                 is_live,
             )
         )
         if name not in seen_gem_names:
             seen_gem_names.add(name)
-            fts_rows.append(
-                (
-                    "gem",
-                    gid,
-                    name,
-                    gem_kind,
-                    f"{name} ({gem_kind}, tier={tier}, "
-                    f"max_copies={max_copies or 'unlimited'}): tags={' '.join(tags)}",
-                )
-            )
-    cur.executemany("INSERT INTO gems VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", gem_rows)
+            extra_fts = " ".join(x for x in (gem_desc or "", " ".join(aq_stats)) if x)
+            fts_summary = (
+                f"{name} ({gem_kind}, tier={tier}, "
+                f"max_copies={max_copies or 'unlimited'}): tags={' '.join(tags)} {extra_fts}"
+            ).strip()
+            fts_rows.append(("gem", gid, name, gem_kind, fts_summary))
+    cur.executemany(
+        "INSERT INTO gems VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", gem_rows
+    )
 
     unique_rows = parse_pob_uniques(pob_data_dir / "Uniques", live_names)
     cur.executemany("INSERT INTO uniques VALUES (?, ?, ?, ?, ?, ?, ?, ?)", unique_rows)
@@ -1174,6 +1520,18 @@ def build_database(
                         )
                     )
 
+    for v_row in parse_pob_veiled_mods(pob_data_dir / "ModVeiled.lua"):
+        mod_tier_rows.append(v_row)
+        fts_rows.append(
+            (
+                "mod_tier",
+                v_row[0],
+                f"{v_row[22]} (Abyssal_Unveiled)",
+                "crafting",
+                f"Unveiled PoE2 modifier ({v_row[14]}, {v_row[7]}): {v_row[22]}",
+            )
+        )
+
     cur.executemany(
         "INSERT OR REPLACE INTO mod_tiers VALUES "
         "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1439,6 +1797,8 @@ def build_database(
 
     zh_loc_path = bundled_dir / f"zh_localization_{POE2_PATCH}.json.gz"
     zh_name_rows: list[tuple[str, str, str]] = []
+    entity_alias_rows: list[tuple[str, str, str, str]] = []
+    zh_by_en_lower: dict[str, set[str]] = {}
     zh_mod_rows: list[tuple[str, str]] = []
     if zh_loc_path.is_file():
         with gzip.open(zh_loc_path, "rt", encoding="utf-8") as gz:
@@ -1446,10 +1806,61 @@ def build_database(
         for cat, mapping in sorted((zh_loc.get("build_names") or {}).items()):
             for en_nm, zh_nm in sorted(mapping.items()):
                 zh_name_rows.append((str(cat), str(en_nm), str(zh_nm)))
+                zh_by_en_lower.setdefault(str(en_nm).lower(), set()).add(str(zh_nm))
+        for row in zh_loc.get("entity_aliases") or []:
+            if len(row) == 4:
+                c_s, e_s, l_s, z_s = str(row[0]), str(row[1]), str(row[2]), str(row[3])
+                entity_alias_rows.append((c_s, e_s, l_s, z_s))
+                zh_by_en_lower.setdefault(e_s.lower(), set()).add(z_s)
+        if not entity_alias_rows:
+            entity_alias_rows = [(c, e, "zh-CN", z) for c, e, z in zh_name_rows]
         for zh_tpl, en_tpl in sorted((zh_loc.get("item_modifiers") or {}).items()):
             zh_mod_rows.append((str(zh_tpl), str(en_tpl)))
     cur.executemany("INSERT OR REPLACE INTO zh_build_names VALUES (?, ?, ?)", zh_name_rows)
+    cur.executemany("INSERT OR REPLACE INTO entity_names VALUES (?, ?, ?, ?)", entity_alias_rows)
     cur.executemany("INSERT OR REPLACE INTO zh_item_modifiers VALUES (?, ?)", zh_mod_rows)
+
+    skill_mech_rows = parse_pob_skill_mechanics(pob_data_dir / "Skills")
+    cur.executemany(
+        "INSERT OR REPLACE INTO skill_mechanics VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        skill_mech_rows,
+    )
+
+    spectre_rows = parse_pob_spectres(pob_data_dir / "Spectres.lua")
+    cur.executemany(
+        "INSERT OR REPLACE INTO spectres VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        spectre_rows,
+    )
+    for sp_row in spectre_rows:
+        sp_id, sp_name, sp_cat, sp_spirit, comp_pct = sp_row[:5]
+        locs = ", ".join(json.loads(sp_row[10]))
+        fts_rows.append(
+            (
+                "spectre",
+                sp_id,
+                sp_name,
+                sp_cat,
+                f"{sp_name} ({sp_cat}): Spectre Spirit={sp_spirit}, Companion={comp_pct}%, "
+                f"spawns={locs}",
+            )
+        )
+
+    quest_rows = parse_pob_quest_rewards(pob_data_dir / "QuestRewards.lua")
+    cur.executemany(
+        "INSERT OR REPLACE INTO quest_rewards VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        quest_rows,
+    )
+    for q_row in quest_rows:
+        qk, _act_i, act_lbl, area, alvl, qsrc, rkind, st_txt, _opts_j, _qp = q_row
+        fts_rows.append(
+            (
+                "quest_reward",
+                qk,
+                f"{act_lbl}: {area} ({qsrc})",
+                "campaign",
+                f"Permanent campaign quest reward ({rkind}, area lv {alvl}): {st_txt}",
+            )
+        )
 
     ref_price_rows: list[tuple[str, str, float]] = [
         (str(k), "item", float(v))
@@ -1465,6 +1876,18 @@ def build_database(
     )
 
     cur.executemany("INSERT INTO knowledge_fts VALUES (?, ?, ?, ?, ?)", fts_rows)
+    cjk_fts_rows = [
+        (
+            dt,
+            did,
+            title,
+            " ".join(sorted(zh_by_en_lower.get(title.lower(), ()))),
+            cat,
+        )
+        for dt, did, title, cat, _body in fts_rows
+        if dt != "mod_tier"
+    ]
+    cur.executemany("INSERT INTO knowledge_cjk_fts VALUES (?, ?, ?, ?, ?)", cjk_fts_rows)
 
     counts = {
         "patch": POE2_PATCH,
@@ -1475,11 +1898,15 @@ def build_database(
         "gems_count": str(len(gem_rows)),
         "uniques_count": str(len(unique_rows)),
         "base_items_count": str(len(base_rows)),
-        "augments_count": str(len(aug_rows)),
+        "augments_count": str(len(augments_raw) if not aug_rows else len(aug_rows)),
         "mod_tiers_count": str(len(mod_tier_rows)),
         "crafting_levers_count": str(len(lever_rows)),
         "runeforge_recipes_count": str(len(rf_rows)),
+        "skill_mechanics_count": str(len(skill_mech_rows)),
+        "spectres_count": str(len(spectre_rows)),
+        "quest_rewards_count": str(len(quest_rows)),
         "zh_build_names_count": str(len(zh_name_rows)),
+        "entity_names_count": str(len(entity_alias_rows)),
         "zh_item_modifiers_count": str(len(zh_mod_rows)),
         "reference_crafting_prices_count": str(len(ref_price_rows)),
         "fts_docs_count": str(len(fts_rows)),

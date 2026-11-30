@@ -79,6 +79,9 @@ def build_names_zh() -> dict[str, dict[str, str]]:
 @cache
 def canonical_chinese_names() -> dict[str, str]:
     candidates: dict[str, set[str]] = {}
+    with GamedataDB() as db:
+        for row in db.query_all("SELECT en_name, zh_name FROM entity_names"):
+            candidates.setdefault(str(row["zh_name"]), set()).add(str(row["en_name"]))
     for names in build_names_zh().values():
         for en, zh in names.items():
             candidates.setdefault(zh, set()).add(en)
@@ -209,11 +212,18 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     # --- 8 Playable Classes & 23 Ascendancies (zh-CN + zh-TW + community slang) ---
     "风暴编织者": "Stormweaver",
     "風暴編織者": "Stormweaver",
+    "塑时术师": "Chronomancer",
     "时空术士": "Chronomancer",
     "時空術士": "Chronomancer",
+    "瓦拉煞的门徒": "Disciple of Varashta",
     "瓦拉什塔信徒": "Disciple of Varashta",
     "瓦拉什塔門徒": "Disciple of Varashta",
     "瓦拉什塔门徒": "Disciple of Varashta",
+    "古灵使徒斗士": "Gemling Legionnaire",
+    "古灵使徒": "Gemling Legionnaire",
+    "古灵军团": "Gemling Legionnaire",
+    "古灵": "Gemling Legionnaire",
+    "古靈": "Gemling Legionnaire",
     "宝石军团": "Gemling Legionnaire",
     "寶石軍團": "Gemling Legionnaire",
     "宝石兵团": "Gemling Legionnaire",
@@ -222,18 +232,26 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "獵巫人": "Witchhunter",
     "战术家": "Tactician",
     "戰術家": "Tactician",
+    "武圣": "Martial Artist",
+    "武聖": "Martial Artist",
     "武术家": "Martial Artist",
     "武術家": "Martial Artist",
     "祈求者": "Invoker",
     "祈求師": "Invoker",
+    "白僧": "Invoker",
+    "夏乌拉追随者": "Acolyte of Chayula",
     "夏乌拉侍僧": "Acolyte of Chayula",
     "夏烏拉侍僧": "Acolyte of Chayula",
     "夏乌拉门徒": "Acolyte of Chayula",
+    "黑僧": "Acolyte of Chayula",
+    "驱炎使": "Infernalist",
     "狱火师": "Infernalist",
     "獄火師": "Infernalist",
     "炼狱师": "Infernalist",
+    "命源法师": "Blood Mage",
     "血法师": "Blood Mage",
     "血法師": "Blood Mage",
+    "血法": "Blood Mage",
     "深渊巫妖": "Abyssal Lich",
     "深淵巫妖": "Abyssal Lich",
     "巫妖": "Lich",
@@ -241,19 +259,24 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "銳眼": "Deadeye",
     "追猎者": "Pathfinder",
     "追獵者": "Pathfinder",
+    "追猎": "Pathfinder",
     "亚马逊": "Amazon",
     "亞馬遜": "Amazon",
     "灵行者": "Spirit Walker",
     "靈行者": "Spirit Walker",
     "灵魂行者": "Spirit Walker",
     "靈魂行者": "Spirit Walker",
+    "仪祭师": "Ritualist",
+    "仪式行者": "Ritualist",
     "仪式师": "Ritualist",
     "儀式師": "Ritualist",
     "泰坦": "Titan",
     "战争使者": "Warbringer",
     "戰爭使者": "Warbringer",
+    "奇塔弗匠师": "Smith of Kitava",
     "奇塔弗铁匠": "Smith of Kitava",
     "奇塔弗鐵匠": "Smith of Kitava",
+    "神谕者": "Oracle",
     "先知": "Oracle",
     "神谕": "Oracle",
     "神諭": "Oracle",
@@ -261,6 +284,7 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "薩滿": "Shaman",
     # Base classes
     "女巫": "Witch",
+    "魔巫": "Sorceress",
     "魔法师": "Sorceress",
     "魔法師": "Sorceress",
     "术士": "Sorceress",
@@ -271,7 +295,9 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "战士": "Warrior",
     "戰士": "Warrior",
     "雇佣兵": "Mercenary",
+    "佣兵": "Mercenary",
     "傭兵": "Mercenary",
+    "行者": "Monk",
     "武僧": "Monk",
     "德鲁伊": "Druid",
     "德魯伊": "Druid",
@@ -346,15 +372,53 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "卡蘭德之觸": "Kalandra's Touch",
     "莫里奥": "Morior Invictus",
     "莫里奧": "Morior Invictus",
+    "不败亡者": "Morior Invictus",
+    "华服": "Morior Invictus",
+    "斯瓦林": "Svalinn",
+    "丝袜林": "Svalinn",
+    "阿兹里的威权": "Atziri's Rule",
+    "镜子杖": "Atziri's Rule",
+    "三条龙": "The Three Dragons",
+    "三龙头": "The Three Dragons",
+    "寡妇雹": "Widowhail",
+    "寡妇弓": "Widowhail",
     "猎首": "Headhunter",
     "獵首": "Headhunter",
+    "法师之血": "Mageblood",
+    "法血": "Mageblood",
     "魔血": "Mageblood",
     "暴击施放": "Cast on Critical",
+    "暴击时施放": "Cast on Critical",
     "暴擊時施放": "Cast on Critical",
+    "元素异常状态时施放": "Cast on Elemental Ailment",
+    "法术图腾": "Spell Totem",
     "大法师": "Archmage",
     "大法師": "Archmage",
+    "永恒狂怒": "Eternal Rage",
+    "盛怒": "Berserk",
     "魔力残片": "Mana Remnants",
     "魔力殘片": "Mana Remnants",
+    "冰凇": "Verglas",
+    "雨凇": "Verglas",
+    "达拉的渴望": "Dialla's Desire",
+    "折射之镜": "Mirror of Refraction",
+    "崩雷鸣": "Falling Thunder",
+    "霹雳闪": "Falling Thunder",
+    "旋风": "Twister",
+    "回旋挥斩": "Whirling Slash",
+    "回旋斩": "Whirling Slash",
+    "寒冰弹": "Frostbolt",
+    "冰墙": "Frost Wall",
+    "冰霜射击": "Ice Shot",
+    "冰射": "Ice Shot",
+    "风暴呼唤箭矢": "Stormcaller Arrow",
+    "唤雷箭": "Stormcaller Arrow",
+    "烈焰爆破": "Flameblast",
+    "尖刺战吼": "Earthshatter",
+    "阴森之柱": "Grim Pillars",
+    "恐怖之柱": "Grim Pillars",
+    "攻城炮台": "Artillery Ballista",
+    "迫击炮": "Artillery Ballista",
     "闪电箭": "Lightning Arrow",
     "閃電箭": "Lightning Arrow",
     "电球": "Spark",
@@ -435,6 +499,31 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "施法速度": "Cast Speed",
     "法术伤害": "Spell Damage",
     "法術傷害": "Spell Damage",
+    # --- High-Frequency Community Uniques, Jewels & Skill Nicknames ---
+    "不朽恨意": "Undying Hate",
+    "不朽之恨": "Undying Hate",
+    "从无到有": "From Nothing",
+    "无根之源": "From Nothing",
+    "英雄的悲歌": "Heroic Tragedy",
+    "独创": "Ingenuity",
+    "智行之手": "Hand of Wisdom and Action",
+    "手艺": "Hand of Wisdom and Action",
+    "阿兹里的蔑视": "Atziri's Disdain",
+    "黑焰": "Blackflame",
+    "空明之掌": "Hollow Palm Technique",
+    "冰击": "Ice Strike",
+    "冰霜打击": "Ice Strike",
+    "风暴之钟": "Tempest Bell",
+    "充能长杖": "Charged Staff",
+    "震波图腾": "Shockwave Totem",
+    "电捷": "Herald of Thunder",
+    "冰捷": "Herald of Ice",
+    "火捷": "Herald of Ash",
+    "元素异常时施放": "Cast on Elemental Ailment",
+    "感电时施放": "Cast on Shock",
+    "冻结时施放": "Cast on Freeze",
+    "点燃时施放": "Cast on Ignite",
+    "闪避时施放": "Cast on Dodge",
 }
 
 _SORTED_ZH_TERMS: tuple[tuple[str, str], ...] = tuple(
@@ -531,18 +620,61 @@ def require_text_for_socket_query(query: str, *, knowledge_lookup: bool = False)
         raise SocketedItemTextRequired(match["name"], int(number))
 
 
+def _is_cjk_subsequence(short: str, full: str) -> bool:
+    it = iter(full)
+    return all(ch in it for ch in short)
+
+
+def resolve_fuzzy_zh_candidates(
+    query: str, *, category: str | None = None
+) -> list[tuple[str, str]]:
+    """Return `(zh_label, en_canonical)` ordered-subsequence matches for CJK abbreviations."""
+    q = query.strip()
+    if len(q) < 2 or not contains_cjk(q):
+        return []
+    pool: dict[str, set[str]] = {}
+    names_by_cat = build_names_zh()
+    cats = (category,) if category and category in names_by_cat else tuple(names_by_cat.keys())
+    for cat in cats:
+        for en, zh in names_by_cat[cat].items():
+            pool.setdefault(zh, set()).add(en)
+    if category is None:
+        for zh, en in ZH_TO_EN_ALIASES.items():
+            pool.setdefault(zh, set()).add(en)
+
+    hits: list[tuple[int, str, str]] = []
+    for zh, en_set in pool.items():
+        if len(en_set) != 1 or len(zh) <= len(q):
+            continue
+        if q in zh:
+            hits.append((0, zh, next(iter(en_set))))
+        elif zh[0] == q[0] and _is_cjk_subsequence(q, zh):
+            hits.append((1, zh, next(iter(en_set))))
+    hits.sort(key=lambda row: (row[0], len(row[1]), row[1]))
+    seen_en: dict[str, str] = {}
+    for _, zh, en in hits:
+        seen_en.setdefault(en, zh)
+    return [(zh, en) for en, zh in seen_en.items()]
+
+
 def translate_zh_query(text: str) -> str:
     """Translate Chinese PoE2 terms in a user query into canonical English terms."""
     if not text or not contains_cjk(text):
         return text
-    exact = canonical_chinese_names().get(text.strip())
+    stripped = text.strip()
+    exact = canonical_chinese_names().get(stripped)
     if exact:
         return exact
     out = text
     for zh, en in _SORTED_ZH_TERMS:
         if zh in out:
             out = out.replace(zh, f" {en} ")
-    return " ".join(out.split())
+    translated = " ".join(out.split())
+    if translated == stripped:
+        fuzzy = resolve_fuzzy_zh_candidates(stripped)
+        if len(fuzzy) == 1:
+            return fuzzy[0][1]
+    return translated
 
 
 def normalize_zh_item_clipboard(raw_text: str) -> str:

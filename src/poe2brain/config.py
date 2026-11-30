@@ -18,6 +18,44 @@ BUNDLED_DATA_DIR: Path = _DEV_DATA_DIR if _DEV_DATA_DIR.is_dir() else _PACKAGE_D
 
 DEFAULT_LEAGUE: str = os.environ.get("POE2BRAIN_LEAGUE", "Forbidden Rites")
 POE2_PATCH: str = os.environ.get("POE2BRAIN_PATCH", "0.5.5")
+
+
+def normalize_league_name(league: str | None) -> str:
+    """Normalize English/Chinese SC, HC, SSF, and HCSSF league shorthands."""
+    raw = (league or DEFAULT_LEAGUE).strip()
+    if not raw:
+        return DEFAULT_LEAGUE
+    low = re.sub(r"\s+", " ", raw.lower())
+    base = DEFAULT_LEAGUE
+    if low in ("sc", "softcore", base.lower(), "普通", "赛季", "当前赛季", "禁忌秘仪"):
+        return base
+    if low in (
+        "hc",
+        "hardcore",
+        f"hc {base.lower()}",
+        f"hardcore {base.lower()}",
+        "专家",
+        "专家服",
+        "专家模式",
+        "专家 禁忌秘仪",
+    ):
+        return f"HC {base}"
+    if low in ("ssf", f"ssf {base.lower()}", "独狼", "独狼服", "自力", "自力模式"):
+        return f"SSF {base}"
+    if low in (
+        "hcssf",
+        "hc ssf",
+        f"hc ssf {base.lower()}",
+        f"hcssf {base.lower()}",
+        "专家独狼",
+        "专家自力",
+    ):
+        return f"HC SSF {base}"
+    if low in ("standard", "永久", "永久服"):
+        return "Standard"
+    if low in ("hardcore standard", "hc standard", "永久专家"):
+        return "Hardcore"
+    return raw
 CONTACT_EMAIL: str = "lifan.builds@gmail.com"
 REPO_URL: str = "https://github.com/lifan-builds/poe2brain"
 CN_REPO_URL: str = "https://gitcode.com/lifan-builds/poe2brain"

@@ -866,13 +866,15 @@ local CORE_STAT_KEYS = {
 	"WithBleedDPS", "WithIgniteDPS", "WithPoisonDPS", "AverageDamage", "AverageBurstDamage",
 	"Speed", "HitChance", "AccuracyHitChance", "CritChance", "CritMultiplier",
 	"ManaCost", "ManaPerSecondCost", "ManaPercentCost", "ManaPercentPerSecondCost", "ManaCostWarning",
-	"LifeCost", "LifePerSecondCost", "ESCost", "ESPerSecondCost", "RageCost",
+	"LifeCost", "LifePerSecondCost", "ESCost", "ESPerSecondCost", "RageCost", "RagePerSecondCost",
+	"ActiveTotemLimit", "TotemPlacementTime", "IceCrystalLife",
 	-- Pools & Sustain
 	"TotalEHP", "Life", "LifeUnreserved", "LifeUnreservedPercent", "LifeReserved", "LifeReservedPercent",
 	"LifeRegenRecovery", "LifeLeechGainRate",
 	"EnergyShield", "EnergyShieldRecharge", "EnergyShieldRechargeDelay", "EnergyShieldRegenRecovery",
 	"Mana", "ManaUnreserved", "ManaUnreservedPercent", "ManaReserved", "ManaReservedPercent",
 	"ManaRegenRecovery", "Ward",
+	"Rage", "MaximumRage", "RageRegenRecovery", "InherentRageLoss",
 	"ChaosInoculation", "EnergyShieldProtectsMana",
 	-- Spirit
 	"Spirit", "SpiritReserved", "SpiritUnreserved", "SpiritReservedPercent", "SpiritUnreservedPercent",
@@ -928,6 +930,43 @@ local function extractStatsTable(out, extraFields, env)
 			res[k] = v
 		else
 			res[k] = 0
+		end
+	end
+	-- Upstream PoB2 (`CalcPerform.lua:1950`) applies `GemAttributeRequirementsSatisfiedByHighestAttribute`
+	-- (Gemling `Adaptive Capability`) to `source == "Gem"` only and misses `source == "Support Gems"`.
+	-- Recompute effective per-attribute requirements when `Adaptive Capability` is active.
+	if env and env.modDB and env.requirementsTable and env.modDB:Flag(nil, "GemAttributeRequirementsSatisfiedByHighestAttribute") and not env.modDB:Flag(nil, "IgnoreAttributeRequirements") then
+		local highestAttr = math.max(safeNum(out.Str, 0), safeNum(out.Dex, 0), safeNum(out.Int, 0))
+		local reqMultItem = safeNum(out.GlobalItemAttributeRequirements, 1)
+		local reqMultGem = safeNum(out.GlobalGemAttributeRequirements, 1)
+		local reqMultWeapon = safeNum(out.GlobalWeaponAttributeRequirements, 1)
+		local strSatisfiesMelee = env.modDB:Flag(nil, "StrengthSatisfiesMeleeWeaponsAndSkills")
+		for _, attr in ipairs({"Str", "Dex", "Int"}) do
+			local effReq = 0
+			for _, reqSource in ipairs(env.requirementsTable) do
+				local rawReq = reqSource[attr]
+				if rawReq and rawReq > 0 then
+					local req = 0
+					local isGemSource = (reqSource.source == "Gem" or reqSource.source == "Support Gems")
+					if reqSource.source == "Item" then
+						req = math.floor(rawReq * (reqSource.sourceItem and reqSource.sourceItem.base and reqSource.sourceItem.base.weapon and reqMultWeapon or reqMultItem))
+					elseif reqSource.source == "Gem" then
+						req = math.floor(rawReq * reqMultGem)
+					elseif reqSource.source == "Support Gems" then
+						req = math.floor(rawReq)
+					end
+					local meleeStrOk = strSatisfiesMelee and attr ~= "Str" and safeNum(out.Str, 0) >= req and (
+						(reqSource.source == "Item" and reqSource.sourceItem and reqSource.sourceItem.base and reqSource.sourceItem.base.weapon and env.data and env.data.weaponTypeInfo and env.data.weaponTypeInfo[reqSource.sourceItem.base.type] and env.data.weaponTypeInfo[reqSource.sourceItem.base.type].melee)
+						or (reqSource.source == "Gem" and reqSource.sourceGem and reqSource.sourceGem.gemData and reqSource.sourceGem.gemData.tags and reqSource.sourceGem.gemData.tags.melee)
+					)
+					local highestGemOk = isGemSource and highestAttr >= req
+					if not meleeStrOk and not highestGemOk and req > effReq then
+						effReq = req
+					end
+				end
+			end
+			res["Req" .. attr] = effReq
+			res["Req" .. attr .. "String"] = tostring(effReq)
 		end
 	end
 	res.ElementalMaximumHitTaken = minElementalMaxHit(out)
@@ -1424,6 +1463,102 @@ local function isQuestVar(varName)
 	return meta and meta.section == "Quest Rewards"
 end
 
+local function computeChargeSkipPct(chargeKind)
+	local env = build and build.calcsTab and build.calcsTab.mainEnv
+	if not env or not build then return 0 end
+	local total = 0
+	local kindLow = tostring(chargeKind or ""):lower()
+
+	local function accumulateLine(line)
+		local l = tostring(line or ""):lower()
+		local pct = l:match("(%d+)%%%s+chance to not remove charges")
+		if pct then
+			total = total + (tonumber(pct) or 0)
+			return
+		end
+		if kindLow ~= "" then
+			local kpct = l:match("(%d+)%%%s+chance to not remove a?n?%s*" .. kindLow .. " charges?")
+			if kpct then
+				total = total + (tonumber(kpct) or 0)
+			end
+		end
+	end
+
+	local activeSet = (build.itemsTab and build.itemsTab.activeItemSet and build.itemsTab.activeItemSet.useSecondWeaponSet) and 2 or 1
+	local unparsedBondedSkillQual = 0
+	for _, slot in ipairs((build.itemsTab and build.itemsTab.orderedSlots) or {}) do
+		local sName = tostring(slot.slotName or "")
+		local inactiveWeapon = (activeSet == 1 and sName:find("Swap")) or (activeSet == 2 and (sName == "Weapon 1" or sName == "Weapon 2"))
+		if not inactiveWeapon and (slot.selItemId or 0) ~= 0 then
+			local item = build.itemsTab.items[slot.selItemId]
+			if item and item.raw then
+				local rawStr = tostring(item.raw)
+				local unlocksIdolBonded = rawStr:lower():find("idols socketed in this item gain the benefits of their bonded modifiers", 1, true) ~= nil
+				for ln in rawStr:gmatch("[^\r\n]+") do
+					accumulateLine(ln)
+					if unlocksIdolBonded then
+						local bq = ln:lower():match("bonded:%s*%+(%d+)%%%s+to quality of all skills")
+						if bq then
+							unparsedBondedSkillQual = unparsedBondedSkillQual + (tonumber(bq) or 0)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	for _, node in pairs((build.spec and build.spec.allocNodes) or {}) do
+		for _, sd in ipairs(node.sd or {}) do
+			accumulateLine(sd)
+		end
+	end
+
+	local hasGemlingQual = env.modDB and env.modDB:Flag(nil, "GemlingQuality")
+	local function addActiveSkillSkip(actSkill)
+		if not actSkill or not actSkill.activeEffect then return 0 end
+		local bonus = 0
+		local ge = actSkill.activeEffect.grantedEffect
+		local qual = safeNum(actSkill.activeEffect.quality, 0) + unparsedBondedSkillQual
+		if ge then
+			for _, qrow in ipairs(ge.qualityStats or {}) do
+				if qrow[1] == "charge_skip_consume_chance_%" or (kindLow ~= "" and qrow[1] == ("base_" .. kindLow .. "_charge_skip_consume_chance_%")) then
+					bonus = bonus + math.floor((tonumber(qrow[2]) or 0) * qual)
+				end
+			end
+			if hasGemlingQual then
+				for _, aqrow in ipairs(ge.altQualityStats or {}) do
+					if aqrow[1] == "charge_skip_consume_chance_%" or (kindLow ~= "" and aqrow[1] == ("base_" .. kindLow .. "_charge_skip_consume_chance_%")) then
+						bonus = bonus + math.floor((tonumber(aqrow[2]) or 0) * qual)
+					end
+				end
+			end
+		end
+		for _, eff in ipairs(actSkill.effectList or {}) do
+			local sge = eff.grantedEffect
+			if sge and sge.support and sge.statSets then
+				for _, sset in pairs(sge.statSets) do
+					for _, cs in ipairs(sset.constantStats or {}) do
+						if cs[1] == "charge_skip_consume_chance_%" then
+							bonus = bonus + (tonumber(cs[2]) or 0)
+						end
+					end
+				end
+			end
+		end
+		return bonus
+	end
+
+	local bestSkillBonus = addActiveSkillSkip(env.player and env.player.mainSkill)
+	if kindLow == "frenzy" and env.player and env.player.activeSkillList then
+		for _, sk in ipairs(env.player.activeSkillList) do
+			if sk.activeEffect and sk.activeEffect.grantedEffect and sk.activeEffect.grantedEffect.name == "Barrage" then
+				bestSkillBonus = math.max(bestSkillBonus, addActiveSkillSkip(sk))
+			end
+		end
+	end
+	return total + bestSkillBonus
+end
+
 local function isSuspectConfigEntry(varName, val, rawOut)
 	if val == nil or val == false or val == "" or val == "None" then
 		return false
@@ -1440,6 +1575,20 @@ local function isSuspectConfigEntry(varName, val, rawOut)
 		return false
 	end
 	if varName == "conditionFullLife" and safeNum(rawOut.ChaosResist, 0) >= 100 and safeNum(rawOut.Life, 100) == 1 then
+		return false
+	end
+	-- Keep multiplierRage when unconditional Rage regeneration (`Eternal Rage` / passive RageRegen) exceeds spend
+	if varName == "multiplierRage" and safeNum(rawOut.RageRegenRecovery, 0) > safeNum(rawOut.RagePerSecondCost, 0) then
+		return false
+	end
+	-- Keep Power/Frenzy/Endurance charges when skill + gear + Gemling quality reach >= 100% chance not to remove Charges
+	if (varName == "usePowerCharges" or varName == "overridePowerCharges") and computeChargeSkipPct("power") >= 100 then
+		return false
+	end
+	if (varName == "useFrenzyCharges" or varName == "overrideFrenzyCharges") and computeChargeSkipPct("frenzy") >= 100 then
+		return false
+	end
+	if (varName == "useEnduranceCharges" or varName == "overrideEnduranceCharges") and computeChargeSkipPct("endurance") >= 100 then
 		return false
 	end
 	local ct = build and build.configTab
@@ -1984,6 +2133,23 @@ local function selectImportedSkillGroup(index)
 	rememberSourceSkillGroup(saved and saved.sourceSocketGroup or build.mainSocketGroup, true)
 	build.mainSocketGroup = index
 	refreshBuild()
+	if (extractStatsTable().EffectiveDPS or 0) <= 0 and #group.displaySkillList > 1 then
+		local origMainActive = group.mainActiveSkill or 1
+		local bestSub, bestSubDps = origMainActive, 0
+		for subIdx = 1, #group.displaySkillList do
+			group.mainActiveSkill = subIdx
+			group.mainActiveSkillCalcs = subIdx
+			refreshBuild()
+			local subDps = safeNum(extractStatsTable().EffectiveDPS, 0)
+			if subDps > bestSubDps then
+				bestSubDps = subDps
+				bestSub = subIdx
+			end
+		end
+		group.mainActiveSkill = bestSub
+		group.mainActiveSkillCalcs = bestSub
+		refreshBuild()
+	end
 	if build.calcsTab.mainEnv.mainSocketGroup ~= index then
 		error("PoB2 could not calculate the requested skill group " .. tostring(index), 0)
 	end
@@ -3167,17 +3333,21 @@ methods.audit_build = function(params)
 					local isCharm = sName:find("^Charm") ~= nil
 					if (isFlask and not keepSet["flasks"]) or (isCharm and not keepSet["charms"]) then
 						local it = build.itemsTab.items[slotCtrl.selItemId]
-						actions[#actions + 1] = {
-							id = "slot:" .. sName,
-							category = isFlask and "flask" or "charm",
-							key = sName,
-							label = sName .. ": " .. tostring((it and it.name) or "Active"),
-							originalValue = true,
-							sustainableValue = false,
-							apply = function()
-								build.itemsTab.slots[sName].active = false
-							end,
-						}
+						local rawIt = tostring((it and it.raw) or ""):lower()
+						local isConstantFlask = isFlask and rawIt:find("applies its effect constantly", 1, true) ~= nil
+						if not isConstantFlask then
+							actions[#actions + 1] = {
+								id = "slot:" .. sName,
+								category = isFlask and "flask" or "charm",
+								key = sName,
+								label = sName .. ": " .. tostring((it and it.name) or "Active"),
+								originalValue = true,
+								sustainableValue = false,
+								apply = function()
+									build.itemsTab.slots[sName].active = false
+								end,
+							}
+						end
 					end
 				end
 			end
@@ -3277,10 +3447,185 @@ methods.audit_build = function(params)
 			end
 		end
 
+		-- Inspect combo / multi-skill interactions under dewatered Pinnacle config
+		local comboDiagnostics = {
+			verglasActive = false,
+			maxIceCrystalLife = 0,
+			iceCrystalSkill = dkjson.null,
+			verglasExtraColdPct = 0,
+			mirrorOfRefractionActive = false,
+			higherDpsGroups = {},
+		}
+		pcall(function()
+			local groups = (build.skillsTab and build.skillsTab.socketGroupList) or {}
+			local origMainSG = build.mainSocketGroup
+			local origCalcsSG = build.calcsTab and build.calcsTab.input and build.calcsTab.input.skill_number or origMainSG
+			local curMainGroup = groups[origMainSG]
+			if curMainGroup and curMainGroup.gemList then
+				for _, g in ipairs(curMainGroup.gemList) do
+					if g.enabled and (g.skillId == "SupportVerglasPlayer" or g.nameSpec == "Verglas") then
+						comboDiagnostics.verglasActive = true
+					end
+				end
+			end
+			for gIdx, sg in ipairs(groups) do
+				if sg.enabled and sg.gemList and #sg.gemList > 0 then
+					local hasMirror, hasIceCrystal, activeGem = false, false, nil
+					for _, g in ipairs(sg.gemList) do
+						if g.enabled then
+							if g.skillId == "MirrorOfRefractionPlayer" or g.nameSpec == "Mirror of Refraction" then
+								hasMirror = true
+							end
+							local sk = g.skillId and data.skills and data.skills[g.skillId]
+							if sk and not sk.support then
+								if not activeGem and not (sk.skillTypes and (sk.skillTypes[SkillType.Meta] or sk.skillTypes[SkillType.SummonTotem])) then
+									activeGem = { gem = g, skill = sk }
+								end
+								if sk.skillTypes and sk.skillTypes[SkillType.IceCrystal] then
+									hasIceCrystal = true
+								end
+							end
+						end
+					end
+					if hasMirror then
+						comboDiagnostics.mirrorOfRefractionActive = true
+					end
+					local isNonDamageBuff = activeGem and activeGem.skill.skillTypes and (
+						activeGem.skill.skillTypes[SkillType.Aura]
+						or activeGem.skill.skillTypes[SkillType.Herald]
+						or activeGem.skill.skillTypes[SkillType.Buff]
+						or activeGem.skill.skillTypes[SkillType.Hex]
+						or activeGem.skill.skillTypes[SkillType.Mark]
+						or activeGem.skill.skillTypes[SkillType.Warcry]
+					)
+					local isDefaultAttack = (sg.source == "Default Attack" or sg.source == "Thorns")
+					if gIdx ~= origMainSG and not isDefaultAttack and (hasIceCrystal or (activeGem and not isNonDamageBuff)) then
+						build.mainSocketGroup = gIdx
+						if build.calcsTab and build.calcsTab.input then
+							build.calcsTab.input.skill_number = gIdx
+						end
+						local gStats = evalCalculatorBuildStats()
+						local icl = safeNum(gStats.IceCrystalLife, 0)
+						if icl > comboDiagnostics.maxIceCrystalLife then
+							comboDiagnostics.maxIceCrystalLife = icl
+							comboDiagnostics.iceCrystalSkill = tostring(gStats.CalculatedSkillName or (activeGem and activeGem.gem.nameSpec) or "Frost Wall")
+						end
+						local gDps = safeNum(gStats.EffectiveDPS, 0)
+						local baseSustDps = safeNum(sustainableStats.EffectiveDPS, 0)
+						if gDps >= 20000 and gDps > math.max(baseSustDps * 2.5, baseSustDps + 25000) then
+							comboDiagnostics.higherDpsGroups[#comboDiagnostics.higherDpsGroups + 1] = {
+								groupIndex = gIdx,
+								skillName = tostring(gStats.CalculatedSkillName or (activeGem and activeGem.gem.nameSpec) or ("Group #" .. tostring(gIdx))),
+								sustainableDps = gDps,
+							}
+						end
+					end
+				end
+			end
+			build.mainSocketGroup = origMainSG
+			if build.calcsTab and build.calcsTab.input then
+				build.calcsTab.input.skill_number = origCalcsSG
+			end
+			if comboDiagnostics.verglasActive and comboDiagnostics.maxIceCrystalLife > 0 then
+				comboDiagnostics.verglasExtraColdPct = math.floor(comboDiagnostics.maxIceCrystalLife / 2000)
+			end
+			table.sort(comboDiagnostics.higherDpsGroups, function(a, b)
+				return a.sustainableDps > b.sustainableDps
+			end)
+		end)
+
+		local activeSkillTelemetry = nil
+		local buffProvenance = {}
+		pcall(function()
+			local env = build.calcsTab.calcs.buildOutput(build, "CALCULATOR")
+			local out = env and env.player and env.player.output or {}
+			local ms = env and env.player and env.player.mainSkill or nil
+			local ge = ms and ms.activeEffect and ms.activeEffect.grantedEffect or nil
+			local parts = {}
+			local groups = (build.skillsTab and build.skillsTab.socketGroupList) or {}
+			local mainGroup = groups[build.mainSocketGroup]
+			if ge and type(ge.statSets) == "table" and #ge.statSets >= 1 and mainGroup then
+				local origPart = mainGroup.mainActiveSkillCalcs
+				for pIdx, sSet in ipairs(ge.statSets) do
+					mainGroup.mainActiveSkillCalcs = pIdx
+					local pEnv = build.calcsTab.calcs.buildOutput(build, "CALCULATOR")
+					local pOut = pEnv and pEnv.player and pEnv.player.output or {}
+					parts[#parts + 1] = {
+						partIndex = pIdx,
+						label = tostring(sSet.label or ge.name or ("Part " .. tostring(pIdx))),
+						combinedDps = safeNum(pOut.CombinedDPS, safeNum(pOut.TotalDPS, 0)),
+						averageDamage = safeNum(pOut.AverageDamage, 0),
+						speed = safeNum(pOut.Speed, 0),
+						hitChance = safeNum(pOut.HitChance, 100),
+					}
+				end
+				mainGroup.mainActiveSkillCalcs = origPart
+			end
+			local trigBy = ms and ms.triggeredBy and ms.triggeredBy.grantedEffect and ms.triggeredBy.grantedEffect.name or dkjson.null
+			activeSkillTelemetry = {
+				skillName = tostring((ge and ge.name) or sustainableStats.CalculatedSkillName or ""),
+				totemLimit = math.floor(safeNum(out.ActiveTotemLimit, 0)),
+				triggeredBy = trigBy,
+				triggerRateCap = safeNum(out.TriggerRateCap, 0),
+				skillTriggerRate = safeNum(out.SkillTriggerRate, 0),
+				parts = parts,
+			}
+
+			local function addProv(bucket, label)
+				buffProvenance[bucket] = buffProvenance[bucket] or {}
+				for _, ex in ipairs(buffProvenance[bucket]) do
+					if ex == label then return end
+				end
+				table.insert(buffProvenance[bucket], label)
+			end
+			if env and env.modDB then
+				for _, m in ipairs(env.modDB.mods["RageOnHit"] or {}) do
+					addProv("Rage", tostring(m.source or "ModDB:RageOnHit"))
+				end
+				for _, m in ipairs(env.modDB.mods["MinimumRage"] or {}) do
+					addProv("Rage", tostring(m.source or "ModDB:MinimumRage"))
+				end
+				for _, m in ipairs(env.modDB.mods["PowerChargeOnCrit"] or {}) do
+					addProv("PowerCharges", tostring(m.source or "ModDB:PowerChargeOnCrit"))
+				end
+			end
+			for gIdx, sg in ipairs(groups) do
+				if sg.enabled ~= false and sg.gemList then
+					local sSlot = tostring(sg.slot or "")
+					local setLbl = "Both"
+					if sSlot == "Weapon 1 Swap" or sSlot == "Weapon 2 Swap" or (sg.set1 == false and sg.set2 ~= false) then
+						setLbl = "Set 2"
+					elseif sSlot == "Weapon 1" or sSlot == "Weapon 2" or (sg.set2 == false and sg.set1 ~= false) then
+						setLbl = "Set 1"
+					end
+					for _, g in ipairs(sg.gemList) do
+						if g.enabled ~= false and g.nameSpec then
+							local nm = tostring(g.nameSpec)
+							local tag = nm .. " (Group #" .. tostring(gIdx) .. ", " .. setLbl .. ")"
+							if nm == "Malice" or nm == "Eye of Winter" or nm == "Effigy of Cruelty" then
+								addProv("CriticalWeakness", tag)
+							elseif nm == "Combat Frenzy" or nm == "Sniper's Mark" then
+								addProv("FrenzyCharges", tag)
+							elseif nm == "Profane Ritual" or nm == "Lingering Illusion" then
+								addProv("PowerCharges", tag)
+							elseif nm == "Font of Rage" or nm == "Berserk" then
+								addProv("Rage", tag)
+							elseif nm == "Frost Bomb" or nm == "Conductivity" or nm == "Hypothermia" or nm == "Flammability" then
+								addProv("Exposure", tag)
+							end
+						end
+					end
+				end
+			end
+		end)
+
 		return {
 			sustainableStats = sustainableStats,
 			boss = build.configTab.input.enemyIsBoss or "None",
 			weaponSwap = weaponSwap,
+			comboDiagnostics = comboDiagnostics,
+			activeSkillTelemetry = activeSkillTelemetry,
+			buffProvenance = buffProvenance,
 			culprits = culprits,
 			checkedLevers = #actions,
 		}
@@ -3331,6 +3676,9 @@ methods.audit_build = function(params)
 		auditedBoss = auditResult.boss,
 		sustainableStats = auditResult.sustainableStats,
 		weaponSwap = auditResult.weaponSwap,
+		comboDiagnostics = auditResult.comboDiagnostics,
+		activeSkillTelemetry = auditResult.activeSkillTelemetry,
+		buffProvenance = auditResult.buffProvenance,
 		totalDpsInflationPct = totalDpsInflationPct,
 		totalEhpInflationPct = totalEhpInflationPct,
 		checkedLevers = auditResult.checkedLevers,
@@ -4631,15 +4979,42 @@ methods.rank_radius_jewel_sockets = function(params)
 	local jewelQuery = tostring((params and params.jewelName) or "Controlled Metamorphosis")
 	local jLow = jewelQuery:lower()
 	local isAgainstDarkness = jLow == "against the darkness" or jLow == "darkness" or jLow == "against"
-	if not isAgainstDarkness and jLow ~= "controlled metamorphosis" then
-		error("Unsupported radius jewel '" .. jewelQuery .. "'. Choose Against the Darkness or Controlled Metamorphosis.", 0)
+	local isHeroicTragedy = jLow == "heroic tragedy"
+	local isUndyingHate = jLow == "undying hate"
+	local isTimeless = isHeroicTragedy or isUndyingHate
+	if not isAgainstDarkness and not isTimeless and jLow ~= "controlled metamorphosis" then
+		error("Unsupported radius jewel '" .. jewelQuery .. "'. Choose Controlled Metamorphosis, Against the Darkness, Heroic Tragedy, or Undying Hate.", 0)
 	end
-	local sampleRolls = { "Small Passive Skills in Radius also grant 1% increased maximum Life",
-		"Notable Passive Skills in Radius also grant Gain 4% of Damage as Extra Lightning Damage" }
+	local sampleRolls = nil
 	local sampleJewel, sampleText
+	local timelessVariants = nil
 	if isAgainstDarkness then
+		sampleRolls = {
+			"Small Passive Skills in Radius also grant 1% increased maximum Life",
+			"Notable Passive Skills in Radius also grant Gain 4% of Damage as Extra Lightning Damage",
+		}
 		sampleText = "Rarity: UNIQUE\nAgainst the Darkness\nTime-Lost Diamond\nRadius: Small\nImplicits: 0\n" .. table.concat(sampleRolls, "\n")
 		sampleJewel = new("Item"):Item(sampleText)
+	elseif isHeroicTragedy then
+		sampleRolls = { "Vorana (Circular Teachings)", "Medved (Vorana/Medved/Olroth Kalguuran Conquest)", "Olroth (Knightly Tenets)" }
+		timelessVariants = {}
+		for vIdx, leader in ipairs({ "Vorana", "Medved", "Olroth" }) do
+			local txt = string.format(
+				"Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nRadius: Very Large\nImplicits: 0\nRemembrancing 1000 songworthy deeds by the line of %s\nPassives in radius are Conquered by the Kalguur",
+				leader
+			)
+			timelessVariants[#timelessVariants + 1] = { index = vIdx, leader = leader, text = txt, item = new("Item"):Item(txt) }
+		end
+	elseif isUndyingHate then
+		sampleRolls = { "Amanamu", "Kulemak", "Kurgal", "Tecrod", "Ulaman" }
+		timelessVariants = {}
+		for vIdx, leader in ipairs({ "Amanamu", "Kulemak", "Kurgal", "Tecrod", "Ulaman" }) do
+			local txt = string.format(
+				"Rarity: UNIQUE\nUndying Hate\nTimeless Jewel\nRadius: Very Large\nImplicits: 0\nGlorifying the defilement of 1000 souls in tribute to %s\nPassives in radius are Conquered by the Abyssals",
+				leader
+			)
+			timelessVariants[#timelessVariants + 1] = { index = vIdx, leader = leader, text = txt, item = new("Item"):Item(txt) }
+		end
 	end
 
 	local calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
@@ -4745,6 +5120,89 @@ methods.rank_radius_jewel_sockets = function(params)
 							perPointDelta = delta / pts,
 							perPointPct = pct / pts,
 						}
+					end
+				elseif isTimeless and timelessVariants then
+					local rIndex = timelessVariants[1].item.jewelRadiusIndex or 4
+					local inRadius = sockNode.nodesInRadius[rIndex] or {}
+					local keystonesInRad = {}
+					local allocNotables = {}
+					local allocSmalls = 0
+					for rId, rawNode in pairs(inRadius) do
+						local rNode = (build.spec.nodes and build.spec.nodes[rId]) or rawNode
+						if not rNode.ascendancyName then
+							if rNode.type == "Keystone" then
+								keystonesInRad[#keystonesInRad + 1] = rNode
+							elseif rNode.alloc then
+								if rNode.type == "Notable" then
+									allocNotables[#allocNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
+								elseif rNode.type == "Normal" then
+									allocSmalls = allocSmalls + 1
+								end
+							end
+						end
+					end
+					if #keystonesInRad > 0 or #allocNotables > 0 or allocSmalls > 0 then
+						local baseAddSet = {}
+						if not sockAlloc and sockNode.path then
+							for _, pNode in ipairs(sockNode.path) do
+								if not pNode.alloc then baseAddSet[pNode] = true end
+							end
+						end
+						local ksTargets = { { ks = nil, extraPts = 0 } }
+						for _, ksNode in ipairs(keystonesInRad) do
+							if not ksNode.alloc and ksNode.path and (tonumber(ksNode.pathDist) or 100) <= 6 then
+								ksTargets[#ksTargets + 1] = { ks = ksNode, extraPts = tonumber(ksNode.pathDist) or 1 }
+							end
+						end
+						for _, vInfo in ipairs(timelessVariants) do
+							for _, kt in ipairs(ksTargets) do
+								local addSet = {}
+								for nRef, _ in pairs(baseAddSet) do addSet[nRef] = true end
+								local extraCnt = 0
+								if kt.ks and kt.ks.path then
+									for _, pNode in ipairs(kt.ks.path) do
+										if not pNode.alloc and not addSet[pNode] then
+											addSet[pNode] = true
+											extraCnt = extraCnt + 1
+										end
+									end
+								end
+								local calcArgs = {
+									addNodes = addSet,
+									repSlotName = "Jewel " .. tostring(nodeId),
+									repItem = vInfo.item,
+								}
+								local simStats = extractStatsTable(calcFunc(calcArgs, useFullDPS))
+								local newVal = safeNum(simStats[statName], simStats.EffectiveDPS)
+								local delta = newVal - baseVal
+								local pct = baseVal > 0 and (delta / baseVal * 100.0) or 0.0
+								local spent = sockDist + extraCnt
+								local pts = math.max(1, spent)
+								local ksSuffix = kt.ks and (" + Keystone: " .. stripPobColorCodes(kt.ks.dn or "")) or ""
+								candidates[#candidates + 1] = {
+									jewelName = isHeroicTragedy and "Heroic Tragedy" or "Undying Hate",
+									socketNodeId = nodeId,
+									socketName = stripPobColorCodes(sockNode.dn or ("Jewel Socket #" .. tostring(nodeId))),
+									socketAllocated = sockAlloc,
+									socketPathDist = sockDist,
+									ringIndex = vInfo.index,
+									ringLabel = "Tribute: " .. vInfo.leader .. ksSuffix,
+									allocatedNotablesInRadius = #allocNotables,
+									allocatedSmallsInRadius = allocSmalls,
+									ringNotables = allocNotables,
+									nearbyUnallocatedNotables = {},
+									totalPointsSpent = spent,
+									normalPointsSaved = 0,
+									stat = statName,
+									before = baseVal,
+									after = newVal,
+									delta = delta,
+									pct = pct,
+									perPointDelta = delta / pts,
+									perPointPct = pct / pts,
+								}
+							end
+						end
 					end
 				else
 					for _, ringInfo in ipairs(CONTROLLED_METAMORPHOSIS_RINGS) do
@@ -4868,14 +5326,148 @@ methods.rank_radius_jewel_sockets = function(params)
 	calcFunc, baseOut = nil, nil
 	collectgarbage("collect")
 
+	local canonicalJewelName = "Controlled Metamorphosis"
+	if isAgainstDarkness then
+		canonicalJewelName = "Against the Darkness"
+	elseif isHeroicTragedy then
+		canonicalJewelName = "Heroic Tragedy"
+	elseif isUndyingHate then
+		canonicalJewelName = "Undying Hate"
+	end
+
 	return {
 		slot = slotName,
-		jewelName = isAgainstDarkness and "Against the Darkness" or "Controlled Metamorphosis",
+		jewelName = canonicalJewelName,
 		stat = statName,
 		baseValue = baseVal,
-		sampleRolls = isAgainstDarkness and sampleRolls or nil,
+		sampleRolls = (isAgainstDarkness or isTimeless) and sampleRolls or nil,
 		count = #trimmed,
 		candidates = trimmed,
+	}
+end
+
+methods.search_passive_tree = function(params)
+	local slotName = normalizeSlotName(params, "slot")
+	ensureSlot(slotName, false)
+	build.spec:BuildAllDependsAndPaths()
+
+	local rawQuery = tostring((params and params.query) or ""):lower()
+	if rawQuery == "" then
+		error("params.query is required for search_passive_tree", 0)
+	end
+	local maxDist = tonumber(params and params.maxPathDist) or 30
+	local topN = math.max(1, math.min(30, tonumber(params and params.topN) or 12))
+	local budgetPoints = tonumber(params and params.budgetPoints) or 0
+
+	local calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
+	local baseStats = extractStatsTable(baseOut)
+	local baseDps = safeNum(baseStats.EffectiveDPS, 0)
+	local baseEhp = safeNum(baseStats.TotalEHP, 0)
+
+	local qTokens = {}
+	for tok in rawQuery:gmatch("%S+") do
+		qTokens[#qTokens + 1] = tok
+	end
+
+	local matches = {}
+	for nodeId, node in pairs(build.spec.nodes or {}) do
+		if (node.type == "Notable" or node.type == "Keystone") and not node.ascendancyName and not node.alloc then
+			local dist = tonumber(node.pathDist) or 1000
+			if dist <= maxDist then
+				local hay = ((node.dn or "") .. "\n" .. table.concat(node.sd or {}, "\n")):lower()
+				local okMatch = true
+				for _, tok in ipairs(qTokens) do
+					if not hay:find(tok, 1, true) then
+						okMatch = false
+						break
+					end
+				end
+				if okMatch then
+					checkParentAlive()
+					local pathIds = {}
+					local pathSet = {}
+					for _, pNode in ipairs(node.path or {}) do
+						if not pNode.alloc then
+							pathSet[pNode] = true
+							pathIds[#pathIds + 1] = pNode.id
+						end
+					end
+					local pStats = next(pathSet) and extractStatsTable(calcFunc({ addNodes = pathSet }, false)) or baseStats
+					local dpsDelta = safeNum(pStats.EffectiveDPS, 0) - baseDps
+					local ehpDelta = safeNum(pStats.TotalEHP, 0) - baseEhp
+					local effDist = math.max(1, dist)
+					matches[#matches + 1] = {
+						_node = node,
+						nodeId = nodeId,
+						stringId = node.stringId or dkjson.null,
+						name = node.dn or "",
+						type = node.type or "Notable",
+						stats = node.sd or {},
+						recipe = node.recipe or {},
+						pathDist = dist,
+						pathNodeIds = pathIds,
+						singleNodeDelta = dpsDelta,
+						singleNodePct = baseDps > 0 and (dpsDelta / baseDps * 100.0) or 0.0,
+						fullPathDelta = dpsDelta,
+						fullPathPct = baseDps > 0 and (dpsDelta / baseDps * 100.0) or 0.0,
+						ehpPathDelta = ehpDelta,
+						perPointDelta = dpsDelta / effDist,
+						perPointPct = baseDps > 0 and ((dpsDelta / effDist) / baseDps * 100.0) or 0.0,
+					}
+				end
+			end
+		end
+	end
+
+	table.sort(matches, function(a, b)
+		if a.pathDist ~= b.pathDist then return a.pathDist < b.pathDist end
+		return (a.fullPathDelta + a.ehpPathDelta) > (b.fullPathDelta + b.ehpPathDelta)
+	end)
+
+	local plannedNotables, plannedIds = {}, {}
+	local planDpsDelta, planEhpDelta, pointsUsed = 0, 0, 0
+	if budgetPoints > 0 and #matches > 0 then
+		local chosenSet = {}
+		for _, m in ipairs(matches) do
+			local addList = {}
+			for _, pNode in ipairs(m._node.path or {}) do
+				if not pNode.alloc and not chosenSet[pNode] then
+					addList[#addList + 1] = pNode
+				end
+			end
+			if #addList > 0 and (pointsUsed + #addList) <= budgetPoints then
+				for _, pNode in ipairs(addList) do
+					chosenSet[pNode] = true
+					plannedIds[#plannedIds + 1] = pNode.id
+				end
+				pointsUsed = pointsUsed + #addList
+				plannedNotables[#plannedNotables + 1] = m.name
+			end
+		end
+		if next(chosenSet) then
+			local finStats = extractStatsTable(calcFunc({ addNodes = chosenSet }, false))
+			planDpsDelta = safeNum(finStats.EffectiveDPS, 0) - baseDps
+			planEhpDelta = safeNum(finStats.TotalEHP, 0) - baseEhp
+		end
+	end
+
+	local outMatches = {}
+	for i = 1, math.min(#matches, topN) do
+		matches[i]._node = nil
+		outMatches[i] = matches[i]
+	end
+	calcFunc, baseOut = nil, nil
+	collectgarbage("collect")
+
+	return {
+		slot = slotName,
+		query = rawQuery,
+		matches = outMatches,
+		plannedNotables = plannedNotables,
+		plannedPathNodeIds = plannedIds,
+		pointsUsed = pointsUsed,
+		dpsDelta = planDpsDelta,
+		ehpDelta = planEhpDelta,
 	}
 end
 

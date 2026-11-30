@@ -412,6 +412,17 @@ class GemInspection(GemSummary):
     color: str | None = None
     req_weights: dict[str, int] = Field(default_factory=dict)
     tier_variants: list[str] = Field(default_factory=list)
+    quality_stats: list[str] = Field(default_factory=list)
+    alt_quality_stats: list[str] = Field(default_factory=list)
+    cast_time: float | None = None
+    crit_chance: float | None = None
+    cooldown: float | None = None
+    mana_cost_l1: int | None = None
+    mana_cost_l20: int | None = None
+    spirit_reservation_l1: int | None = None
+    spirit_reservation_l20: int | None = None
+    skill_types: list[str] = Field(default_factory=list)
+    stat_sets: list[dict[str, Any]] = Field(default_factory=list)
     copy_limit_rule: str = ""
     spirit_energy_rule: str | None = None
     recommended_supports: list[str] = Field(default_factory=list)
@@ -697,6 +708,31 @@ class KnowledgeService:
                         pts,
                     )
 
+        # Direct CJK trigram FTS5 + entity_names lookup when raw query contains CJK
+        if re.search(r"[\u3400-\u9fff]", query):
+            cjk_q = query.strip()
+            if len(cjk_q) >= 3:
+                tri_safe = cjk_q.replace('"', "")
+                tri_rows = self.db.query_all(
+                    """
+                    SELECT doc_type, doc_id, title, category
+                    FROM knowledge_cjk_fts
+                    WHERE knowledge_cjk_fts MATCH ?
+                    LIMIT ?
+                    """,
+                    (f'"{tri_safe}"', max(limit * 2, 16)),
+                )
+                for tr in tri_rows:
+                    if doc_type_filter and str(tr["doc_type"]) != doc_type_filter:
+                        continue
+                    _record_hit(
+                        str(tr["doc_type"]),
+                        str(tr["doc_id"]),
+                        str(tr["title"]),
+                        str(tr["category"]),
+                        32.0,
+                    )
+
         # Direct exact/prefix name boost across tables + runeforge_recipes & non-FTS legacy levers
         if len(q_norm) >= 2:
             like_prefix = f"{q_norm}%"
@@ -743,6 +779,20 @@ class KnowledgeService:
                     "SELECT lever_id AS id, name AS title, category FROM crafting_levers "
                     "WHERE lower(name) = ? OR lower(name) LIKE ? LIMIT 12",
                     (q_norm, like_sub),
+                ),
+                (
+                    "spectre",
+                    "SELECT id, name AS title, monster_category AS category FROM spectres "
+                    "WHERE lower(name) = ? OR lower(name) LIKE ? LIMIT 12",
+                    (q_norm, like_sub),
+                ),
+                (
+                    "quest_reward",
+                    "SELECT quest_key AS id, (act_label || ': ' || area) AS title, "
+                    "'campaign' AS category FROM quest_rewards "
+                    "WHERE lower(area) LIKE ? OR lower(source) LIKE ? OR lower(stat_text) LIKE ? "
+                    "LIMIT 12",
+                    (like_sub, like_sub, like_sub),
                 ),
             ]
             for dtype, sql, params in exact_queries:
@@ -1163,6 +1213,64 @@ class KnowledgeService:
                 },
             )
 
+        if doc_type == "spectre":
+            row = self.db.query_one("SELECT * FROM spectres WHERE id = ?", (doc_id,))
+            if row is None:
+                return None
+            locs = json.loads(row["spawn_locations_json"])
+            resists = json.loads(row["resists_json"])
+            return KnowledgeRecord(
+                id=str(row["id"]),
+                kind="spectre",
+                title=str(row["name"]),
+                summary=(
+                    f"{row['monster_category']} Spectre/Companion — Spectre Spirit: "
+                    f"{row['spectre_spirit'] or 'N/A'}, Companion: "
+                    f"{row['companion_spirit_pct'] or 'N/A'}% | Life {row['life_mult']}x, "
+                    f"Dmg {row['damage_mult']}x | Spawns: {', '.join(locs[:3]) or 'Unknown'}"
+                ),
+                category=str(row["monster_category"]),
+                score=score,
+                source_ref="PoB2 Data/Spectres.lua",
+                metadata={
+                    "spectre_spirit": row["spectre_spirit"],
+                    "companion_spirit_pct": row["companion_spirit_pct"],
+                    "life_mult": float(row["life_mult"]),
+                    "damage_mult": float(row["damage_mult"]),
+                    "attack_time": float(row["attack_time"]),
+                    "move_speed": int(row["move_speed"]),
+                    "resists": resists,
+                    "spawn_locations": locs,
+                },
+            )
+
+        if doc_type == "quest_reward":
+            row = self.db.query_one("SELECT * FROM quest_rewards WHERE quest_key = ?", (doc_id,))
+            if row is None:
+                return None
+            opts = json.loads(row["options_json"])
+            return KnowledgeRecord(
+                id=str(row["quest_key"]),
+                kind="quest_reward",
+                title=f"{row['act_label']}: {row['area']} ({row['source']})",
+                summary=(
+                    f"Permanent Campaign Reward ({row['reward_kind']}, "
+                    f"Area Lv {row['area_level']}): {row['stat_text']}"
+                ),
+                category="campaign",
+                score=score,
+                source_ref="PoB2 Data/QuestRewards.lua",
+                metadata={
+                    "act": int(row["act"]),
+                    "area": str(row["area"]),
+                    "area_level": int(row["area_level"]),
+                    "source": str(row["source"]),
+                    "reward_kind": str(row["reward_kind"]),
+                    "options": opts,
+                    "quest_points": int(row["quest_points"]),
+                },
+            )
+
         if doc_type == "ascendancy":
             meta_svc = self._get_meta_service()
             if meta_svc is None or doc_id not in meta_svc._asc_details_by_name:
@@ -1420,6 +1528,10 @@ class KnowledgeService:
         color: str | None = None
         support_tier: int | None = primary["support_tier"]
         max_copies: int | None = primary["max_copies_per_char"]
+        description: str | None = None
+        quality_stats: list[str] = []
+        alt_quality_stats: list[str] = []
+        row_keys = set(primary.keys())
 
         for r in candidates:
             for tg in json.loads(r["tags_json"]):
@@ -1437,6 +1549,16 @@ class KnowledgeService:
                 support_tier = int(r["support_tier"])
             if max_copies is None and r["max_copies_per_char"] is not None:
                 max_copies = int(r["max_copies_per_char"])
+            if description is None and "description" in row_keys and r["description"]:
+                description = str(r["description"])
+            if "quality_stats_json" in row_keys and r["quality_stats_json"]:
+                for qs in json.loads(r["quality_stats_json"]):
+                    if qs not in quality_stats:
+                        quality_stats.append(str(qs))
+            if "alt_quality_stats_json" in row_keys and r["alt_quality_stats_json"]:
+                for aqs in json.loads(r["alt_quality_stats_json"]):
+                    if aqs not in alt_quality_stats:
+                        alt_quality_stats.append(str(aqs))
 
         if gem_kind == "lineage_support":
             max_copies = 1
@@ -1586,11 +1708,40 @@ class KnowledgeService:
         elif resolved_from and resolved_from.lower() != name.lower():
             warning = f"Resolved query '{resolved_from}' to live Patch {POE2_PATCH} gem '{name}'."
 
-        stat_lines = [copy_rule]
+        stat_lines: list[str] = []
+        if description:
+            stat_lines.append(description)
+        for qs in quality_stats:
+            stat_lines.append(f"Quality: {qs}")
+        for aqs in alt_quality_stats:
+            stat_lines.append(f"Gemling Advanced Thaumaturgy: {aqs}")
+        stat_lines.append(copy_rule)
         if spirit_energy_rule:
             stat_lines.append(spirit_energy_rule)
         if warning:
             stat_lines.append(warning)
+
+        mech_row = self.db.query_one(
+            "SELECT * FROM skill_mechanics WHERE lower(name) = lower(?) "
+            "ORDER BY skill_id ASC LIMIT 1",
+            (name,),
+        )
+
+        def _mfloat(col: str) -> float | None:
+            return float(mech_row[col]) if mech_row and mech_row[col] is not None else None
+
+        def _mint(col: str) -> int | None:
+            return int(mech_row[col]) if mech_row and mech_row[col] is not None else None
+
+        cast_time = _mfloat("cast_time")
+        crit_chance = _mfloat("crit_chance")
+        cooldown = _mfloat("cooldown")
+        sp_l1 = _mint("spirit_res_l1")
+        sp_l20 = _mint("spirit_res_l20")
+        mn_l1 = _mint("mana_cost_l1")
+        mn_l20 = _mint("mana_cost_l20")
+        sk_types = json.loads(mech_row["skill_types_json"]) if mech_row else []
+        st_sets = json.loads(mech_row["stat_sets_json"]) if mech_row else []
 
         return GemInspection(
             id=str(primary["id"]),
@@ -1598,12 +1749,24 @@ class KnowledgeService:
             gem_kind=gem_kind,
             support_tier=support_tier,
             max_copies_per_char=max_copies,
-            spirit_cost=None,
+            spirit_cost=sp_l20 or sp_l1,
+            description=description,
             tags=tags,
             stat_lines=stat_lines,
             color=color,
             req_weights=req_weights,
             tier_variants=tier_variants,
+            quality_stats=quality_stats,
+            alt_quality_stats=alt_quality_stats,
+            cast_time=cast_time,
+            crit_chance=crit_chance,
+            cooldown=cooldown,
+            mana_cost_l1=mn_l1,
+            mana_cost_l20=mn_l20,
+            spirit_reservation_l1=sp_l1,
+            spirit_reservation_l20=sp_l20,
+            skill_types=sk_types,
+            stat_sets=st_sets,
             copy_limit_rule=copy_rule,
             spirit_energy_rule=spirit_energy_rule,
             recommended_supports=recommended_names[:12],
@@ -1613,8 +1776,19 @@ class KnowledgeService:
         )
 
     def inspect_gem(self, name_or_id: str) -> GemInspection:
+        from poe2brain.knowledge.zh_aliases import contains_cjk, resolve_fuzzy_zh_candidates
+
         orig_raw = name_or_id.strip()
         q = translate_zh_query(orig_raw)
+        if q == orig_raw and contains_cjk(orig_raw):
+            skill_cands = resolve_fuzzy_zh_candidates(orig_raw, category="skill")
+            if len(skill_cands) == 1:
+                q = skill_cands[0][1]
+            elif len(skill_cands) > 1:
+                opts = ", ".join(f"{zh} ({en})" for zh, en in skill_cands[:5])
+                raise LookupError(
+                    f"Ambiguous Chinese skill abbreviation {orig_raw!r}; matches: {opts}."
+                )
         if not q:
             raise LookupError("Gem query cannot be empty.")
 

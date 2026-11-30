@@ -281,6 +281,18 @@ class PassiveNodeUpgrade(Poe2Model):
     respec_gold_if_swapped: int | None = None
 
 
+class PassiveTreeSearchReport(Poe2Model):
+    slot: str = "main"
+    query: str
+    resolved_query: str
+    matches: list[PassiveNodeUpgrade] = Field(default_factory=list)
+    planned_notables: list[str] = Field(default_factory=list)
+    planned_path_node_ids: list[int] = Field(default_factory=list)
+    points_used: int = 0
+    dps_delta: float = 0.0
+    ehp_delta: float = 0.0
+
+
 class LiveUpgradeCandidate(Poe2Model):
     rank: int
     listing: TradeListing
@@ -522,7 +534,13 @@ def _to_build_stats(
     payable_pool = mana_unres + (es_val if es_protects_mana else 0.0)
     mana_warn = bool(stats_dict.get("ManaCostWarning"))
     mana_payable = (mana_cost <= 0.0) or ((payable_pool >= mana_cost) and not mana_warn)
-    mana_sustainable = mana_payable and (mana_ps_cost <= 0.0 or mana_regen >= mana_ps_cost)
+    is_totem_cast = (
+        float(stats_dict.get("ActiveTotemLimit") or 0.0) > 0.0
+        and float(stats_dict.get("TotemPlacementTime") or 0.0) > 0.0
+    )
+    mana_sustainable = mana_payable and (
+        is_totem_cast or mana_ps_cost <= 0.0 or mana_regen >= mana_ps_cost
+    )
 
     str_tot = _parse_int_stat(stats_dict.get("Str", stats_dict.get("str_total", 0)))
     dex_tot = _parse_int_stat(stats_dict.get("Dex", stats_dict.get("dex_total", 0)))
@@ -2198,6 +2216,36 @@ class BuildService:
             warning_codes.append("snapshot_drift")
             warnings.append("Warning: Post-audit snapshot verification drifted.")
 
+        combo_diag = res.get("comboDiagnostics") or {}
+        verglas_pct = float(combo_diag.get("verglasExtraColdPct") or 0)
+        if combo_diag.get("verglasActive") and verglas_pct > 0:
+            warning_codes.append("unmodeled_verglas_crystal_life")
+            icl_val = int(round(float(combo_diag.get("maxIceCrystalLife") or 0)))
+            icl_sk = combo_diag.get("iceCrystalSkill") or "Frost Wall"
+            v_pct = int(combo_diag["verglasExtraColdPct"])
+            warnings.append(
+                f"Unmodeled PoB2 interaction: {icl_sk} has {icl_val:,} Ice Crystal Life, "
+                f"granting +{v_pct}% of Damage as Extra Cold via Verglas on crystal shatter "
+                f"(not included in PoB2 {sust_stats.main_skill} tooltip)."
+            )
+        if combo_diag.get("mirrorOfRefractionActive"):
+            warning_codes.append("unmodeled_mirror_of_refraction")
+            warnings.append(
+                "Unmodeled PoB2 interaction: Mirror of Refraction (Atziri's Rule) is active — "
+                "spell projectiles copy across mirrors (not multiplied in single-cast PoB2 DPS)."
+            )
+        higher_groups = combo_diag.get("higherDpsGroups") or []
+        if higher_groups and not sust_stats.skill_group_confirmed:
+            top_alt = higher_groups[0]
+            warning_codes.append("higher_dps_skill_group_available")
+            warnings.append(
+                f"Skill group #{top_alt['groupIndex']} ({top_alt['skillName']}) deals "
+                f"{float(top_alt['sustainableDps']):,.0f} sustainable Pinnacle DPS vs "
+                f"group #{sust_stats.calculated_skill_group} ({sust_stats.main_skill}, "
+                f"{sust_stats.effective_dps:,.0f}) — pass --skill-group {top_alt['groupIndex']} "
+                f"if {top_alt['skillName']} is your primary damage skill."
+            )
+
         support_padding_flags = _detect_conditional_support_padding(skills_info, sust_stats)
         for sp_warn in support_padding_flags:
             if sp_warn.startswith("Conditional support"):
@@ -2395,6 +2443,53 @@ class BuildService:
             bottleneck_codes.append("support_padding")
             bottlenecks.append(support_padding_flags[0])
 
+        buff_prov_raw = res.get("buffProvenance") or {}
+        buff_provenance: dict[str, list[str]] = {
+            str(k): [str(v) for v in vals]
+            for k, vals in buff_prov_raw.items()
+            if isinstance(vals, list) and vals
+        }
+        flag_to_prov = {
+            "multiplierRage": "Rage",
+            "usePowerCharges": "PowerCharges",
+            "useFrenzyCharges": "FrenzyCharges",
+            "conditionEnemyCriticalWeakness": "CriticalWeakness",
+            "conditionEnemyLightningExposure": "Exposure",
+            "conditionEnemyColdExposure": "Exposure",
+            "conditionEnemyFireExposure": "Exposure",
+        }
+        for sf in stripped:
+            pkey = flag_to_prov.get(sf.flag.removeprefix("config:"))
+            if pkey and pkey in buff_provenance:
+                sf.backed_by = list(buff_provenance[pkey])
+
+        telem_raw = res.get("activeSkillTelemetry")
+        active_skill_telemetry = None
+        if isinstance(telem_raw, Mapping) and telem_raw.get("skillName"):
+            from poe2brain.models.builds import ActiveSkillTelemetry, SkillPartTelemetry
+
+            active_skill_telemetry = ActiveSkillTelemetry(
+                skill_name=str(telem_raw.get("skillName") or ""),
+                totem_limit=int(telem_raw.get("totemLimit") or 0),
+                triggered_by=(
+                    str(telem_raw["triggeredBy"]) if telem_raw.get("triggeredBy") else None
+                ),
+                trigger_rate_cap=round(float(telem_raw.get("triggerRateCap") or 0.0), 3),
+                skill_trigger_rate=round(float(telem_raw.get("skillTriggerRate") or 0.0), 3),
+                parts=[
+                    SkillPartTelemetry(
+                        part_index=int(p.get("partIndex") or idx),
+                        label=str(p.get("label") or f"Part {idx}"),
+                        combined_dps=round(float(p.get("combinedDps") or 0.0), 2),
+                        average_damage=round(float(p.get("averageDamage") or 0.0), 2),
+                        speed=round(float(p.get("speed") or 0.0), 3),
+                        hit_chance=round(float(p.get("hitChance") or 100.0), 1),
+                    )
+                    for idx, p in enumerate(telem_raw.get("parts") or [], start=1)
+                    if isinstance(p, Mapping)
+                ],
+            )
+
         return DewateredAudit(
             slot_name=slot,
             configured_boss=res.get("configuredBoss"),
@@ -2407,6 +2502,8 @@ class BuildService:
             unparsed_modifiers=res.get("unparsedModifiers") or [],
             skill_weapon_sets=skill_weapon_sets,
             unselected_quest_rewards=unselected_quests,
+            active_skill_telemetry=active_skill_telemetry,
+            buff_provenance=buff_provenance,
             warnings=warnings,
             warning_codes=list(dict.fromkeys(warning_codes)),
             bottlenecks=[] if needs_skill_confirmation else bottlenecks[:6],
@@ -2640,6 +2737,69 @@ class BuildService:
                 )
             )
         return out
+
+    def search_passive_tree(
+        self,
+        query: str,
+        *,
+        slot: str = "main",
+        max_path_dist: int = 30,
+        top_n: int = 12,
+        budget_points: int = 0,
+    ) -> PassiveTreeSearchReport:
+        from poe2brain.knowledge.zh_aliases import translate_zh_query
+
+        resolved_q = translate_zh_query(query.strip())
+        res = self.bridge.call(
+            "search_passive_tree",
+            {
+                "slot": slot,
+                "query": resolved_q,
+                "maxPathDist": max_path_dist,
+                "topN": top_n,
+                "budgetPoints": budget_points,
+            },
+            timeout=max(self.bridge.request_timeout, 90.0),
+        )
+        cur_level = self.get_stats(slot=slot).level
+        gold_per_pt = estimate_poe2_gold_respec(cur_level).gold_per_passive_point
+        matches: list[PassiveNodeUpgrade] = []
+        for row in res.get("matches") or []:
+            if not isinstance(row, Mapping):
+                continue
+            p_dist = int(row["pathDist"]) if isinstance(row.get("pathDist"), int) else None
+            emotions, ssf_tier = _resolve_anoint_emotions(row.get("recipe"))
+            matches.append(
+                PassiveNodeUpgrade(
+                    node_id=int(row["nodeId"]),
+                    string_id=str(row["stringId"]) if row.get("stringId") else None,
+                    name=str(row["name"] or ""),
+                    node_type=str(row.get("type") or "Notable"),
+                    stats=[str(s) for s in (row.get("stats") or [])],
+                    path_dist=p_dist,
+                    path_node_ids=[int(pid) for pid in (row.get("pathNodeIds") or [])],
+                    single_node_delta=float(row.get("singleNodeDelta") or 0.0),
+                    single_node_pct=float(row.get("singleNodePct") or 0.0),
+                    full_path_delta=float(row.get("fullPathDelta") or 0.0),
+                    full_path_pct=float(row.get("fullPathPct") or 0.0),
+                    per_point_delta=float(row.get("perPointDelta") or 0.0),
+                    per_point_pct=float(row.get("perPointPct") or 0.0),
+                    anoint_emotions=emotions,
+                    ssf_anoint_tier=ssf_tier,
+                    respec_gold_if_swapped=(p_dist * gold_per_pt) if p_dist is not None else None,
+                )
+            )
+        return PassiveTreeSearchReport(
+            slot=slot,
+            query=query,
+            resolved_query=resolved_q,
+            matches=matches,
+            planned_notables=[str(x) for x in (res.get("plannedNotables") or [])],
+            planned_path_node_ids=[int(x) for x in (res.get("plannedPathNodeIds") or [])],
+            points_used=int(res.get("pointsUsed") or 0),
+            dps_delta=round(float(res.get("dpsDelta") or 0.0), 2),
+            ehp_delta=round(float(res.get("ehpDelta") or 0.0), 2),
+        )
 
     def diff_passive_nodes(
         self,
@@ -3279,11 +3439,22 @@ class BuildService:
         """Rank every Passive Tree jewel socket x radius ring for a PoE2 radius jewel
         (`Controlled Metamorphosis` or `Against the Darkness`).
         """
+        from poe2brain.knowledge.zh_aliases import translate_zh_query
+
+        resolved_jewel = translate_zh_query(jewel_name.strip())
+        j_low = resolved_jewel.lower()
+        if j_low in ("from nothing", "prism of belief"):
+            raise ValueError(
+                f"{resolved_jewel!r} depends on its rolled keystone or +Skill modifier. "
+                "Paste the exact jewel item text (Ctrl+C) into `poe2_pob_eval_item` "
+                "(or `poe2 pob eval-item --equip-slot 'Jewel 1' --item-text ...`) to measure it "
+                "in PoB2, or inspect its mechanics via `poe2_inspect_unique`."
+            )
         res = self.bridge.call(
             "rank_radius_jewel_sockets",
             {
                 "slot": slot,
-                "jewelName": jewel_name,
+                "jewelName": resolved_jewel,
                 "stat": stat,
                 "maxPathDist": max_path_dist,
                 "topN": top_n,

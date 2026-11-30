@@ -24,10 +24,15 @@ GAMEDATA_TABLES: tuple[str, ...] = (
     "mod_tiers",
     "crafting_levers",
     "runeforge_recipes",
+    "skill_mechanics",
+    "spectres",
+    "quest_rewards",
     "zh_build_names",
+    "entity_names",
     "zh_item_modifiers",
     "reference_crafting_prices",
     "knowledge_fts",
+    "knowledge_cjk_fts",
 )
 
 

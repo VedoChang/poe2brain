@@ -1171,9 +1171,17 @@ class MetaService:
 
     def list_ascendancies(self, class_name: str | None = None) -> list[AscendancySummary]:
         """List all 23 PoE2 Patch 0.5.5 Ascendancies (or filter by base class name)."""
+        from poe2brain.knowledge.zh_aliases import translate_zh_query
+
         self._ensure_tree_loaded()
         if class_name:
-            norm = _norm_key(class_name)
+            q_cls = translate_zh_query(class_name.strip())
+            norm = _norm_key(q_cls)
+            if not norm:
+                raise LookupError(
+                    f"Unknown PoE2 class {class_name!r}; valid classes: "
+                    f"{', '.join(self._classes_by_name)}"
+                )
             if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
                 raise LookupError(POE1_OR_UNRELEASED_TRAP_CLASSES[norm])
             resolved_cls = self._norm_to_class.get(norm)
@@ -1199,6 +1207,11 @@ class MetaService:
             raise ValueError("Ascendancy or class query cannot be empty.")
 
         norm = _norm_key(q_clean)
+        if not norm:
+            raise LookupError(
+                f"No PoE2 {POE2_PATCH} Ascendancy or Class matching {name_or_class!r}. "
+                f"Valid classes: {', '.join(self._classes_by_name)}."
+            )
         if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
             raise LookupError(POE1_OR_UNRELEASED_TRAP_CLASSES[norm])
 

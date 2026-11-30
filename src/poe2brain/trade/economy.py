@@ -18,6 +18,7 @@ from poe2brain.config import (
     DEFAULT_LEAGUE,
     POE2SCOUT_API_BASE_URL,
     POENINJA_POE2_BASE_URL,
+    normalize_league_name,
 )
 from poe2brain.http import Poe2HttpClient, get_cached_json
 from poe2brain.models.common import Poe2Model
@@ -485,6 +486,7 @@ class EconomyService:
                 f"expected one of {POENINJA_EXCHANGE_TYPES}"
             )
         url = self._ninja_url("/economy/exchange/current/overview")
+        league = normalize_league_name(league)
         data = self._cached_get(
             url,
             params={"league": league, "type": exchange_type},
@@ -1577,6 +1579,7 @@ class EconomyService:
         raise KeyError(f"Could not resolve poe2scout ItemId for {item_id_or_query!r} in {league!r}")
 
     def _ensure_snapshot(self, league: str, *, force_refresh: bool = False) -> _LeagueSnapshot:
+        league = normalize_league_name(league)
         now = self._now_fn()
         cached = self._snapshots.get(league)
         if (

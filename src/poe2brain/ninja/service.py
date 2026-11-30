@@ -88,7 +88,7 @@ _NINJA_CHAR_URL_RE = re.compile(
     re.IGNORECASE,
 )
 _NINJA_PROFILE_URL_RE = re.compile(
-    r"^https?://(?:www\.)?poe2?\.ninja/(?:poe2/)?profile/([^/?#]+)/character/([^/?#]+)/?$",
+    r"^https?://(?:www\.)?poe2?\.ninja/(?:poe2/)?profile/([^/?#]+)/(?:([^/?#]+)/)?character/([^/?#]+)/?$",
     re.IGNORECASE,
 )
 _NINJA_POB_SHARE_RE = re.compile(
@@ -96,7 +96,7 @@ _NINJA_POB_SHARE_RE = re.compile(
     re.IGNORECASE,
 )
 _POE2DB_POB_RE = re.compile(
-    r"^https?://(?:www\.)?poe2db\.tw/pob/([A-Za-z0-9_-]+)(?:/raw)?/?$",
+    r"^https?://(?:www\.)?poe2db\.tw/(?:[a-z]{2}(?:-[a-z]{2})?/)?pob/([A-Za-z0-9_-]+)(?:/raw)?/?$",
     re.IGNORECASE,
 )
 _MAXROLL_POB_RE = re.compile(
@@ -916,14 +916,19 @@ class NinjaBuildsService:
     def _validate_not_poe1_trap(query: str | None) -> None:
         if not query:
             return
-        norm = _norm_token(query)
+        from poe2brain.knowledge.zh_aliases import translate_zh_query
+
+        norm = _norm_token(translate_zh_query(query))
         if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
             raise LookupError(POE1_OR_UNRELEASED_TRAP_CLASSES[norm])
 
     @staticmethod
     def _resolve_ascendancy_alias(query: str) -> str:
-        norm = _norm_token(query)
-        return ASCENDANCY_SHORTHAND_ALIASES.get(norm, query.strip())
+        from poe2brain.knowledge.zh_aliases import translate_zh_query
+
+        translated = translate_zh_query(query.strip())
+        norm = _norm_token(translated)
+        return ASCENDANCY_SHORTHAND_ALIASES.get(norm, translated)
 
     @staticmethod
     def _matches_term_in_list(
@@ -931,9 +936,11 @@ class NinjaBuildsService:
         candidates: Iterable[str],
         vocab_norms: Mapping[str, str] | None = None,
     ) -> bool:
+        if not target_query.strip():
+            return True
         q_norm = _norm_token(target_query)
         if not q_norm:
-            return True
+            return False
         cand_norms = [_norm_token(c) for c in candidates if c]
         for cn in cand_norms:
             if q_norm == cn or q_norm in cn:
@@ -946,9 +953,11 @@ class NinjaBuildsService:
 
     @staticmethod
     def _matches_weapon(query: str, weapon_types: Iterable[str], keystones: Iterable[str]) -> bool:
+        if not query.strip():
+            return True
         q_norm = _norm_token(query)
         if not q_norm:
-            return True
+            return False
         w_list = list(weapon_types)
         mapped = _WEAPON_SHORTHAND_MAP.get(q_norm)
         if mapped is not None:
@@ -1080,13 +1089,20 @@ class NinjaBuildsService:
                 raise ValueError(f"Unsupported preset {preset!r} (expected one of: {valid_p}).")
             norm_preset = cand_p  # type: ignore[assignment]
 
+        from poe2brain.knowledge.zh_aliases import translate_zh_query
+
         cls_inc_raw, cls_exc_raw = _split_include_exclude(class_name)
         asc_inc_raw, asc_exc_raw = _split_include_exclude(ascendancy)
-        sk_inc, sk_exc = _split_include_exclude(skill)
-        sup_inc, sup_exc = _split_include_exclude(support_gem)
-        uniq_inc, uniq_exc = _split_include_exclude(unique_item)
-        ks_inc, ks_exc = _split_include_exclude(keystone)
-        weap_inc, weap_exc = _split_include_exclude(weapon_type)
+        sk_inc = [translate_zh_query(t) for t in _split_include_exclude(skill)[0]]
+        sk_exc = [translate_zh_query(t) for t in _split_include_exclude(skill)[1]]
+        sup_inc = [translate_zh_query(t) for t in _split_include_exclude(support_gem)[0]]
+        sup_exc = [translate_zh_query(t) for t in _split_include_exclude(support_gem)[1]]
+        uniq_inc = [translate_zh_query(t) for t in _split_include_exclude(unique_item)[0]]
+        uniq_exc = [translate_zh_query(t) for t in _split_include_exclude(unique_item)[1]]
+        ks_inc = [translate_zh_query(t) for t in _split_include_exclude(keystone)[0]]
+        ks_exc = [translate_zh_query(t) for t in _split_include_exclude(keystone)[1]]
+        weap_inc = [translate_zh_query(t) for t in _split_include_exclude(weapon_type)[0]]
+        weap_exc = [translate_zh_query(t) for t in _split_include_exclude(weapon_type)[1]]
 
         for tok in (*cls_inc_raw, *cls_exc_raw, *asc_inc_raw, *asc_exc_raw):
             self._validate_not_poe1_trap(tok)
@@ -1154,7 +1170,9 @@ class NinjaBuildsService:
         eff_min_dps = min_dps
         eff_min_ehp = min_ehp
 
-        excl_terms = [u.strip() for u in (exclude_uniques or ()) if u and u.strip()]
+        excl_terms = [
+            translate_zh_query(u.strip()) for u in (exclude_uniques or ()) if u and u.strip()
+        ]
         excl_terms.extend(uniq_exc)
 
         uniq_inc_norms = {_norm_token(u) for u in uniq_inc}
@@ -1661,10 +1679,11 @@ class NinjaBuildsService:
                 url_tm,
             )
         if m_prof:
+            prof_league = unquote(m_prof.group(2)).strip() if m_prof.group(2) else default_league
             return (
                 _normalize_account_tag(m_prof.group(1)),
-                unquote(m_prof.group(2)).strip(),
-                default_league,
+                unquote(m_prof.group(3)).strip(),
+                prof_league,
                 url_tm,
             )
         if "://" not in raw_input:

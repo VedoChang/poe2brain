@@ -230,7 +230,26 @@ class StrippedPobFlag(Poe2Model):
     sustainable_value: Any = None
     dps_inflation_pct: float = 0.0
     ehp_inflation_pct: float = 0.0
+    backed_by: list[str] = Field(default_factory=list)
     reason: str = ""
+
+
+class SkillPartTelemetry(Poe2Model):
+    part_index: int
+    label: str
+    combined_dps: float = 0.0
+    average_damage: float = 0.0
+    speed: float = 0.0
+    hit_chance: float = 100.0
+
+
+class ActiveSkillTelemetry(Poe2Model):
+    skill_name: str = ""
+    totem_limit: int = 0
+    triggered_by: str | None = None
+    trigger_rate_cap: float = 0.0
+    skill_trigger_rate: float = 0.0
+    parts: list[SkillPartTelemetry] = Field(default_factory=list)
 
 
 class HcRipRisk(Poe2Model):
@@ -303,6 +322,8 @@ class DewateredAudit(Poe2Model):
     unparsed_modifiers: list[UnparsedModifier] = Field(default_factory=list)
     skill_weapon_sets: list[SkillWeaponSetBinding] = Field(default_factory=list)
     unselected_quest_rewards: list[QuestRewardStatus] = Field(default_factory=list)
+    active_skill_telemetry: ActiveSkillTelemetry | None = None
+    buff_provenance: dict[str, list[str]] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     warning_codes: list[str] = Field(default_factory=list)
     bottlenecks: list[str] = Field(default_factory=list)
