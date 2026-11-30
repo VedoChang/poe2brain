@@ -4,18 +4,17 @@
 
 ## 把自己的国服角色导入 PoB2
 
-1. 在 WeGame 的《流放之路：降临》专区打开「数据 → 角色」，选择角色，用「一键分享」复制链接。[WeGame 游戏助手](https://www.wegame.com.cn/helper/poe2/)
-2. 把链接粘进 PoE2DB 的「一键分享」输入框并提交。转换由第三方 PoE2DB 提供，页面会列出已转换的角色。打开自己的角色页，复制网址或点 **PoB Code** 旁的 **Copy**。[国服角色转换页](https://poe2db.tw/cn/account)
-3. 在项目目录用下面的命令载入转换好的角色页（示例为已公开的角色），也可以传入完整的 PoB Code，再做配装审计。已有桌面 PoB2 存档也可用 `uv run poe2 pob import-local --list` 查找。
+1. 在 WeGame 的《流放之路：降临》专区打开「数据 → 角色」，选择角色，用「一键分享」复制分享链接（含 `#/share/…`）。[WeGame 游戏助手](https://www.wegame.com.cn/helper/poe2/)
+2. 在项目目录直接将 WeGame 分享链接传给 `poe2 pob import-character`（或 `poe2 pob load` / `poe2 pob audit`），即可免登录、免中转载入装备、双武器组天赋、珠宝、技能与主线任务奖励；也支持传入 [PoE2DB 转换](https://poe2db.tw/cn/account) 后的角色页（`/cn/qq_build?name=…`）或桌面 PoB2 导出的 PoB Code。已有桌面 PoB2 存档可用 `uv run poe2 pob import-local --list` 查找。
 
 ```sh
 uv run poe2 init cn
-uv run poe2 pob import-character "https://poe2db.tw/cn/qq_build?name=游侠005" --lang zh --json
+uv run poe2 pob import-character "https://www.wegame.com.cn/helper/poe2/#/share/<你的分享码>" --lang zh --json
 uv run poe2 pob stats --lang zh
 uv run poe2 pob audit --lang zh --json
 ```
 
-角色页同时提供 PoB 码和规划器 `.build`。配装分析优先用完整角色页，页面还能核对装备原词缀。只有槽位或备注的规划器文件缺少实际装备，无法计算实装面板。天赋珠宝和脉轮符文也需要导出档记录物品及位置。直接提供 WeGame 分享链接时，工具会给出编年史转换入口。
+公开角色分享接口不返回游戏内持续精魂光环的右键开关状态，导入时默认开启全部镶嵌技能。若未保留精魂显示为负数，可对照 `audit` 输出中的 `spirit_reservations` 明细确认游戏内关闭了哪一个备用持续增益。只有槽位或备注的规划器 `.build` 文件缺少实际装备，无法计算实装面板。
 
 读档结果的 `skill_groups` 列出各组可计算的技能。若玩家常用技能和默认算伤技能不同，在 `poe2_pob_load` 中传入对应的 `skill_group`，或运行 `poe2 pob load "<原角色页或原码>" --skill-group <组号> --lang zh`。随后审计同一个槽。
 

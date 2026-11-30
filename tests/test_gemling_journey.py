@@ -74,9 +74,7 @@ def test_profile_and_localized_poe2db_urls_and_wegame_handoff(
     )
 
     monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path))
-    resp = mcp.poe2_pob_import_character(
-        "https://www.wegame.com.cn/helper/poe2/#/share/TQJdj6rPwvYCfpXkibe2"
-    )
+    resp = mcp.poe2_pob_import_character("https://www.wegame.com.cn/helper/poe2/")
     assert resp["ok"] is False
     assert "poe2db.tw/cn/account" in resp["error"]
     assert "OAuth" not in resp["error"]

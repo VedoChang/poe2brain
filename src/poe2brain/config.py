@@ -147,9 +147,9 @@ class GameRealm(StrEnum):
 CN_MARKET_URL = "https://poe.game.qq.com/trade2"
 CN_CONVERTER_URL = "https://poe2db.tw/cn/account"
 CN_IMPORT_HELP = (
-    "在 WeGame《流放之路：降临》数据 → 角色 → 一键分享，复制链接。"
-    f"在 {CN_CONVERTER_URL} 转换后，"
-    "将角色页（/cn/qq_build?name=…）网址或 PoB Code 传给 poe2 pob import-character。"
+    "在 WeGame《流放之路：降临》数据 → 角色 → 一键分享，复制分享链接直接传给 "
+    f"poe2 pob import-character；也可在 {CN_CONVERTER_URL} 转换后，"
+    "传入角色页（/cn/qq_build?name=…）网址或 PoB Code。"
 )
 CN_FILTER_DIR_HELP = "请用 --install-dir 指定国服客户端设置中打开的过滤器目录。"
 CN_MARKET_HELP = (

@@ -524,13 +524,19 @@ def format_domain_error(
         return payload
     if isinstance(exc, RealmUnavailableError):
         return {
-            "ok": False, "game_realm": "cn", "error_type": "RealmUnavailableError",
-            "error": str(exc), "hint": exc.hint,
+            "ok": False,
+            "game_realm": "cn",
+            "error_type": "RealmUnavailableError",
+            "error": str(exc),
+            "hint": exc.hint,
         }
     if isinstance(exc, SocketedItemTextRequired):
         return {
-            "ok": False, "error_type": "SocketedItemTextRequired", "error": str(exc),
-            "item_name": exc.item_name, "socket_count": exc.socket_count,
+            "ok": False,
+            "error_type": "SocketedItemTextRequired",
+            "error": str(exc),
+            "item_name": exc.item_name,
+            "socket_count": exc.socket_count,
         }
     if isinstance(exc, RemovedLeverError):
         return {
@@ -1932,7 +1938,7 @@ def execute_pob_import_character(
                 raise ValueError("Provide oauth_callback URL or code when oauth_action='complete'.")
             return oauth.complete_login(oauth_callback).model_dump(mode="json")
 
-    from poe2brain.pob.cn import cn_export_name
+    from poe2brain.pob.cn import cn_export_name, wegame_share_code
 
     is_cn_url = bool(
         character_name
@@ -1943,8 +1949,8 @@ def execute_pob_import_character(
         if list_only or not character_name:
             return {"realm": "cn", "instructions": CN_IMPORT_HELP}
         source = character_name.strip()
-        if "://" in source:
-            if not cn_export_name(source):
+        if "://" in source or source.lower().startswith("wegame.com.cn"):
+            if not (wegame_share_code(source) or cn_export_name(source)):
                 raise ValueError(CN_IMPORT_HELP)
         else:
             try:
@@ -2146,9 +2152,7 @@ def execute_farming_strategy(
         raise ValueError(f"Unsupported stage {stage!r}; expected day1|early|mid|endgame.")
     norm_focus = focus.strip().lower()
     if norm_focus not in ("balanced", "steady", "jackpot", "speed"):
-        raise ValueError(
-            f"Unsupported focus {focus!r}; expected balanced|steady|jackpot|speed."
-        )
+        raise ValueError(f"Unsupported focus {focus!r}; expected balanced|steady|jackpot|speed.")
 
     econ = get_economy_service()
     budget_ex: float | None = None

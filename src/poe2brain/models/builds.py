@@ -299,6 +299,18 @@ class SkillWeaponSetBinding(Poe2Model):
     include_in_full_dps: bool = False
 
 
+class SpiritReservationEntry(Poe2Model):
+    group_index: int
+    skill_name: str
+    enabled: bool = True
+    weapon_set: Literal["Set 1", "Set 2", "Both"] = "Both"
+    active_in_weapon_set: bool = True
+    base_flat: float = 0.0
+    base_percent: float = 0.0
+    reserved: int = 0
+    source_item_name: str | None = None
+
+
 class QuestRewardStatus(Poe2Model):
     key: str
     act: str
@@ -321,6 +333,7 @@ class DewateredAudit(Poe2Model):
     stripped_flags: list[StrippedPobFlag] = Field(default_factory=list)
     unparsed_modifiers: list[UnparsedModifier] = Field(default_factory=list)
     skill_weapon_sets: list[SkillWeaponSetBinding] = Field(default_factory=list)
+    spirit_reservations: list[SpiritReservationEntry] = Field(default_factory=list)
     unselected_quest_rewards: list[QuestRewardStatus] = Field(default_factory=list)
     active_skill_telemetry: ActiveSkillTelemetry | None = None
     buff_provenance: dict[str, list[str]] = Field(default_factory=dict)

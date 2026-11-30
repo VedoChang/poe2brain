@@ -169,6 +169,7 @@ class NinjaCharacterImport(Poe2Model):
         "maxroll_pob",
         "pobbin_pob",
         "poeninja_archived_corpus",
+        "wegame_share",
     ]
     requested_source: str
     resolved_url: str

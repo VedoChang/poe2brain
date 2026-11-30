@@ -10,9 +10,9 @@ For converted characters, read `skill_groups` alongside the saved and calculated
    ```bash
    uv run poe2 bootstrap pob2
    ```
-2. **Supported Build Inputs (`poe2_pob_load`)**:
+2. **Supported Build Inputs (`poe2_pob_load` & `poe2_pob_import_character`)**:
    - **`eN...` Share Codes** (PoB2 export strings, decoded via ZLib `wbits=47` / encoded `wbits=15`).
-   - **`https://pobb.in/<id>` URLs** (auto-fetched via `/raw`).
+   - **Share & Character URLs**: `https://pobb.in/<id>`, `https://poe2db.tw/pob/<id>`, `https://maxroll.gg/poe2/pob/<id>`, `https://poe.ninja/poe2/...`, converted `https://poe2db.tw/cn/qq_build?name=...`, and **direct mainland WeGame share links** (`https://www.wegame.com.cn/helper/poe2/#/share/<token>`, zero cookies/auth).
    - **Raw PoB2 `.xml` files**.
    - **Official GGG `.build` JSON planner files** (`BuildExportPoE2.lua`).
 3. **Named Build Slots & Undo/Redo**:
@@ -48,7 +48,7 @@ Public build guides and user-exported PoBs routinely inflate `FullDPS` by **2xâ€
 
 ### How to Report Audit Output
 - Always show **both** `raw_stats.full_dps` / `raw_stats.total_ehp` and `sustainable_pinnacle_stats.full_dps` / `sustainable_pinnacle_stats.total_ehp` (`dps_inflation_pct`, `ehp_inflation_pct`).
-- Check `skill_weapon_sets` (which skills/auras/totems are bound to `Set 1`, `Set 2`, or `Both`, and `source_item_name` for item-granted skills), `unselected_quest_rewards` (when converted character exports omit Act 4 Halls of the Dead or Interlude 2 Qimah resistance/attribute choices), and `import_warnings` (partial `.build` slots, unplaced Chakra runes, or duplicate item-granted + standalone gem groups).
+- Check `skill_weapon_sets` (which skills/auras/totems are bound to `Set 1`, `Set 2`, or `Both`, and `source_item_name` for item-granted skills), `spirit_reservations` (un-clamped per-skill Spirit reservation breakdown â€” public/WeGame character exports enable all socketed persistent buffs by default, so negative `spirit_unreserved` often indicates a backup buff toggled off in-game), `unselected_quest_rewards` (when converted character exports omit Act 4 Halls of the Dead or Interlude 2 Qimah resistance/attribute choices), and `import_warnings` (partial `.build` slots, unplaced Chakra runes, or duplicate item-granted + standalone gem groups).
 - For campaign or low-level off-ladder characters that return `HTTP 404` on `poe.ninja`, create a baseline via `poe2_pob_create` (or `poe2_pob_import_local`) and run `poe2_plan_upgrades` / `poe2_pob_suggest_nodes` (honoring `survival_check` so Lv 45+ builds never ignore the `-60%` endgame resistance penalty).
 - List the top culprits from `stripped_flags` (`flag`, `raw_value`, `dps_inflation_pct`) and use `sustainable_pinnacle_stats` as the baseline for all downstream upgrade comparisons.
 

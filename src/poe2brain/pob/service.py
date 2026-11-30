@@ -47,6 +47,7 @@ from poe2brain.models.builds import (
     SkillGroupDiff,
     SkillWeaponSetBinding,
     SlotStatWeights,
+    SpiritReservationEntry,
     StatWeightEntry,
     StrippedPobFlag,
     SupportGemCandidate,
@@ -473,10 +474,13 @@ def _to_build_stats(
     ascendancy_notables: list[str] = []
     if isinstance(tree, Mapping):
         notables = list(dict.fromkeys(n["name"] for n in tree.get("notables", []) if n.get("name")))
-        ascendancy_notables = list(dict.fromkeys(
-            n["name"] for n in tree.get("ascendancyNodes", [])
-            if n.get("name") and (n.get("type") == "Notable" or n.get("isMultipleChoiceOption"))
-        ))
+        ascendancy_notables = list(
+            dict.fromkeys(
+                n["name"]
+                for n in tree.get("ascendancyNodes", [])
+                if n.get("name") and (n.get("type") == "Notable" or n.get("isMultipleChoiceOption"))
+            )
+        )
         for ks in tree.get("keystones") or []:
             if isinstance(ks, Mapping) and ks.get("name"):
                 ks_name = str(ks["name"])
@@ -1189,8 +1193,10 @@ def _evaluate_hc_rip_risks(
         if alternate_stats and alternate_stats.spirit_calculated
         else None
     )
-    if sust_stats.spirit_calculated and sust_stats.spirit_unreserved < 0 and (
-        other_spirit is None or other_spirit < 0
+    if (
+        sust_stats.spirit_calculated
+        and sust_stats.spirit_unreserved < 0
+        and (other_spirit is None or other_spirit < 0)
     ):
         risks.append(
             HcRipRisk(
@@ -2119,7 +2125,7 @@ class BuildService:
         if skills_info.get("ambiguousGrantedSkills"):
             warning_codes.append("ambiguous_granted_skills")
         skill_weapon_sets: list[SkillWeaponSetBinding] = []
-        for sg in (skills_info.get("socketGroups") or []):
+        for sg in skills_info.get("socketGroups") or []:
             if not sg.get("enabled", True):
                 continue
             active_nm = sg.get("mainActiveSkillName")
@@ -2147,9 +2153,27 @@ class BuildService:
                     )
                 )
 
+        spirit_reservations: list[SpiritReservationEntry] = []
+        for sr in skills_info.get("spiritReservations") or []:
+            if not isinstance(sr, Mapping) or not sr.get("skillName"):
+                continue
+            ws_lbl = sr.get("weaponSet")
+            spirit_reservations.append(
+                SpiritReservationEntry(
+                    group_index=int(sr.get("groupIndex") or 0),
+                    skill_name=str(sr.get("skillName")),
+                    enabled=bool(sr.get("enabled", True)),
+                    weapon_set=ws_lbl if ws_lbl in ("Set 1", "Set 2", "Both") else "Both",
+                    active_in_weapon_set=bool(sr.get("activeInWeaponSet", True)),
+                    base_flat=round(float(sr.get("baseFlat") or 0.0), 2),
+                    base_percent=round(float(sr.get("basePercent") or 0.0), 2),
+                    reserved=int(sr.get("reserved") or 0),
+                    source_item_name=sr.get("sourceItemName") or None,
+                )
+            )
+
         unselected_quests = [
-            QuestRewardStatus.model_validate(q)
-            for q in (res.get("unselectedQuestRewards") or [])
+            QuestRewardStatus.model_validate(q) for q in (res.get("unselectedQuestRewards") or [])
         ]
         if sust_stats.level >= 65 and unselected_quests:
             warning_codes.append("unselected_quest_rewards")
@@ -2200,10 +2224,16 @@ class BuildService:
             readings = [_spirit_reading(sust_stats)]
             if alt_stats and alt_stats.spirit_calculated:
                 readings.append(_spirit_reading(alt_stats))
+            active_res = [
+                f"{sr.skill_name} ({sr.reserved})"
+                for sr in spirit_reservations
+                if sr.enabled and sr.active_in_weapon_set and sr.reserved > 0
+            ]
+            res_detail = f" Active reservations: {', '.join(active_res)}." if active_res else ""
             warnings.append(
                 f"PoB2 skill group #{sust_stats.calculated_skill_group} ({sust_stats.main_skill}), "
                 + ". ".join(readings)
-                + ". Check which set and reservations you use in game."
+                + f".{res_detail} Check which set and persistent buffs are toggled on in game."
             )
         if ws_raw.get("hasWeaponSwap") and alt_stats is None:
             warning_codes.append("weapon_swap_same_set")
@@ -2312,8 +2342,10 @@ class BuildService:
             for rn, (base_r, base_missing) in _elemental_resistances(sust_stats).items():
                 alt_r, alt_missing = alternate_resistances[rn]
                 if (
-                    rn not in unknown_resists and base_missing == 0
-                    and alt_missing > 0 and alt_r < base_r
+                    rn not in unknown_resists
+                    and base_missing == 0
+                    and alt_missing > 0
+                    and alt_r < base_r
                 ):
                     newly_uncapped.append(rn.lower())
                     swap_warns.append(
@@ -2501,6 +2533,7 @@ class BuildService:
             stripped_flags=stripped,
             unparsed_modifiers=res.get("unparsedModifiers") or [],
             skill_weapon_sets=skill_weapon_sets,
+            spirit_reservations=spirit_reservations,
             unselected_quest_rewards=unselected_quests,
             active_skill_telemetry=active_skill_telemetry,
             buff_provenance=buff_provenance,
@@ -3399,10 +3432,7 @@ class BuildService:
         hypothetical_extra = bool(
             res.get(
                 "hypotheticalExtraSocket",
-                supports_full
-                and replace_gem_slot is None
-                and not replace_gem
-                and not best_swap,
+                supports_full and replace_gem_slot is None and not replace_gem and not best_swap,
             )
         )
         return SupportGemRankingReport(

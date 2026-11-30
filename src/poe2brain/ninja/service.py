@@ -62,7 +62,14 @@ from poe2brain.ninja.xml_inspector import (
     inspect_pob2_xml_or_code,
     is_non_primary_skill,
 )
-from poe2brain.pob.cn import cn_export_name, cn_export_url, read_cn_export_code
+from poe2brain.pob.cn import (
+    cn_export_name,
+    cn_export_url,
+    fetch_wegame_bundle,
+    read_cn_export_code,
+    wegame_bundle_to_pob2_code,
+    wegame_share_code,
+)
 
 if TYPE_CHECKING:
     from poe2brain.pob.service import BuildService
@@ -340,11 +347,7 @@ def _compute_sleeper_score(
     skill_ms = (
         float(skill_ms_raw) if (skill_ms_raw is not None and float(skill_ms_raw) > 0.0) else 0.0
     )
-    mob_bonus = (
-        (ms - 1.0) * 1.8
-        + min(skill_ms, 1.5) * 0.5
-        + min(len(mobility_tags), 3) * 0.25
-    )
+    mob_bonus = (ms - 1.0) * 1.8 + min(skill_ms, 1.5) * 0.5 + min(len(mobility_tags), 3) * 0.25
     asc_share = float(ascendancy_share_pct) if ascendancy_share_pct is not None else 1.2
     rarity_bonus = (
         max(0.0, (8.0 - asc_share) / 8.0) * 1.6
@@ -449,9 +452,7 @@ class NinjaBuildsService:
         )
         self.build_store = BuildStore(store_path)
         self.index_manifest_url = (
-            index_manifest_url
-            if index_manifest_url is not None
-            else get_build_index_manifest_url()
+            index_manifest_url if index_manifest_url is not None else get_build_index_manifest_url()
         )
         self.auto_sync_index = auto_sync_index
         self.index_sync_ttl_seconds = index_sync_ttl_seconds
@@ -520,9 +521,7 @@ class NinjaBuildsService:
         with gzip.open(self.corpus_path, "rt", encoding="utf-8") as handle:
             payload = json.load(handle)
         raw_list = list(payload.get("builds") or [])
-        self._corpus_updated_at = (
-            str(payload.get("updated_at") or "") or None
-        )
+        self._corpus_updated_at = str(payload.get("updated_at") or "") or None
 
         # Deduplicate by (account.lower(), character.lower()), keeping latest snapshot
         # while preserving leaderboard rank_within_ascendancy.
@@ -626,10 +625,9 @@ class NinjaBuildsService:
             notes.extend(sync_rep.notes)
 
         rows = self.build_store.load_builds(league_slug=league_slug, mode=mode)
-        updated_at = (
-            self.build_store.get_meta(f"slice:{league_slug}:{mode}:updated_at")
-            or self.build_store.get_meta("manifest_updated_at")
-        )
+        updated_at = self.build_store.get_meta(
+            f"slice:{league_slug}:{mode}:updated_at"
+        ) or self.build_store.get_meta("manifest_updated_at")
         if rows:
             return rows, updated_at, notes
 
@@ -1250,9 +1248,7 @@ class NinjaBuildsService:
                 self._matches_term_in_list(t, sk_cands, skill_vocab) for t in sk_inc
             ):
                 continue
-            if sk_exc and any(
-                self._matches_term_in_list(t, sk_cands, skill_vocab) for t in sk_exc
-            ):
+            if sk_exc and any(self._matches_term_in_list(t, sk_cands, skill_vocab) for t in sk_exc):
                 continue
 
             rec_supps = raw_rec.get("support_gems") or ()
@@ -2034,6 +2030,7 @@ class NinjaBuildsService:
             "maxroll_pob",
             "pobbin_pob",
             "poeninja_archived_corpus",
+            "wegame_share",
         ]
         resolved_url: str
         resolved_acct: str | None = None
@@ -2056,7 +2053,8 @@ class NinjaBuildsService:
             if tm_vals and tm_vals[0].strip():
                 resolved_tm = tm_vals[0].strip()
 
-        cn_name = cn_export_name(raw_input) if parsed_url else None
+        wg_code = wegame_share_code(raw_input)
+        cn_name = cn_export_name(raw_input) if (parsed_url and not wg_code) else None
         m_char = _NINJA_CHAR_URL_RE.match(clean_url_no_qs)
         m_prof = _NINJA_PROFILE_URL_RE.match(clean_url_no_qs) if not m_char else None
         m_ninja_share = _NINJA_POB_SHARE_RE.match(clean_url_no_qs)
@@ -2064,7 +2062,22 @@ class NinjaBuildsService:
         m_maxroll = _MAXROLL_POB_RE.match(clean_url_no_qs)
         m_pobbin = _POBBIN_POB_RE.match(clean_url_no_qs)
 
-        if m_char or m_prof or "://" not in raw_input:
+        if wg_code:
+            resolved_url = f"https://www.wegame.com.cn/helper/poe2/#/share/{wg_code}"
+            source_kind = "wegame_share"
+            bundle = fetch_wegame_bundle(
+                wg_code,
+                http_client=self.http_client,
+                force_refresh=force_refresh,
+            )
+            role_obj = (
+                ((bundle.get("roleInfo") or {}).get("role") or {})
+                if isinstance(bundle.get("roleInfo"), Mapping)
+                else {}
+            )
+            resolved_acct = str(role_obj.get("account_name") or "") or None
+            pob_code, resolved_char = wegame_bundle_to_pob2_code(bundle, notes=notes)
+        elif m_char or m_prof or "://" not in raw_input:
             resolved_acct, resolved_char, league_hint, _ = self._parse_character_target(
                 raw_input, character, default_league=league
             )
@@ -2196,7 +2209,8 @@ class NinjaBuildsService:
             resolved_url = cn_export_url(cn_name)
             source_kind = "poe2db_pob"
             page = self._cached_get_text(
-                resolved_url, pace_on_miss=False,
+                resolved_url,
+                pace_on_miss=False,
                 browser_url=resolved_url,
                 force_refresh=force_refresh,
             )
@@ -2206,7 +2220,8 @@ class NinjaBuildsService:
             resolved_url = f"https://poe2db.tw/pob/{paste_id}/raw"
             source_kind = "poe2db_pob"
             pob_code = self._cached_get_text(
-                resolved_url, pace_on_miss=False,
+                resolved_url,
+                pace_on_miss=False,
                 browser_url=f"https://poe2db.tw/pob/{paste_id}",
                 force_refresh=force_refresh,
             )
@@ -2215,7 +2230,8 @@ class NinjaBuildsService:
             resolved_url = f"https://maxroll.gg/poe2/api/pob/{paste_id}"
             source_kind = "maxroll_pob"
             pob_code = self._cached_get_text(
-                resolved_url, pace_on_miss=False,
+                resolved_url,
+                pace_on_miss=False,
                 browser_url=f"https://maxroll.gg/poe2/pob/{paste_id}",
                 force_refresh=force_refresh,
             )
@@ -2224,7 +2240,8 @@ class NinjaBuildsService:
             resolved_url = f"https://pobb.in/{paste_id}/raw"
             source_kind = "pobbin_pob"
             pob_code = self._cached_get_text(
-                resolved_url, pace_on_miss=False,
+                resolved_url,
+                pace_on_miss=False,
                 browser_url=f"https://pobb.in/{paste_id}",
                 force_refresh=force_refresh,
             )

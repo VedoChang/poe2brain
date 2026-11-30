@@ -1038,6 +1038,96 @@ local function extractCharacterInfo()
 	}
 end
 
+local function extractSpiritReservations()
+	local entries = {}
+	local env = build and build.calcsTab and build.calcsTab.mainEnv
+	local activeByGroup = {}
+	if env and env.player and env.player.activeSkillList then
+		for _, as in ipairs(env.player.activeSkillList) do
+			local st = as.skillTypes or {}
+			local sd = as.skillData or {}
+			local gel = as.activeEffect and as.activeEffect.grantedEffectLevel or {}
+			local baseFlat = safeNum(sd.spiritReservationFlat or gel.spiritReservationFlat, 0)
+			local basePct = safeNum(sd.spiritReservationPercent or gel.spiritReservationPercent, 0)
+			local reserved = math.floor(safeNum(sd.SpiritReservedBase, 0) + 0.5)
+			local hasRes = (SkillType and (st[SkillType.HasReservation] or st[SkillType.Persistent] or st[SkillType.Aura] or st[SkillType.Herald] or st[SkillType.Companion]))
+				or sd.SupportedByAutoexertion or baseFlat > 0 or basePct > 0 or reserved > 0
+			if hasRes and as.socketGroup then
+				local activeInSet = (as.actor == env.player) or (sd.reservesInAllWeaponSets == true)
+				local skName = (as.activeEffect and as.activeEffect.grantedEffect and as.activeEffect.grantedEffect.name) or "Unknown"
+				if as.activeEffect and as.activeEffect.srcInstance and type(as.activeEffect.srcInstance.nameSpec) == "string" then
+					local ns = as.activeEffect.srcInstance.nameSpec
+					if ns:match("^Spectre:") or ns:match("^Companion:") then
+						skName = ns
+					end
+				end
+				local bucket = activeByGroup[as.socketGroup]
+				if not bucket then
+					bucket = {}
+					activeByGroup[as.socketGroup] = bucket
+				end
+				bucket[#bucket + 1] = {
+					skillName = skName,
+					activeInWeaponSet = activeInSet,
+					baseFlat = baseFlat,
+					basePercent = basePct,
+					reserved = activeInSet and reserved or 0,
+				}
+			end
+		end
+	end
+	for idx, group in ipairs(build.skillsTab.socketGroupList or {}) do
+		local wsLabel = build.skillsTab:GetSocketGroupWeaponSetLabel(group)
+		if wsLabel ~= "Set 1" and wsLabel ~= "Set 2" then
+			wsLabel = "Both"
+		end
+		local srcItem = (group.sourceItem and group.sourceItem.name) or dkjson.null
+		local matched = activeByGroup[group]
+		if matched and #matched > 0 then
+			for _, m in ipairs(matched) do
+				entries[#entries + 1] = {
+					groupIndex = idx,
+					skillName = m.skillName,
+					enabled = group.enabled ~= false,
+					weaponSet = wsLabel,
+					activeInWeaponSet = m.activeInWeaponSet,
+					baseFlat = m.baseFlat,
+					basePercent = m.basePercent,
+					reserved = m.reserved,
+					sourceItemName = srcItem,
+				}
+			end
+		else
+			for _, gem in ipairs(group.gemList or {}) do
+				local gemData = gem.gemData
+				local granted = (gemData and gemData.grantedEffect) or gem.grantedEffect
+				if granted and not granted.support then
+					local lvl = granted.levels and granted.levels[tonumber(gem.level) or 1] or {}
+					local bf = safeNum(lvl.spiritReservationFlat, 0)
+					local bp = safeNum(lvl.spiritReservationPercent, 0)
+					local st = granted.skillTypes or {}
+					local isRes = (SkillType and (st[SkillType.HasReservation] or st[SkillType.Persistent] or st[SkillType.Aura] or st[SkillType.Herald] or st[SkillType.Companion]))
+						or bf > 0 or bp > 0
+					if isRes then
+						entries[#entries + 1] = {
+							groupIndex = idx,
+							skillName = (gem.nameSpec ~= "" and gem.nameSpec) or granted.name or "Unknown",
+							enabled = (group.enabled ~= false) and (gem.enabled ~= false),
+							weaponSet = wsLabel,
+							activeInWeaponSet = false,
+							baseFlat = bf,
+							basePercent = bp,
+							reserved = 0,
+							sourceItemName = srcItem,
+						}
+					end
+				end
+			end
+		end
+	end
+	return entries
+end
+
 local function extractSkillsInfo()
 	local groups = {}
 	for idx, group in ipairs(build.skillsTab.socketGroupList or {}) do
@@ -1094,6 +1184,7 @@ local function extractSkillsInfo()
 		ambiguousGrantedSkills = meta.ambiguousGrantedSkills or {},
 		itemTabWeaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1,
 		socketGroups = groups,
+		spiritReservations = extractSpiritReservations(),
 	}
 end
 

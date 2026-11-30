@@ -20,6 +20,211 @@ BuildLanguage = Literal["en", "zh"]
 _CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 _NUMBER_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
 _TAGS_RE = re.compile(r"(?:\{[^}\n]+\})*")
+_INLINE_MARKUP_RE = re.compile(r"\[(?:[^|\]]+\|)?([^\]]+)\]")
+_GENDER_PREFIX_RE = re.compile(r"<<[^>]+>>")
+
+
+def strip_inline_markup(text: str) -> str:
+    """Strip PoE2 `[Key|Display]` inline keyword links and `<<...>>` prefixes."""
+    if not text:
+        return ""
+    cleaned = _GENDER_PREFIX_RE.sub("", _INLINE_MARKUP_RE.sub(r"\1", text))
+    return " ".join(cleaned.split())
+
+
+_SPIRIT_BEASTS: dict[str, str] = {
+    "巨熊": "Bear",
+    "头狼": "Wolf",
+    "野猪": "Boar",
+    "蛮牛": "Ox",
+    "枭": "Owl",
+    "豹": "Cat",
+    "狂猿": "Primate",
+    "蛇": "Serpent",
+}
+_RADIUS_SIZES: dict[str, str] = {
+    "小型": "Small",
+    "中型": "Medium",
+    "大型": "Large",
+    "极大型": "Very Large",
+}
+_ZH_DMG_TYPES: dict[str, str] = {
+    "物理": "Physical",
+    "火焰": "Fire",
+    "冰霜": "Cold",
+    "冰冷": "Cold",
+    "闪电": "Lightning",
+    "混沌": "Chaos",
+    "元素": "Elemental",
+}
+
+_CN_CLIENT_MOD_PATTERNS: tuple[tuple[re.Pattern[str], Any], ...] = (
+    (re.compile(r"^具有 (\d+) 个咒符位$"), lambda m: f"Has {m[1]} Charm Slot"),
+    (re.compile(r"^(?:咒符|护符)栏 \+(\d+)$"), lambda m: f"+{m[1]} Charm Slot"),
+    (
+        re.compile(r"^回复速度(提高|降低) (\d+)%$"),
+        lambda m: f"{m[2]}% {'increased' if m[1] == '提高' else 'reduced'} Recovery rate",
+    ),
+    (
+        re.compile(r"^充能次数(提高|降低) (\d+)%$"),
+        lambda m: f"{m[2]}% {'increased' if m[1] == '提高' else 'reduced'} Charges",
+    ),
+    (
+        re.compile(r"^获得的(?:护符|咒符)充能(提高|降低) (\d+)%$"),
+        lambda m: f"{m[2]}% {'increased' if m[1] == '提高' else 'reduced'} Charm Charges gained",
+    ),
+    (
+        re.compile(r"^(?:护符|咒符)每秒获得 (\d+(?:\.\d+)?) 次充能$"),
+        lambda m: f"Charms gain {m[1]} Charges per second",
+    ),
+    (
+        re.compile(r"^每秒获得 (\d+(?:\.\d+)?) 次充能$"),
+        lambda m: f"Gains {m[1]} Charges per Second",
+    ),
+    (
+        re.compile(r"^将范围升级为(小型|中型|大型|极大型)$"),
+        lambda m: f"Upgrades radius to {_RADIUS_SIZES[m[1]]}",
+    ),
+    (
+        re.compile(r"^(前缀|后缀)效果提高 (\d+)%$"),
+        lambda m: (
+            f"{m[2]}% increased Effect of {'Prefix' if m[1] == '前缀' else 'Suffix'} Modifiers"
+        ),
+    ),
+    (
+        re.compile(r"^你每拥有一个重复的法师遗产，所有法师遗产效果提高 (\d+)%$"),
+        lambda m: (
+            f"All Mage's Legacies have {m[1]}% increased effect "
+            "per duplicate Mage's Legacy you have"
+        ),
+    ),
+    (re.compile(r"^(\d+) 个毁面首领$"), lambda m: f"{m[1]} Broken Boss Faces"),
+    (
+        re.compile(r"^\+?(\d+)% 的护甲同样作用于元素伤害$"),
+        lambda m: f"+{m[1]}% of Armour also applies to Elemental Damage",
+    ),
+    (
+        re.compile(r"^获得相当于闪避值 (\d+)% 的(?:偏转值|偏斜值)$"),
+        lambda m: f"Gain Deflection Rating equal to {m[1]}% of Evasion Rating",
+    ),
+    (
+        re.compile(r"^能量护盾充能时间提前 (\d+)%$"),
+        lambda m: f"{m[1]}% faster start of Energy Shield Recharge",
+    ),
+    (
+        re.compile(r"^药剂的魔力回复提高 (\d+)%$"),
+        lambda m: f"{m[1]}% increased Mana Recovery from Flasks",
+    ),
+    (
+        re.compile(r"^药剂的生命回复提高 (\d+)%$"),
+        lambda m: f"{m[1]}% increased Life Recovery from Flasks",
+    ),
+    (re.compile(r"^生命药剂回复总降 (\d+)%$"), lambda m: f"{m[1]}% less Life Flask Recovery"),
+    (
+        re.compile(r"^效果期间，每秒回复符文结界上限的 (\d+(?:\.\d+)?)%$"),
+        lambda m: f"Regenerate {m[1]}% of maximum Runic Ward per second during Effect",
+    ),
+    (re.compile(r"^格挡时回复 (\d+) 层符文结界$"), lambda m: f"Recover {m[1]} Runic Ward on Block"),
+    (
+        re.compile(r"^符文结界全满时，所有元素抗性上限 \+(\d+)%$"),
+        lambda m: f"+{m[1]}% to all Maximum Elemental Resistances while on Full Runic Ward",
+    ),
+    (
+        re.compile(r"^若你近期内造成过暴击，则符文结界回复速度提高 (\d+)%$"),
+        lambda m: (
+            f"{m[1]}% increased Runic Ward Recovery rate if you've dealt a Critical Hit Recently"
+        ),
+    ),
+    (
+        re.compile(
+            r"^你近期因击中失去的每 (\d+)% 符文结界上限，"
+            r"使符文结界再生率总增 (\d+)%，最多总增 (\d+)%$"
+        ),
+        lambda m: (
+            f"{m[2]}% more Runic Ward Regeneration rate per {m[1]}% of "
+            f"maximum Runic Ward lost to Hits Recently, up to {m[3]}%"
+        ),
+    ),
+    (
+        re.compile(r"^每消耗总计 (\d+) 点怒火，获得 (\d+) 点德鲁伊之力$"),
+        lambda m: f"Gain {m[2]} Druidic Prowess per {m[1]} Rage Spent",
+    ),
+    (
+        re.compile(r"^使用时被(巨熊|头狼|野猪|蛮牛|枭|豹|狂猿|蛇)之灵附身 (\d+) 秒$"),
+        lambda m: f"Possessed by Spirit Of The {_SPIRIT_BEASTS[m[1]]} for {m[2]} seconds on use",
+    ),
+    (
+        re.compile(
+            r"^赞颂以阿曼娜姆之名亵渎的 (\d+) 个灵魂 "
+            r"范围内的天赋被深渊抑制 渎灵会使物品不稳定。?$"
+        ),
+        lambda m: (
+            f"Glorifying the defilement of {m[1]} souls in tribute to Amanamu\n"
+            "Passives in radius are Conquered by the Abyssals\n"
+            "Desecration makes this item unstable"
+        ),
+    ),
+    (
+        re.compile(r"^纪念 (\d+) 件(欧罗什|沃拉娜)世系值得传唱的事迹 范围内的天赋被卡古兰抑制$"),
+        lambda m: (
+            f"Remembrancing {m[1]} songworthy deeds by the line of "
+            f"{'Olroth' if m[2] == '欧罗什' else 'Vorana'}\n"
+            "Passives in radius are Conquered by the Kalguur"
+        ),
+    ),
+    (
+        re.compile(r"^收集元素灌注时有 (\d+)% 的几率 ?额外获得一个同类型的元素灌注$"),
+        lambda m: (
+            f"{m[1]}% chance to gain an additional Infusion of the same type "
+            "when you Collect an Elemental Infusion"
+        ),
+    ),
+    (
+        re.compile(r"^光环技能的强度提高 (\d+)%$"),
+        lambda m: f"{m[1]}% increased Magnitude of Aura Skills",
+    ),
+    (
+        re.compile(r"^非凡技能获得的能量提高 (\d+)%$"),
+        lambda m: f"{m[1]}% increased Energy gained by Meta Skills",
+    ),
+    (
+        re.compile(r"^捷技能的保留效能提高 (\d+)%$"),
+        lambda m: f"{m[1]}% increased Reservation Efficiency of Herald Skills",
+    ),
+    (
+        re.compile(r"^召唤生物技能的保留效能降低 (\d+)%$"),
+        lambda m: f"{m[1]}% reduced Reservation Efficiency of Minion Skills",
+    ),
+    (
+        re.compile(r"^你的印记技能效果提高 (\d+)%$"),
+        lambda m: f"{m[1]}% increased Effect of your Marks",
+    ),
+    (re.compile(r"^曝露效果提高 (\d+)%$"), lambda m: f"{m[1]}% increased Exposure Effect"),
+    (re.compile(r"^致盲效果提高 (\d+)%$"), lambda m: f"{m[1]}% increased Blind Effect"),
+    (
+        re.compile(r"^\+(\d+)% 的溢出几率发射(一支额外箭矢|一个额外投射物)$"),
+        lambda m: (
+            f"+{m[1]}% Surpassing chance to fire an additional "
+            f"{'Arrow' if '箭矢' in m[2] else 'Projectile'}"
+        ),
+    ),
+    (
+        re.compile(r"^攻击获得相当于伤害 (\d+)% 的额外(火焰|冰霜|闪电|混沌)伤害$"),
+        lambda m: f"Attacks Gain {m[1]}% of Damage as Extra {_ZH_DMG_TYPES[m[2]]} Damage",
+    ),
+    (
+        re.compile(r"^获得相当于伤害 (\d+)% 的额外(火焰|冰霜|闪电|混沌)伤害$"),
+        lambda m: f"Gain {m[1]}% of Damage as Extra {_ZH_DMG_TYPES[m[2]]} Damage",
+    ),
+    (
+        re.compile(r"^召唤生物获得相当于物理伤害 (\d+)% 的额外(火焰|冰霜|闪电|混沌)伤害$"),
+        lambda m: f"Minions Gain {m[1]}% of Physical Damage as Extra {_ZH_DMG_TYPES[m[2]]} Damage",
+    ),
+    (
+        re.compile(r"^巨熊形态技能将 (\d+)% 的物理伤害转化为火焰伤害$"),
+        lambda m: f"Bear Form Skills Convert {m[1]}% of Physical Damage to Fire Damage",
+    ),
+)
 
 _REPORT_NAME_FIELDS = {
     "class_name": "class",
@@ -112,15 +317,96 @@ def _substitute_placeholders(template: str, values: tuple[str, ...]) -> str:
     return re.sub(r"\+#|#", _repl, template)
 
 
+@cache
+def _passive_zh_to_en() -> dict[str, str]:
+    out = {zh: en for en, zh in build_names_zh().get("passive", {}).items()}
+    with GamedataDB() as db:
+        for row in db.query_all(
+            "SELECT en_name, zh_name FROM entity_names WHERE category = 'passive'"
+        ):
+            out.setdefault(str(row["zh_name"]), str(row["en_name"]))
+    return out
+
+
+def _translate_special_cn_line(text: str) -> str | None:
+    # Mageblood Legacy lines carry canonical camelCase key inside `[LegacyOfX|中文] 继承`
+    m_legacy = re.fullmatch(r"\[LegacyOf([A-Za-z]+)\|[^\]]+\]\s*继承", text)
+    if m_legacy:
+        spaced = re.sub(r"(?<!^)(?=[A-Z])", " ", m_legacy[1])
+        return f"Legacy of {spaced}"
+
+    # From Nothing ("无根之源") radius keystone disconnect
+    m_fn = re.fullmatch(
+        r"(?:\[[^|\]]+\|([^\]]+)\]|([^\[\]\s]+))范围内的天赋可以在\s*未连结至天赋树的情况下配置",
+        text,
+    )
+    if m_fn:
+        zh_ks = (m_fn[1] or m_fn[2] or "").strip()
+        en_ks = _passive_zh_to_en().get(zh_ks) or ZH_TO_EN_ALIASES.get(zh_ks)
+        if en_ks:
+            return (
+                f"Passives in Radius of {en_ks} can be Allocated\n"
+                "without being connected to your tree"
+            )
+
+    # Amulet / Blight Anoints: `配置 [DeliriumAnoint_Paragon|典范]` or `配置 典范`
+    m_anoint = re.fullmatch(r"配置\s*(?:\[([^|\]]+)\|([^\]]+)\]|([^\[\]]+))", text)
+    if m_anoint:
+        raw_key, zh_disp, plain_zh = m_anoint[1], m_anoint[2], m_anoint[3]
+        zh_target = (zh_disp or plain_zh or "").strip()
+        en_notable = _passive_zh_to_en().get(zh_target) or ZH_TO_EN_ALIASES.get(zh_target)
+        if not en_notable and raw_key and raw_key.startswith("DeliriumAnoint_"):
+            en_notable = re.sub(r"(?<!^)(?=[A-Z])", " ", raw_key.removeprefix("DeliriumAnoint_"))
+        if en_notable:
+            return f"Allocates {en_notable}"
+
+    # Unique jewel direct keystone grant (`[Bulwark|壁垒]`)
+    m_ks_grant = re.fullmatch(r"\[([A-Za-z][A-Za-z0-9_']*)\|([^\]]+)\]", text)
+    if m_ks_grant:
+        zh_target = m_ks_grant[2].strip()
+        en_ks = _passive_zh_to_en().get(zh_target) or re.sub(r"(?<!^)(?=[A-Z])", " ", m_ks_grant[1])
+        if en_ks in build_names_zh().get("passive", {}):
+            return f"Allocates {en_ks}"
+
+    return None
+
+
 def canonical_item_modifier(line: str) -> str:
     """Translate whole, unambiguous trade stat templates across 0..N numeric placeholders."""
     if not contains_cjk(line):
         return line
     tags = _TAGS_RE.match(line)[0]  # type: ignore[index]
-    text = re.sub(r"(?<=\d)-(?=\d)", " - ", line[len(tags) :].strip())
+    raw_body = " ".join(line[len(tags) :].split())
+
+    special = _translate_special_cn_line(raw_body)
+    if special:
+        return tags + special
+
+    stripped_body = strip_inline_markup(raw_body)
+    if not contains_cjk(stripped_body):
+        return tags + stripped_body
+
+    # Recursive prefixes: Bonded (`羁绊：`) and Time-Lost radius grants
+    for zh_prefix, en_prefix in (
+        ("羁绊：", "Bonded: "),
+        ("羁绊:", "Bonded: "),
+        ("范围内的核心天赋同时提供 ", "Notable Passive Skills in Radius also grant "),
+        ("范围内的小型天赋同时提供 ", "Small Passive Skills in Radius also grant "),
+    ):
+        if stripped_body.startswith(zh_prefix):
+            inner = canonical_item_modifier(stripped_body[len(zh_prefix) :].strip())
+            if not contains_cjk(inner):
+                return tags + en_prefix + inner
+
+    text = re.sub(r"(?<=\d)-(?=\d)", " - ", stripped_body)
     templates = _item_modifier_templates()
     if text in templates:
         return tags + templates[text]
+
+    for pattern, builder in _CN_CLIENT_MOD_PATTERNS:
+        m_pat = pattern.match(text)
+        if m_pat:
+            return tags + str(builder(m_pat))
 
     span_variants: list[list[tuple[int, int]]] = []
     for roll in _NUMBER_RE.finditer(text):
@@ -160,6 +446,7 @@ def chinese_build_report(report: dict[str, Any], *, display: bool = False) -> di
     names = build_names_zh()
 
     if not display:
+
         def collect(value: Any, category: str | None = None) -> None:
             if isinstance(value, list):
                 for item in value:
@@ -205,6 +492,7 @@ def chinese_build_report(report: dict[str, Any], *, display: bool = False) -> di
         return value
 
     return visit(report)
+
 
 # Longest-match-first bilingual terms covering PoE2 0.5.5 classes, ascendancies,
 # mechanics, popular skills, chase uniques, currencies, crafting levers, and slang.
@@ -978,5 +1266,7 @@ def format_audit_zh(audit: dict[str, Any]) -> str:
         slots = "、".join(f"{slot} {n} 条" for slot, n in counts.items())
         lines.append(f"PoB 未识别 {counts.total()} 条词缀（{slots}）。使用 --json 可查看原文。")
         if "unverified_item_resistances" in w_codes:
-            lines.append("抗性词缀未计入面板。请提供编年史角色链接或游戏内装备原文，核对后再补抗性。")
+            lines.append(
+                "抗性词缀未计入面板。请提供编年史角色链接或游戏内装备原文，核对后再补抗性。"
+            )
     return "\n".join(lines)

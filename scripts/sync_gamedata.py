@@ -1282,7 +1282,10 @@ def build_database(
         implicit_texts = [
             clean_ggg_markup((mods_raw.get(mid) or {}).get("text") or mid) for mid in implicits_ids
         ]
-        props = bval.get("properties") or {}
+        props = dict(bval.get("properties") or {})
+        dds_file = (bval.get("visual_identity") or {}).get("dds_file")
+        if dds_file:
+            props["dds_file"] = dds_file
 
         base_rows.append(
             (
