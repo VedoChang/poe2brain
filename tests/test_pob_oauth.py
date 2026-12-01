@@ -273,7 +273,8 @@ def test_resumable_pkce_flow_permissions_client_id_refresh_and_cxapi(
     refreshed = default_client.load_tokens()
     assert refreshed is not None and refreshed.client_id == "custom-app-id"
 
-    # CLI auth start -> complete roundtrip
+    # CLI auth start -> complete roundtrip (requires explicit approved client_id)
+    monkeypatch.setenv("POE2BRAIN_OAUTH_CLIENT_ID", "custom-app-id")
     runner = CliRunner()
     start_res = runner.invoke(app, ["auth", "start", "--json"])
     assert start_res.exit_code == 0, start_res.output
@@ -284,3 +285,44 @@ def test_resumable_pkce_flow_permissions_client_id_refresh_and_cxapi(
     comp_res = runner.invoke(app, ["auth", "complete", cb_url, "--json"])
     assert comp_res.exit_code == 0, comp_res.output
     assert json.loads(comp_res.stdout)["authenticated"] is True
+
+
+def test_default_unapproved_oauth_client_fails_fast_with_zero_auth_alternatives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path))
+    monkeypatch.delenv("POE2BRAIN_OAUTH_CLIENT_ID", raising=False)
+    oauth = GggOAuthClient(token_path=tmp_path / "oauth_tokens.json")
+
+    status = oauth.status()
+    assert status.authenticated is False
+    assert status.note is not None
+    assert "invalid_client" in status.note
+    assert "import-local" in status.note
+
+    with pytest.raises(GggOAuthError, match="invalid_client"):
+        oauth.login(open_browser=False)
+
+    with pytest.raises(GggOAuthError, match="import-local"):
+        oauth.start_login(open_browser=False)
+
+    with pytest.raises(GggOAuthError, match="Not authenticated.*invalid_client"):
+        oauth.ensure_valid_token()
+
+    # Custom client_id still surfaces helpful invalid_client guidance if GGG rejects it
+    custom = GggOAuthClient(client_id="bad-custom-id", token_path=tmp_path / "oauth_tokens.json")
+
+    def reject_client(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "error": "invalid_client",
+                "error_description": "The client id supplied is invalid",
+            },
+        )
+
+    monkeypatch.setattr(
+        httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(reject_client))
+    )
+    with pytest.raises(GggOAuthError, match="POE2BRAIN_OAUTH_CLIENT_ID"):
+        custom._exchange_token({"client_id": "bad-custom-id", "grant_type": "authorization_code"})

@@ -2521,6 +2521,32 @@ class BuildService:
                     if isinstance(p, Mapping)
                 ],
             )
+            if active_skill_telemetry.totem_limit > 1 and sust_stats.full_dps <= 0:
+                warning_codes.append("totem_per_totem_dps")
+                warnings.append(
+                    f"Per-totem PoB2 DPS: active totem limit is "
+                    f"{active_skill_telemetry.totem_limit} while FullDPS is not enabled — "
+                    f"multiply single-totem DPS (~{sust_stats.effective_dps:,.0f}) by active "
+                    "totems placed on boss."
+                )
+            active_parts = [p for p in active_skill_telemetry.parts if p.combined_dps > 0]
+            if len(active_parts) >= 2:
+                part_summary = ", ".join(
+                    f"{p.label}: {p.combined_dps:,.0f}" for p in active_parts[:4]
+                )
+                warning_codes.append("multi_part_skill_dps")
+                warnings.append(
+                    f"Multi-part skill ({active_skill_telemetry.skill_name}: {part_summary}) — "
+                    "sheet DPS reflects one part only; overlapping hits or combo stages may "
+                    "scale real boss/clear damage higher."
+                )
+
+        if bool(res.get("hasHeadhunter")):
+            warning_codes.append("unmodeled_headhunter_buffs")
+            warnings.append(
+                "Headhunter equipped — PoB2 cannot simulate dynamic rare-monster stolen "
+                "modifiers; mapping DPS/speed/EHP will far exceed static boss sheet stats."
+            )
 
         return DewateredAudit(
             slot_name=slot,

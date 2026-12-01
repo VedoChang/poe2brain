@@ -154,10 +154,13 @@ def get_mcp_server(profile: str = "full") -> Any:
             "poe2_status.update.upgrade_command (plus mcp_reload_hint); if update_available "
             "and should_notify are true, briefly mention the update. "
             "For Chinese conversations pass lang='zh' to PoB/character tools and use names_zh "
-            "(keeping source names for unlisted terms). "
-            "On build audits/upgrades, inspect skill_group_mismatch, skill_weapon_sets (Set 1 vs "
-            "Set 2 Spirit/auras), unselected_quest_rewards, and 75% elemental resist caps (-60% "
-            "endgame penalty) before recommending pure damage."
+            "(keeping source names for unlisted terms). When translating foreign build guides "
+            "into zh-CN or zh-TW, look up passive/skill/unique names via poe2_search_knowledge "
+            "(metadata.locales) instead of guessing translations. "
+            "On build audits, upgrades, or Lv60+ leveling plans, always enforce a survival "
+            "budget (75% elemental resist caps under -60% endgame penalty + life/ES floor) "
+            "and inspect skill_group_mismatch, skill_weapon_sets (Set 1 vs Set 2 Spirit/auras), "
+            "and unselected_quest_rewards before recommending pure damage."
         ),
         website_url=REPO_URL,
     )
@@ -3636,10 +3639,13 @@ def run_bootstrap_script(
     force: bool = False,
     cn: bool = False,
     mirror: str | None = None,
+    pob2_app_dir: Path | None = None,
 ) -> dict[str, Any]:
     from poe2brain.pob.bootstrap import bootstrap_pob2_runtime
 
-    paths = bootstrap_pob2_runtime(force=force, cn=cn, mirror=mirror)
+    paths = bootstrap_pob2_runtime(
+        force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir
+    )
     status = collect_engine_status()
     return {
         "ok": True,

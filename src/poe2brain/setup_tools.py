@@ -737,7 +737,11 @@ def run_doctor(
         issues.append(
             {
                 "code": "pob2_missing",
-                "message": f"Headless PoB2 runtime not initialized at {pob_paths.root_dir}.",
+                "message": (
+                    f"Headless PoB2 runtime not initialized at {pob_paths.root_dir} "
+                    "(one-time auto-download of MIT PathOfBuilding-PoE2, or pass "
+                    "--pob2-app-dir to reuse a custom desktop PoB2 install)."
+                ),
                 "fix": "uv run poe2 bootstrap pob2 --cn",
             }
         )

@@ -38,6 +38,8 @@ from poe2brain.config import (
     USER_AGENT,
     Pob2RuntimePaths,
     get_pob2_paths,
+    get_saved_pob2_app_dir,
+    set_saved_pob2_app_dir,
 )
 from poe2brain.setup_tools import CN_GITHUB_MIRRORS
 
@@ -187,11 +189,69 @@ assert(#ffi.string(z.zlibVersion()) > 0, "zlib FFI failed")
 """
 
 
-def _windows_existing_pob2_candidates() -> list[Path]:
+def windows_registry_pob2_dirs() -> list[Path]:
+    """Query Windows Uninstall registry keys for desktop Path of Building (PoE2) installs."""
+    if sys.platform != "win32":
+        return []
+    import winreg
+
+    found: list[Path] = []
+    subkeys = (
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+    )
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for subkey in subkeys:
+            try:
+                root_key = winreg.OpenKey(hive, subkey)
+            except OSError:
+                continue
+            with root_key:
+                idx = 0
+                while True:
+                    try:
+                        name = winreg.EnumKey(root_key, idx)
+                    except OSError:
+                        break
+                    idx += 1
+                    try:
+                        with winreg.OpenKey(root_key, name) as entry:
+                            disp = str(winreg.QueryValueEx(entry, "DisplayName")[0])
+                            low = disp.lower()
+                            if "path of building" not in low or "poe2" not in low:
+                                continue
+                            for val_name in ("InstallLocation", "DisplayIcon"):
+                                try:
+                                    raw = str(winreg.QueryValueEx(entry, val_name)[0]).strip()
+                                except OSError:
+                                    continue
+                                if not raw:
+                                    continue
+                                cleaned = raw.split(",")[0].strip().strip('"')
+                                p = Path(os.path.expandvars(cleaned))
+                                if val_name == "DisplayIcon" and p.suffix.lower() in {
+                                    ".exe",
+                                    ".ico",
+                                }:
+                                    p = p.parent
+                                found.append(p)
+                                break
+                    except OSError:
+                        continue
+    return list(dict.fromkeys(found))
+
+
+def _windows_existing_pob2_candidates(explicit_app_dir: Path | None = None) -> list[Path]:
     candidates: list[Path] = []
+    if explicit_app_dir is not None:
+        candidates.append(explicit_app_dir.expanduser())
     explicit = os.environ.get("POE2BRAIN_POB2_APP_DIR", "").strip()
     if explicit:
         candidates.append(Path(explicit).expanduser())
+    saved = get_saved_pob2_app_dir()
+    if saved is not None:
+        candidates.append(saved)
+    candidates.extend(windows_registry_pob2_dirs())
     for env_key in ("LOCALAPPDATA", "APPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
         base = os.environ.get(env_key, "").strip()
         if not base:
@@ -204,15 +264,16 @@ def _windows_existing_pob2_candidates() -> list[Path]:
                 b / "Path of Building (PoE2)",
             ]
         )
-    for drive in ("C:", "D:", "E:"):
+    for drive in ("C:", "D:", "E:", "F:"):
         candidates.extend(
             [
                 Path(f"{drive}/Path of Building Community (PoE2)"),
+                Path(f"{drive}/Path of Building (PoE2)"),
                 Path(f"{drive}/Games/Path of Building Community (PoE2)"),
                 Path(f"{drive}/PoB2"),
             ]
         )
-    return candidates
+    return list(dict.fromkeys(candidates))
 
 
 def _is_valid_windows_pob2_tree(root: Path, *, require_patch_tree: bool = False) -> bool:
@@ -298,6 +359,7 @@ def _bootstrap_windows(
     force: bool = False,
     cn: bool = False,
     mirror: str | None = None,
+    pob2_app_dir: Path | None = None,
 ) -> Pob2RuntimePaths:
     paths.root_dir.mkdir(parents=True, exist_ok=True)
     paths.bin_dir.mkdir(parents=True, exist_ok=True)
@@ -315,7 +377,7 @@ def _bootstrap_windows(
     if not _is_valid_windows_pob2_tree(paths.repo_dir):
         reused = False
         if not force and not drift:
-            for cand in _windows_existing_pob2_candidates():
+            for cand in _windows_existing_pob2_candidates(explicit_app_dir=pob2_app_dir):
                 if _is_valid_windows_pob2_tree(cand, require_patch_tree=True):
                     shutil.copytree(cand, paths.repo_dir, dirs_exist_ok=True)
                     source_note = f"local_pob2:{cand}"
@@ -467,19 +529,24 @@ def _bootstrap_posix_python(
 def bootstrap_pob2_runtime(
     *,
     pob2_dir: Path | None = None,
+    pob2_app_dir: Path | None = None,
     force: bool = False,
     timeout: float = 240.0,
     cn: bool = False,
     mirror: str | None = None,
 ) -> Pob2RuntimePaths:
     """Provision the headless PathOfBuilding-PoE2 runtime on Windows, macOS, or Linux."""
+    if pob2_app_dir is not None:
+        set_saved_pob2_app_dir(pob2_app_dir)
     paths = get_pob2_paths(pob2_dir)
     commit_match = is_pob2_commit_current(paths)
     if not force and paths.is_ready and commit_match is not False:
         return paths
 
     if os.name == "nt":
-        return _bootstrap_windows(paths, force=force, cn=cn, mirror=mirror)
+        return _bootstrap_windows(
+            paths, force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir
+        )
 
     use_mirror = cn or bool(mirror or os.environ.get("POE2BRAIN_GITHUB_MIRROR", "").strip())
     if BOOTSTRAP_SCRIPT_PATH.is_file() and not use_mirror:

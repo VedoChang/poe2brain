@@ -181,16 +181,17 @@ uv run poe2 version --json
   uv run poe2 pob import-local --slot main
   ```
 - **国服角色：** 在 WeGame 一键分享角色后，直接运行 `uv run poe2 pob import-character "https://www.wegame.com.cn/helper/poe2/#/share/…" --slot main` 免中转导入（也兼容 PoE2DB 角色页或 PoB 码）。[国服导入步骤](docs/zh/CN_REALM.md)
-- **方式 B（国际服）：官方 GGG OAuth 2.1 PKCE 登录（与 PoB2 相同的官方授权流程）**
-  ```bash
-  uv run poe2 auth login
-  uv run poe2 pob import-character --list
-  uv run poe2 pob import-character "你的角色名" --slot main
-  ```
-- **方式 C：直接导入 `poe.ninja` / `poe2db` / `maxroll` / `pobb.in` 链接或 `eN...` 分享码**
+- **方式 B：直接导入 `poe.ninja` / `poe2db` / `maxroll` / `pobb.in` 链接或 `eN...` 分享码**
   ```bash
   uv run poe2 ninja character "https://poe.ninja/poe2/builds/..." --load-pob --slot main
   uv run poe2 pob load "eN..." --slot main
+  ```
+- **方式 C（国际服，等待 GGG 1.0 审批）：官方 GGG OAuth 2.1 PKCE 登录**
+  GGG 目前暂停了新的 OAuth 客户端审批（需等 PoE2 1.0），默认 `client_id` 会被拒（`invalid_client`）。请优先用方式 A / 方式 B / 国服 WeGame 分享链接；如果你已有 GGG 批准的自有 `client_id`，可通过 `POE2BRAIN_OAUTH_CLIENT_ID` 启用：
+  ```bash
+  POE2BRAIN_OAUTH_CLIENT_ID="你的已获批client_id" uv run poe2 auth login
+  uv run poe2 pob import-character --list
+  uv run poe2 pob import-character "你的角色名" --slot main
   ```
 
 ---

@@ -18,8 +18,10 @@ from xml.etree import ElementTree
 
 from pydantic import Field
 
+from poe2brain.config import get_saved_pob2_app_dir
 from poe2brain.models.common import Poe2Model
 from poe2brain.ninja.xml_inspector import inspect_pob2_xml_or_code
+from poe2brain.pob.bootstrap import windows_registry_pob2_dirs
 
 POB2_BUILDS_DIR_ENV = "POE2BRAIN_POB2_BUILDS_DIR"
 
@@ -78,6 +80,10 @@ def candidate_local_pob2_build_dirs(
                 pass
         if app_dir := os.environ.get("POE2BRAIN_POB2_APP_DIR"):
             dirs.append(Path(app_dir) / "Builds")
+        if saved_app_dir := get_saved_pob2_app_dir():
+            dirs.append(saved_app_dir / "Builds")
+        for reg_dir in windows_registry_pob2_dirs():
+            dirs.append(reg_dir / "Builds")
         dirs.extend(
             [
                 home / "Documents" / "Path of Building (PoE2)" / "Builds",

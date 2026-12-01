@@ -250,3 +250,26 @@ def test_gpl_attribution_in_cli_version_and_mcp() -> None:
     assert "GNU GENERAL PUBLIC LICENSE" in (REPO_ROOT / "LICENSE").read_text(
         encoding="utf-8"
     )
+
+
+def test_saved_pob2_app_dir_flows_into_bootstrap_and_local_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from poe2brain.config import get_saved_pob2_app_dir, set_saved_pob2_app_dir
+    from poe2brain.pob.bootstrap import _windows_existing_pob2_candidates
+    from poe2brain.pob.local_sync import candidate_local_pob2_build_dirs
+
+    monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("POE2BRAIN_POB2_APP_DIR", raising=False)
+    monkeypatch.delenv("POE2BRAIN_POB2_BUILDS_DIR", raising=False)
+
+    custom_app = tmp_path / "D_Drive" / "MyPoB2"
+    custom_app.mkdir(parents=True)
+    saved = set_saved_pob2_app_dir(custom_app)
+    assert get_saved_pob2_app_dir() == saved
+
+    boot_cands = _windows_existing_pob2_candidates()
+    assert saved in boot_cands
+
+    build_dirs = candidate_local_pob2_build_dirs(platform_override="win32", home_dir=tmp_path)
+    assert (saved / "Builds") in build_dirs

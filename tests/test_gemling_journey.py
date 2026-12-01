@@ -158,3 +158,117 @@ This Flask cannot be Used but applies its Effect constantly
     audit_verglas = build_service.audit_build(slot="gemling_verglas_test")
     assert "unmodeled_verglas_crystal_life" in audit_verglas.warning_codes
     assert any("Verglas" in w and "Ice Crystal Life" in w for w in audit_verglas.warnings)
+
+
+def test_rage_on_hit_kept_while_on_kill_rage_stripped(
+    build_service: BuildService,
+) -> None:
+    def _make_melee_xml(extra_weapon_mod: str) -> str:
+        return f"""<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" mainSocketGroup="1"/>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <Input name="multiplierRage" number="30"/>
+</ConfigSet></Config>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1">
+    <Gem gemId="Metadata/Items/Gems/SkillGemRollingSlam" nameSpec="Rolling Slam"
+         skillId="RollingSlamPlayer" variantId="RollingSlam" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Rage Maul
+Cultist Greathammer
+Implicits: 0
+Adds 100 to 200 Physical Damage
+{extra_weapon_mod}</Item>
+  <ItemSet id="1">
+    <Slot name="Weapon 1" itemId="1"/>
+  </ItemSet>
+</Items>
+<Tree activeSpec="1">
+  <Spec treeVersion="0_5" classInternalId="1" ascendancyInternalId="Warrior1" nodes="50986"/>
+</Tree>
+</PathOfBuilding2>"""
+
+    # Boss-sustainable Rage on Melee Hit is preserved and recorded in buff_provenance
+    build_service.load_build(
+        _make_melee_xml("Gain 3 Rage on Melee Hit"), slot="rage_hit_test", skill_group=1
+    )
+    audit_hit = build_service.audit_build(slot="rage_hit_test")
+    assert all(f.flag != "multiplierRage" for f in audit_hit.stripped_flags)
+    assert audit_hit.sustainable_pinnacle_stats.effective_dps > 0
+    assert "Rage" in audit_hit.buff_provenance
+
+    # Kill-only Rage is NOT sustainable in Pinnacle boss fights and is stripped
+    build_service.load_build(
+        _make_melee_xml("Gain 3 Rage when you kill an enemy"),
+        slot="rage_kill_test",
+        skill_group=1,
+    )
+    audit_kill = build_service.audit_build(slot="rage_kill_test")
+    assert any(f.flag == "multiplierRage" for f in audit_kill.stripped_flags)
+    assert (
+        audit_hit.sustainable_pinnacle_stats.effective_dps
+        > audit_kill.sustainable_pinnacle_stats.effective_dps * 1.25
+    )
+
+
+def test_tri_locale_passive_and_skill_translation_and_headhunter_caveat(
+    build_service: BuildService,
+) -> None:
+    ks = KnowledgeService()
+
+    # 1. English passive lookup exposes verified zh-CN & zh-TW official names
+    en_hits = ks.search("Chaos Inoculation", limit=5)
+    ci_hit = next((h for h in en_hits if h.title == "Chaos Inoculation"), None)
+    assert ci_hit is not None
+    assert ci_hit.metadata.get("locales", {}).get("zh-CN")
+    assert ci_hit.metadata.get("locales", {}).get("zh-TW")
+
+    # 2. Chinese passive lookup resolves back to exact English passive with locales
+    zh_cn_name = ci_hit.metadata["locales"]["zh-CN"]
+    zh_hits = ks.search(zh_cn_name, limit=5)
+    assert any(h.title == "Chaos Inoculation" for h in zh_hits)
+
+    # 3. Gem lookup attaches verified zh-CN & zh-TW names
+    gem_hits = ks.search("Ice Shot", category="gem", limit=5)
+    ice_hit = next((h for h in gem_hits if h.title == "Ice Shot"), None)
+    assert ice_hit is not None
+    assert ice_hit.metadata.get("locales", {}).get("zh-CN")
+    assert ice_hit.metadata.get("locales", {}).get("zh-TW")
+
+    # 4. Headhunter belt triggers explicit unmodeled mapping-buff caveat in audit_build
+    hh_xml = """<PathOfBuilding2>
+<Build level="92" targetVersion="0_1" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1">
+    <Gem gemId="Metadata/Items/Gems/SkillGemRollingSlam" nameSpec="Rolling Slam"
+         skillId="RollingSlamPlayer" variantId="RollingSlam" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Rage Maul
+Cultist Greathammer
+Implicits: 0
+Adds 100 to 200 Physical Damage</Item>
+  <Item id="2">Rarity: UNIQUE
+Headhunter
+Heavy Belt
+Implicits: 0
++40 to Strength
+When you Kill a Rare monster, you gain its Modifiers for 60 seconds</Item>
+  <ItemSet id="1">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Belt" itemId="2"/>
+  </ItemSet>
+</Items>
+<Tree activeSpec="1">
+  <Spec treeVersion="0_5" classInternalId="1" ascendancyInternalId="Warrior1" nodes="50986"/>
+</Tree>
+</PathOfBuilding2>"""
+    build_service.load_build(hh_xml, slot="hh_caveat_test", skill_group=1)
+    audit_hh = build_service.audit_build(slot="hh_caveat_test")
+    assert "unmodeled_headhunter_buffs" in audit_hh.warning_codes
+    assert any("Headhunter" in w for w in audit_hh.warnings)

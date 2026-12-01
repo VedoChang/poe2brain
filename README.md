@@ -200,16 +200,17 @@ uv run poe2 version --json
   uv run poe2 pob import-local --list
   uv run poe2 pob import-local --slot main
   ```
-- **Option 2 — Official GGG OAuth 2.1 PKCE (Same Official Flow as PoB2):**
-  ```bash
-  uv run poe2 auth login
-  uv run poe2 pob import-character --list
-  uv run poe2 pob import-character "<CharacterName>" --slot main
-  ```
-- **Option 3 — `poe.ninja` Character URL or Any PoB2 Share Code (`poe2db` / `maxroll` / `pobb.in`):**
+- **Option 2 — `poe.ninja` Character URL or Any PoB2 Share Code (`poe2db` / `maxroll` / `pobb.in` / WeGame):**
   ```bash
   uv run poe2 ninja character "<poe.ninja_url>" --load-pob --slot main
   uv run poe2 pob load "<eN..._code_or_pobb.in_url>" --slot main
+  ```
+- **Option 3 — Official GGG OAuth 2.1 PKCE (Pending GGG Client Approval Until PoE2 1.0):**
+  GGG has paused new OAuth client approvals until 1.0, so the default `poe2brain` client ID currently returns `invalid_client`. Use Option 1 or Option 2 unless you supply your own GGG-approved `POE2BRAIN_OAUTH_CLIENT_ID`:
+  ```bash
+  POE2BRAIN_OAUTH_CLIENT_ID="<your_approved_client_id>" uv run poe2 auth login
+  uv run poe2 pob import-character --list
+  uv run poe2 pob import-character "<CharacterName>" --slot main
   ```
 
 ---

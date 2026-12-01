@@ -732,6 +732,34 @@ class KnowledgeService:
                         str(tr["category"]),
                         32.0,
                     )
+            if doc_type_filter in (None, "passive") and len(cjk_q) >= 2:
+                p_rows = self.db.query_all(
+                    """
+                    SELECT DISTINCT en_name
+                    FROM entity_names
+                    WHERE category = 'passive' AND (zh_name = ? OR zh_name LIKE ?)
+                    LIMIT 12
+                    """,
+                    (cjk_q, f"%{cjk_q}%"),
+                )
+                for pr in p_rows:
+                    en_name = str(pr["en_name"])
+                    _record_hit("passive", en_name, en_name, "passive", 34.0)
+
+        if doc_type_filter in (None, "passive") and len(q_norm) >= 3:
+            p_en_rows = self.db.query_all(
+                """
+                SELECT DISTINCT en_name
+                FROM entity_names
+                WHERE category = 'passive' AND (lower(en_name) = ? OR lower(en_name) LIKE ?)
+                LIMIT 12
+                """,
+                (q_norm, f"{q_norm}%"),
+            )
+            for pr in p_en_rows:
+                en_name = str(pr["en_name"])
+                pts = 44.0 if en_name.lower() == q_norm else 24.0
+                _record_hit("passive", en_name, en_name, "passive", pts)
 
         # Direct exact/prefix name boost across tables + runeforge_recipes & non-FTS legacy levers
         if len(q_norm) >= 2:
@@ -965,8 +993,9 @@ class KnowledgeService:
             rec = self._hydrate_record(dtype, did, round(pts, 3))
             if rec is None:
                 continue
+            self._attach_localized_names(rec)
             dedup = (rec.kind, rec.title.lower())
-            if rec.kind in ("gem", "base_item") and dedup in seen_titles_by_type:
+            if rec.kind in ("gem", "base_item", "passive") and dedup in seen_titles_by_type:
                 continue
             seen_titles_by_type.add(dedup)
             records.append(rec)
@@ -975,12 +1004,64 @@ class KnowledgeService:
 
         return records
 
+    def _lookup_locales(self, en_name: str, categories: tuple[str, ...]) -> dict[str, str]:
+        placeholders = ",".join("?" for _ in categories)
+        rows = self.db.query_all(
+            f"""
+            SELECT locale, zh_name
+            FROM entity_names
+            WHERE en_name = ? AND category IN ({placeholders}) AND locale IN ('zh-CN', 'zh-TW')
+            """,
+            (en_name, *categories),
+        )
+        locales: dict[str, str] = {}
+        for r in rows:
+            loc = str(r["locale"])
+            if loc not in locales and r["zh_name"]:
+                locales[loc] = str(r["zh_name"])
+        return locales
+
+    def _attach_localized_names(self, rec: KnowledgeRecord) -> None:
+        if "locales" in rec.metadata:
+            return
+        cat_map: dict[str, tuple[str, ...]] = {
+            "gem": ("skill",),
+            "unique": ("unique",),
+            "base_item": ("base_item",),
+            "ascendancy": ("ascendancy",),
+            "class": ("class",),
+            "passive": ("passive",),
+            "keyword": ("passive", "skill", "ascendancy", "unique"),
+        }
+        cats = cat_map.get(rec.kind)
+        if not cats:
+            return
+        locales = self._lookup_locales(rec.title, cats)
+        if locales:
+            rec.metadata["locales"] = locales
+
     def _hydrate_record(
         self,
         doc_type: str,
         doc_id: str,
         score: float,
     ) -> KnowledgeRecord | None:
+        if doc_type == "passive":
+            locales = self._lookup_locales(doc_id, ("passive",))
+            if not locales:
+                return None
+            parts = [f"{loc}: {name}" for loc, name in sorted(locales.items())]
+            return KnowledgeRecord(
+                id=doc_id,
+                kind="passive",
+                title=doc_id,
+                summary=f"Passive Tree Node — {' | '.join(parts)}",
+                category="passive",
+                score=score,
+                source_ref="entity_names[passive]",
+                metadata={"locales": locales},
+            )
+
         if doc_type == "mechanic_fact":
             row = self.db.query_one("SELECT * FROM mechanics_facts WHERE slug = ?", (doc_id,))
             if row is None:

@@ -54,6 +54,28 @@ DEFAULT_OAUTH_SCOPES: tuple[str, ...] = (
 )
 DEFAULT_RESUMABLE_REDIRECT_URI: str = "http://localhost:45781/callback"
 DEFAULT_PENDING_LOGIN_TTL_SECONDS: float = 900.0
+DEFAULT_OAUTH_CLIENT_APPROVED: bool = False
+ZERO_AUTH_IMPORT_ALTERNATIVES: str = (
+    "Use a zero-auth import instead: "
+    "`poe2 pob import-local` (desktop PoB2 Builds folder), "
+    "`poe2 ninja character <url_or_name> --load-pob`, "
+    "`poe2 pob load <PoB2_code_or_pobb.in>`, or a direct WeGame share URL "
+    "(`poe2 pob import-character <wegame_url>`)."
+)
+OAUTH_CLIENT_UNAPPROVED_MESSAGE: str = (
+    f"GGG OAuth login is currently unavailable with the default client_id "
+    f"'{DEFAULT_GGG_OAUTH_CLIENT_ID}' (GGG has paused new OAuth client approvals until "
+    f"PoE2 1.0, returning invalid_client). {ZERO_AUTH_IMPORT_ALTERNATIVES} "
+    f"If you have your own GGG-approved OAuth client_id, set {GGG_OAUTH_CLIENT_ID_ENV}."
+)
+
+
+def is_default_oauth_client_unapproved(client_id: str) -> bool:
+    if DEFAULT_OAUTH_CLIENT_APPROVED:
+        return False
+    return client_id == DEFAULT_GGG_OAUTH_CLIENT_ID and not os.environ.get(
+        GGG_OAUTH_CLIENT_ID_ENV, ""
+    ).strip()
 
 
 class GggOAuthError(RuntimeError):
@@ -223,6 +245,19 @@ class GggOAuthClient:
     def _write_tokens(self, tokens: OAuthTokenSet) -> None:
         _write_secure_json(self.token_path, tokens.model_dump_json(indent=2) + "\n")
 
+    def _require_approved_client_id(self) -> None:
+        if is_default_oauth_client_unapproved(self.client_id):
+            raise GggOAuthError(OAUTH_CLIENT_UNAPPROVED_MESSAGE)
+
+    def _format_oauth_error(self, detail: str) -> str:
+        if "invalid_client" in detail.lower():
+            return (
+                f"GGG OAuth rejected client_id '{self.client_id}' (invalid_client: {detail}). "
+                f"{ZERO_AUTH_IMPORT_ALTERNATIVES} "
+                f"Verify {GGG_OAUTH_CLIENT_ID_ENV} points to a GGG-approved OAuth client."
+            )
+        return detail
+
     def start_login(
         self,
         *,
@@ -234,6 +269,7 @@ class GggOAuthClient:
     ) -> OAuthPendingLogin:
         """Start a non-blocking, resumable two-step OAuth 2.1 PKCE login."""
         require_international("GGG OAuth", CN_IMPORT_HELP)
+        self._require_approved_client_id()
         code_verifier, code_challenge = _pkce_pair()
         state = secrets.token_hex(16)
         scope_list = list(scopes)
@@ -299,7 +335,9 @@ class GggOAuthClient:
         code, parsed_state, error = _parse_callback_input(callback_url_or_code)
         if error:
             target_state_path.unlink(missing_ok=True)
-            raise GggOAuthError(f"GGG OAuth authorization denied: {error}")
+            raise GggOAuthError(
+                f"GGG OAuth authorization denied: {self._format_oauth_error(error)}"
+            )
         if not code:
             raise GggOAuthError("Callback input did not include an OAuth authorization code.")
 
@@ -338,14 +376,18 @@ class GggOAuthClient:
     def status(self) -> GggAuthStatus:
         tok = self.load_tokens()
         if tok is None:
+            if is_default_oauth_client_unapproved(self.client_id):
+                note = OAUTH_CLIENT_UNAPPROVED_MESSAGE
+            else:
+                note = (
+                    "Not logged in. Run 'poe2 auth login' to authenticate via official GGG "
+                    "OAuth 2.1 PKCE, or use 'poe2 pob import-local' for zero-auth local PoB2 sync."
+                )
             return GggAuthStatus(
                 authenticated=False,
                 client_id=self.client_id,
                 token_path=str(self.token_path),
-                note=(
-                    "Not logged in. Run 'poe2 auth login' to authenticate via official GGG "
-                    "OAuth 2.1 PKCE, or use 'poe2 pob import-local' for zero-auth local PoB2 sync."
-                ),
+                note=note,
             )
         now = time.time()
         remaining = int(tok.expires_at - now)
@@ -375,6 +417,7 @@ class GggOAuthClient:
     ) -> GggAuthStatus:
         """Run interactive browser OAuth 2.1 PKCE flow with ephemeral localhost callback."""
         require_international("GGG OAuth", CN_IMPORT_HELP)
+        self._require_approved_client_id()
         code_verifier, code_challenge = _pkce_pair()
         expected_state = secrets.token_hex(16)
         result_box: dict[str, Any] = {}
@@ -455,7 +498,9 @@ class GggOAuthClient:
             server.server_close()
 
         if "error" in result_box:
-            raise GggOAuthError(f"GGG OAuth authorization denied: {result_box['error']}")
+            raise GggOAuthError(
+                f"GGG OAuth authorization denied: {self._format_oauth_error(result_box['error'])}"
+            )
         if result_box.get("state") != expected_state:
             raise GggOAuthError("GGG OAuth state mismatch; aborting token exchange.")
 
@@ -477,6 +522,8 @@ class GggOAuthClient:
             resp = client.post(GGG_OAUTH_TOKEN_URL, data=form_data)
             if resp.status_code >= 400:
                 detail = resp.text.strip()[:400]
+                if "invalid_client" in detail.lower():
+                    raise GggOAuthError(self._format_oauth_error(detail))
                 raise GggOAuthError(
                     f"GGG OAuth token endpoint returned HTTP {resp.status_code}: {detail}"
                 )
@@ -501,6 +548,10 @@ class GggOAuthClient:
         with self._token_lock():
             tok = self.load_tokens()
             if tok is None:
+                if is_default_oauth_client_unapproved(self.client_id):
+                    raise GggOAuthError(
+                        f"Not authenticated with GGG OAuth 2.1. {OAUTH_CLIENT_UNAPPROVED_MESSAGE}"
+                    )
                 raise GggOAuthError(
                     "Not authenticated with GGG OAuth 2.1. Run 'poe2 auth login' first "
                     "(or use 'poe2 pob import-local' to load saved local PoB2 builds "

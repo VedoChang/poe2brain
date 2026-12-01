@@ -1,7 +1,7 @@
 {
   "name": "poe2brain",
   "displayName": "PoE2Brain",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Agent-native Path of Exile 2 intelligence engine: Patch 0.5.5 knowledge & ladder meta, poe.ninja build discovery & character import, headless Path of Building 2 math, live Forbidden Rites trade & arbitrage, exact crafting solver, and custom loot filter + theme + soundpack studio.",
   "repository": {
     "type": "git",

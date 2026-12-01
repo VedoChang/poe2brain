@@ -4274,12 +4274,24 @@ def bootstrap_pob2_cmd(
             "--mirror", help="Custom GitHub mirror prefix URL (e.g. https://ghfast.top/)."
         ),
     ] = None,
+    pob2_app_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--pob2-app-dir",
+            help=(
+                "Path to an existing desktop Path of Building (PoE2) install directory "
+                "(saved for future reuse & import-local)."
+            ),
+        ),
+    ] = None,
     json_output: JsonOpt = False,
 ) -> None:
     """Bootstrap local headless LuaJIT + PathOfBuilding-PoE2 runtime."""
     _run_cli(
         json_output,
-        lambda: run_bootstrap_script(force=force, cn=cn, mirror=mirror),
+        lambda: run_bootstrap_script(
+            force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir
+        ),
         lambda d: console.print(d["output"]),
     )
 

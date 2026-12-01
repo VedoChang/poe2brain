@@ -1650,6 +1650,105 @@ local function computeChargeSkipPct(chargeKind)
 	return total + bestSkillBonus
 end
 
+local function isRageSustainable(val, rawOut)
+	local regen = safeNum(rawOut.RageRegenRecovery, 0)
+	local drainPerSec = safeNum(rawOut.RagePerSecondCost, 0)
+	local rageCostPerUse = safeNum(rawOut.RageCost, 0)
+	local speed = safeNum(rawOut.Speed, 0)
+	local totalDrainPerSec = drainPerSec + (rageCostPerUse > 0 and (rageCostPerUse * math.max(speed, 1.0)) or 0)
+	if regen > totalDrainPerSec then
+		return true
+	end
+
+	local env = build and build.calcsTab and build.calcsTab.calcs and build.calcsTab.calcs.buildOutput(build, "CALCULATOR") or nil
+	if not env or not env.modDB then
+		return false
+	end
+
+	local configured = tonumber(val) or 0
+	local minRage = safeNum(env.modDB:Sum("BASE", nil, "MinimumRage"), 0)
+	if minRage > 0 and configured <= minRage then
+		return true
+	end
+
+	local ragePerHit = 0
+	local hasWarcryOrHitSource = false
+	local hasFontOfRage = false
+	local hasKillOnlyLine = false
+
+	local function scanRageLine(line)
+		local l = tostring(line or ""):lower()
+		if not l:find("rage", 1, true) then return end
+		if l:find("when you kill", 1, true) or l:find("on kill", 1, true) then
+			hasKillOnlyLine = true
+			return
+		end
+		local nHit = l:match("grants?%s+(%d+)%s+rage%s+on%s+.-hit") or l:match("gain%s+(%d+)%s+rage%s+on%s+.-hit")
+		if nHit then
+			ragePerHit = ragePerHit + (tonumber(nHit) or 0)
+			hasWarcryOrHitSource = true
+			return
+		end
+		if l:find("rage when you use a warcry", 1, true) or l:find("rage when you warcry", 1, true) or l:find("rage when hit by an enemy", 1, true) then
+			hasWarcryOrHitSource = true
+		end
+	end
+
+	local activeSet = (build.itemsTab and build.itemsTab.activeItemSet and build.itemsTab.activeItemSet.useSecondWeaponSet) and 2 or 1
+	for _, slot in ipairs((build.itemsTab and build.itemsTab.orderedSlots) or {}) do
+		local sName = tostring(slot.slotName or "")
+		local inactiveWeapon = (activeSet == 1 and sName:find("Swap")) or (activeSet == 2 and (sName == "Weapon 1" or sName == "Weapon 2"))
+		if not inactiveWeapon and (slot.selItemId or 0) ~= 0 then
+			local item = build.itemsTab.items[slot.selItemId]
+			if item and item.raw then
+				for ln in tostring(item.raw):gmatch("[^\r\n]+") do
+					scanRageLine(ln)
+				end
+			end
+		end
+	end
+
+	for _, node in pairs((build.spec and build.spec.allocNodes) or {}) do
+		for _, sd in ipairs(node.sd or {}) do
+			scanRageLine(sd)
+		end
+	end
+
+	for _, sk in ipairs((env.player and env.player.activeSkillList) or {}) do
+		for _, eff in ipairs(sk.effectList or {}) do
+			local ge = eff.grantedEffect
+			if ge then
+				local nm = tostring(ge.name or "")
+				if nm:find("^Font of Rage") then
+					hasFontOfRage = true
+				end
+				if ge.statSets then
+					for _, sset in pairs(ge.statSets) do
+						for _, cs in ipairs(sset.constantStats or {}) do
+							local statId = tostring(cs[1] or "")
+							if statId:find("rage_on_.*hit") or statId:find("gain_.*rage.*hit") then
+								ragePerHit = ragePerHit + (tonumber(cs[2]) or 0)
+								hasWarcryOrHitSource = true
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local canGainFlag = env.modDB:Flag(nil, "Condition:CanGainRage")
+	local hasSustainedSource = hasWarcryOrHitSource or hasFontOfRage or (canGainFlag and not hasKillOnlyLine)
+	if not hasSustainedSource then
+		return false
+	end
+	if totalDrainPerSec <= 0 then
+		return true
+	end
+	local estGainPerSec = regen + ragePerHit * math.max(speed, 1.0) + (hasFontOfRage and 3.0 or 0.0)
+	return estGainPerSec >= totalDrainPerSec
+end
+
 local function isSuspectConfigEntry(varName, val, rawOut)
 	if val == nil or val == false or val == "" or val == "None" then
 		return false
@@ -1668,8 +1767,8 @@ local function isSuspectConfigEntry(varName, val, rawOut)
 	if varName == "conditionFullLife" and safeNum(rawOut.ChaosResist, 0) >= 100 and safeNum(rawOut.Life, 100) == 1 then
 		return false
 	end
-	-- Keep multiplierRage when unconditional Rage regeneration (`Eternal Rage` / passive RageRegen) exceeds spend
-	if varName == "multiplierRage" and safeNum(rawOut.RageRegenRecovery, 0) > safeNum(rawOut.RagePerSecondCost, 0) then
+	-- Keep multiplierRage when the build has boss-sustainable Rage generation covering drain
+	if varName == "multiplierRage" and isRageSustainable(val, rawOut) then
 		return false
 	end
 	-- Keep Power/Frenzy/Endurance charges when skill + gear + Gemling quality reach >= 100% chance not to remove Charges
@@ -3670,6 +3769,12 @@ methods.audit_build = function(params)
 				table.insert(buffProvenance[bucket], label)
 			end
 			if env and env.modDB then
+				for _, m in ipairs(env.modDB.mods["Condition:CanGainRage"] or {}) do
+					addProv("Rage", tostring(m.source or "ModDB:CanGainRage"))
+				end
+				for _, m in ipairs(env.modDB.mods["RageRegen"] or {}) do
+					addProv("Rage", tostring(m.source or "ModDB:RageRegen"))
+				end
 				for _, m in ipairs(env.modDB.mods["RageOnHit"] or {}) do
 					addProv("Rage", tostring(m.source or "ModDB:RageOnHit"))
 				end
@@ -3699,7 +3804,7 @@ methods.audit_build = function(params)
 								addProv("FrenzyCharges", tag)
 							elseif nm == "Profane Ritual" or nm == "Lingering Illusion" then
 								addProv("PowerCharges", tag)
-							elseif nm == "Font of Rage" or nm == "Berserk" then
+							elseif nm:find("^Font of Rage") or nm:find("^Rage") or nm == "Eternal Rage" or nm == "Berserk" then
 								addProv("Rage", tag)
 							elseif nm == "Frost Bomb" or nm == "Conductivity" or nm == "Hypothermia" or nm == "Flammability" then
 								addProv("Exposure", tag)
@@ -3710,6 +3815,15 @@ methods.audit_build = function(params)
 			end
 		end)
 
+		local hasHeadhunter = false
+		pcall(function()
+			local beltSlot = build.itemsTab and build.itemsTab.slots and build.itemsTab.slots["Belt"]
+			local beltItem = beltSlot and (beltSlot.selItemId or 0) ~= 0 and build.itemsTab.items[beltSlot.selItemId]
+			if beltItem and tostring(beltItem.title or beltItem.name or ""):lower():find("headhunter", 1, true) then
+				hasHeadhunter = true
+			end
+		end)
+
 		return {
 			sustainableStats = sustainableStats,
 			boss = build.configTab.input.enemyIsBoss or "None",
@@ -3717,6 +3831,7 @@ methods.audit_build = function(params)
 			comboDiagnostics = comboDiagnostics,
 			activeSkillTelemetry = activeSkillTelemetry,
 			buffProvenance = buffProvenance,
+			hasHeadhunter = hasHeadhunter,
 			culprits = culprits,
 			checkedLevers = #actions,
 		}
@@ -3770,6 +3885,7 @@ methods.audit_build = function(params)
 		comboDiagnostics = auditResult.comboDiagnostics,
 		activeSkillTelemetry = auditResult.activeSkillTelemetry,
 		buffProvenance = auditResult.buffProvenance,
+		hasHeadhunter = auditResult.hasHeadhunter,
 		totalDpsInflationPct = totalDpsInflationPct,
 		totalEhpInflationPct = totalEhpInflationPct,
 		checkedLevers = auditResult.checkedLevers,

@@ -47,6 +47,7 @@ poe2brain 免费，PoB2 在本机计算。聊天调用的模型 API 按服务商
 ### 路线 A · Cherry Studio
 
 1. 下载安装免费开源客户端 **[Cherry Studio](https://www.cherry-ai.com/)**，在模型设置里填入你的 DeepSeek / 硅基流动 / 阿里云百炼 / 火山方舟 API Key。
+   - **关于 Cherry Studio 的 3 个默认模型槽位：** 「默认助手模型」选你最强的推理/对话模型（如 DeepSeek-V3 / Claude / Gemini，直接决定配装分析质量）；「话题命名模型」和「快速模型」选便宜快速的轻量模型即可，不影响 PoB2 工具调用。
 2. 在 `poe2brain` 目录运行一行命令（自动解析 `uv.exe` 绝对路径并复制到系统剪贴板，彻底避免 Windows 找不到 `uv` 报错）：
    ```powershell
    uv run poe2 setup-mcp --client cherry --profile core --copy
@@ -54,16 +55,24 @@ poe2brain 免费，PoB2 在本机计算。聊天调用的模型 API 按服务商
 3. 打开 **Cherry Studio → 设置 → MCP 服务器 → 添加服务器 → 从 JSON 导入**，按 `Ctrl+V` 粘贴并保存打开开关。
 4. **最关键一步（防止 AI 瞎编不调工具）：** 回到 Cherry Studio 聊天界面，**点亮输入框下方的「MCP 工具 / 小锤子」图标并勾选 `poe2brain`**，再开始提问！
 
-### 路线 B · Trae 国内版
+### 路线 B · Trae 国内版 / DeepSeek Harness (DSH) / WorkBuddy
 
-1. 安装并打开一次 **Trae 国内版**，登录自己的模型账号或选择客户端提供的模型。
-2. 在 `poe2brain` 目录运行一行命令自动写入 Trae MCP 配置：
+1. 安装并打开 **Trae 国内版**，在 `poe2brain` 目录运行一行命令自动写入 Trae MCP 配置：
    ```powershell
    uv run poe2 setup-mcp --client trae --profile core
    ```
-3. 重启 Trae 即可直接用中文问它配装、算做装和调过滤器。
+   重启 Trae 即可直接用中文问它配装、算做装和调过滤器。
+2. **DeepSeek Harness (DSH) / WorkBuddy：** 两者均支持本地 STDIO MCP。先在 PowerShell 跑完上面的 `install_cn.ps1`（确保 `uv run poe2 status` 两个都是 `ready`），再运行 `uv run poe2 setup-mcp --client cherry --profile core --copy` 复制标准 JSON，在客户端的 MCP / 连接器设置中粘贴启用并重启客户端即可。
 
-在已接通的客户端里试问「用 poe2brain 查一下精魂怎么预留」。看到 poe2brain 的工具调用记录和查询结果，就可以开始问自己的角色。
+### 接通后先做 1 句自检（确认 AI 真的连上了工具）
+
+在已接通的客户端里先发这句：
+
+> 「调用 `poe2_status` 检查当前版本和工具是否接通，再查一下精魂怎么预留。」
+
+如果界面出现了 **工具调用卡片 / `poe2_status` 返回结果**，说明已 100% 接通；如果 AI 直接纯文字瞎答（比如声称“没有古灵”），说明聊天框里的 MCP 开关还没勾选。
+
+> **桌面版 PoB2 装在 D/E 盘自定义目录？** 运行 `uv run poe2 bootstrap pob2 --pob2-app-dir "D:\你的路径\Path of Building Community (PoE2)"` 即可记住路径，供初始化与 `import-local` 自动复用（也支持环境变量 `POE2BRAIN_POB2_APP_DIR` / `POE2BRAIN_POB2_BUILDS_DIR`）。
 
 ### 其他客户端一键写入（Cursor / Claude Code / Codex）
 

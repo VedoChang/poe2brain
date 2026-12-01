@@ -202,6 +202,24 @@ def get_pob2_dir() -> Path:
     return get_cache_dir() / "pob2"
 
 
+def get_saved_pob2_app_dir() -> Path | None:
+    path = get_cache_dir() / "pob2_app_dir"
+    if not path.is_file():
+        return None
+    raw = path.read_text(encoding="utf-8").strip()
+    return Path(raw).expanduser() if raw else None
+
+
+def set_saved_pob2_app_dir(app_dir: Path) -> Path:
+    resolved = app_dir.expanduser().resolve()
+    root = get_cache_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False, encoding="utf-8") as tmp:
+        tmp.write(str(resolved) + "\n")
+    Path(tmp.name).replace(root / "pob2_app_dir")
+    return resolved
+
+
 def get_pob2_paths(pob2_dir: Path | None = None) -> Pob2RuntimePaths:
     root = pob2_dir if pob2_dir is not None else get_pob2_dir()
     bin_dir = root / "bin"

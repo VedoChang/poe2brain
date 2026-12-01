@@ -8,9 +8,9 @@
 > ```powershell
 > powershell -ExecutionPolicy ByPass -File .\scripts\install_cn.ps1
 > ```
-> 或在线一行拉取并安装（走国内镜像站直连，详见 **[国内免代理一键装 &amp; Cherry Studio / Trae 零 JSON 接入指南](CN_FREE_SETUP.md)**）：
+> 或在线一行拉取并安装（走国内镜像站直连，先存临时文件再以 UTF-8 执行，避免旧版 PowerShell 吞引号报错；详见 **[国内免代理一键装 &amp; Cherry Studio / Trae 零 JSON 接入指南](CN_FREE_SETUP.md)**）：
 > ```powershell
-> powershell -ExecutionPolicy ByPass -c "irm https://cn.poe2brain.clifan.com/install_cn.ps1 | iex"
+> $p="$env:TEMP\install_cn.ps1"; irm 'https://cn.poe2brain.clifan.com/install_cn.ps1' -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
 > ```
 > 装完直接跑 `uv run poe2 setup-mcp --client cherry --profile core --copy`（或 `--client trae` / `cursor`）即可零 JSON 接入；排错用 `uv run poe2 doctor --network`，后续升级新功能或 1.0 正式版直接跑 `uv run poe2 update --cn`（跑完在客户端关开一次 MCP 开关即可），卸载用 `uv run poe2 uninstall`。
 
@@ -88,12 +88,12 @@ uv run poe2 pob import-local --slot main
 uv run poe2 pob import-local "冰射追猎" --slot main
 ```
 
-### 方式 B：官方 GGG OAuth 2.1 登录（与 PoB2 相同的官方安全授权）
+### 方式 B（国服角色免中转直连）：直接粘贴 WeGame 分享链接
+
+在 WeGame 一键分享角色拿到 `wegame.com.cn/helper/poe2/#/share/...` 链接后直接导入（自动还原装备、天赋、珠宝、符文与精魂预留，不再依赖第三方中转站）：
 
 ```powershell
-uv run poe2 auth login
-uv run poe2 pob import-character --list
-uv run poe2 pob import-character "你的角色名" --slot main
+uv run poe2 pob import-character "https://www.wegame.com.cn/helper/poe2/#/share/..." --slot main
 ```
 
 ### 方式 C：导入 `poe.ninja` 链接或 PoB2 分享码
@@ -102,6 +102,8 @@ uv run poe2 pob import-character "你的角色名" --slot main
 uv run poe2 ninja character "https://poe.ninja/poe2/builds/..." --load-pob --slot main
 uv run poe2 pob load "eN..." --slot main
 ```
+
+> **关于官方 GGG OAuth 2.1（国际服）：** GGG 目前暂停了新的 OAuth 客户端审批（需等 PoE2 1.0），默认 `poe2 auth login` 会提示 `invalid_client`；请优先用方式 A / B / C，或设置你自己获批的 `POE2BRAIN_OAUTH_CLIENT_ID`。
 
 ---
 
@@ -144,14 +146,32 @@ $env:HTTP_PROXY = "http://127.0.0.1:7890"
 $env:HTTPS_PROXY = "http://127.0.0.1:7890"
 ```
 
-### Q3：我的 PoB2 存档放在自定义盘符，`import-local` 找不到怎么办？
-通过 `--dir` 指定目录即可：
+### Q3：我的 PoB2 装在 D 盘 / E 盘自定义目录，怎么让 `poe2brain` 识别到？
+`poe2brain` 会自动检查 Windows 注册表安装路径和常见盘符目录。如果你装在自定义子目录，运行一次下面命令（自动记住路径，同时供 `bootstrap pob2` 与 `import-local` 使用）：
 
 ```powershell
-uv run poe2 pob import-local --dir "D:\Games\PoB2\Builds" --list
+uv run poe2 bootstrap pob2 --pob2-app-dir "D:\你的路径\Path of Building Community (PoE2)"
 ```
 
-### Q4：会被 GGG 封号吗？
+如果只想临时指定存档目录，或者通过环境变量永久覆盖，也可以用：
+
+```powershell
+# 临时指定 Builds 目录
+uv run poe2 pob import-local --dir "D:\Games\PoB2\Builds" --list
+
+# 环境变量覆盖（桌面版 PoB2 目录 / Builds 存档目录 / 缓存运行目录）
+$env:POE2BRAIN_POB2_APP_DIR = "D:\你的路径\Path of Building Community (PoE2)"
+$env:POE2BRAIN_POB2_BUILDS_DIR = "D:\你的路径\Path of Building (PoE2)\Builds"
+```
+
+### Q4：看到 `PoB2 runtime : missing` 是缺了什么大文件吗？
+不是要你上传文件，只是本地还没执行无头 PoB2 引擎的一次性初始化（会自动复用你电脑里的桌面版 PoB2，或从镜像自动下载约 60 MB 的开源计算引擎）。在 `poe2brain` 目录运行：
+
+```powershell
+uv run poe2 bootstrap pob2 --cn
+```
+
+### Q5：会被 GGG 封号吗？
 **不会。** `poe2brain` 严格只做局外计算、剪贴板文本分析和官方公开 API 查询：绝不读 `POESESSID`、绝不读游戏内存、绝不自动点交易或自动发密语。
 
 ---
