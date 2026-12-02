@@ -1135,24 +1135,38 @@ def execute_inspect_ascendancy(
     *,
     name_or_class: str | None = None,
     class_filter: str | None = None,
+    blind: bool = False,
+    diff_from: str | None = None,
 ) -> dict[str, Any]:
     meta = get_meta_service()
     if name_or_class is not None and name_or_class.strip():
-        return meta.inspect_ascendancy(name_or_class.strip()).model_dump(mode="json")
+        return meta.inspect_ascendancy(
+            name_or_class.strip(),
+            blind=blind,
+            diff_from=diff_from,
+        ).model_dump(mode="json")
     if class_filter is not None and class_filter.strip():
-        ascs = meta.list_ascendancies(class_name=class_filter.strip())
+        if diff_from:
+            return meta.inspect_ascendancy(
+                class_filter.strip(),
+                blind=blind,
+                diff_from=diff_from,
+            ).model_dump(mode="json")
+        ascs = meta.list_ascendancies(class_name=class_filter.strip(), blind=blind)
         return {
             "mode": "list",
             "patch": POE2_PATCH,
             "class_filter": class_filter.strip(),
+            "blind": blind,
             "count": len(ascs),
             "ascendancies": [a.model_dump(mode="json") for a in ascs],
         }
-    classes = meta.list_classes()
-    ascs = meta.list_ascendancies()
+    classes = meta.list_classes(blind=blind)
+    ascs = meta.list_ascendancies(blind=blind)
     return {
         "mode": "list",
         "patch": POE2_PATCH,
+        "blind": blind,
         "class_count": len(classes),
         "count": len(ascs),
         "classes": [c.model_dump(mode="json") for c in classes],
@@ -1181,12 +1195,16 @@ def execute_meta_ladder(
 def poe2_inspect_ascendancy(
     name_or_class: str | None = None,
     class_filter: str | None = None,
+    blind: bool = False,
+    diff_from: str | None = None,
 ) -> dict[str, Any]:
-    """List all 23 PoE2 0.5.5 Ascendancies (8 classes) or inspect notables, choices, and traps."""
+    """List 23 PoE2 0.5.5 Ascendancies or inspect notables, prereqs, choices, and patch diffs."""
     return _safe_tool_call(
         lambda: execute_inspect_ascendancy(
             name_or_class=name_or_class,
             class_filter=class_filter,
+            blind=blind,
+            diff_from=diff_from,
         )
     )
 

@@ -623,14 +623,30 @@ def wiki_ascendancy_cmd(
         str | None,
         typer.Option("--class", "-c", help="Optional base class filter when listing Ascendancies."),
     ] = None,
+    blind: Annotated[
+        bool,
+        typer.Option(
+            "--blind",
+            help="Day-0 blinded mode: strip curated post-launch summaries and meta archetypes.",
+        ),
+    ] = False,
+    diff_from: Annotated[
+        str | None,
+        typer.Option(
+            "--diff-from",
+            help="Previous TreeData version (e.g. '0_4') for exact notable patch diffs.",
+        ),
+    ] = None,
     json_output: JsonOpt = False,
 ) -> None:
-    """List all 23 PoE2 0.5.5 Ascendancies or inspect notables, choice nodes, and PoE1 traps."""
+    """List 23 PoE2 0.5.5 Ascendancies or inspect notables, prereqs, choices, and diffs."""
 
     def _compute() -> dict[str, Any]:
         return execute_inspect_ascendancy(
             name_or_class=name_or_class,
             class_filter=class_filter,
+            blind=blind,
+            diff_from=diff_from,
         )
 
     def _render(data: dict[str, Any]) -> None:

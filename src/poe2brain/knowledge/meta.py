@@ -6,7 +6,7 @@ import difflib
 import json
 import re
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -671,7 +671,24 @@ class AscendancyNotable(Poe2Model):
     granted_skills: list[str] = Field(default_factory=list)
     is_multiple_choice: bool = False
     choice_options: list[AscendancyChoiceOption] = Field(default_factory=list)
+    prereq_notables: list[str] = Field(default_factory=list)
+    min_points: int | None = None
     flavour_text: list[str] = Field(default_factory=list)
+
+
+class ModifiedNotableDiff(Poe2Model):
+    name: str
+    prev_stats: list[str] = Field(default_factory=list)
+    curr_stats: list[str] = Field(default_factory=list)
+
+
+class AscendancyPatchDiff(Poe2Model):
+    prev_tree: str
+    is_new_in_patch: bool = False
+    added_notables: list[str] = Field(default_factory=list)
+    removed_notables: list[str] = Field(default_factory=list)
+    modified_notables: list[ModifiedNotableDiff] = Field(default_factory=list)
+    unchanged_count: int = 0
 
 
 class AscendancySmallPassive(Poe2Model):
@@ -702,6 +719,7 @@ class AscendancyDetail(AscendancySummary):
     meta_archetypes: list[str] = Field(default_factory=list)
     notables: list[AscendancyNotable] = Field(default_factory=list)
     small_passives: list[AscendancySmallPassive] = Field(default_factory=list)
+    patch_diff: AscendancyPatchDiff | None = None
 
 
 class ClassSummary(Poe2Model):
@@ -1031,6 +1049,52 @@ class MetaService:
                 if use_override_from:
                     raw_asc_nodes = list(nodes_by_asc.get(use_override_from, ()))
 
+                # Build undirected ascendancy sub-graph for BFS prereq_notables & min_points
+                asc_node_map: dict[str, dict[str, Any]] = {
+                    nid: bnode
+                    for nid, bnode in raw_asc_nodes
+                    if not bnode.get("isMultipleChoiceOption")
+                }
+                eff_name_by_nid: dict[str, str] = {}
+                asc_adj: dict[str, set[str]] = {nid: set() for nid in asc_node_map}
+                asc_starts: list[str] = []
+                for nid, bnode in asc_node_map.items():
+                    ov_map = (
+                        bnode.get("options") if isinstance(bnode.get("options"), Mapping) else {}
+                    )
+                    ov_i = (
+                        ov_map.get(aname)
+                        if (use_override_from and isinstance(ov_map, Mapping))
+                        else None
+                    )
+                    eff_name_by_nid[nid] = str(
+                        (ov_i.get("name") if isinstance(ov_i, Mapping) else None)
+                        or bnode.get("name")
+                        or ""
+                    ).strip()
+                    if bnode.get("isAscendancyStart"):
+                        asc_starts.append(nid)
+                    for conn in bnode.get("connections") or []:
+                        cid_str = str(conn.get("id") if isinstance(conn, Mapping) else conn)
+                        if cid_str in asc_node_map:
+                            asc_adj[nid].add(cid_str)
+                            asc_adj[cid_str].add(nid)
+
+                bfs_dist: dict[str, int] = {}
+                bfs_parent: dict[str, str | None] = {}
+                bfs_q: deque[str] = deque()
+                for st in asc_starts:
+                    bfs_dist[st] = 0
+                    bfs_parent[st] = None
+                    bfs_q.append(st)
+                while bfs_q:
+                    u = bfs_q.popleft()
+                    for v in asc_adj[u]:
+                        if v not in bfs_dist:
+                            bfs_dist[v] = bfs_dist[u] + 1
+                            bfs_parent[v] = u
+                            bfs_q.append(v)
+
                 notables: list[AscendancyNotable] = []
                 smalls: list[AscendancySmallPassive] = []
                 total_choice_opts = 0
@@ -1094,6 +1158,17 @@ class MetaService:
                         flav = [
                             str(f) for f in (base_node.get("flavourText") or []) if str(f).strip()
                         ]
+                        prereqs: list[str] = []
+                        cur_p = bfs_parent.get(nid)
+                        while cur_p is not None:
+                            pnode = asc_node_map.get(cur_p)
+                            if pnode is not None and pnode.get("isNotable"):
+                                pname = eff_name_by_nid.get(cur_p, "")
+                                if pname:
+                                    prereqs.append(pname)
+                            cur_p = bfs_parent.get(cur_p)
+                        prereqs.reverse()
+
                         notables.append(
                             AscendancyNotable(
                                 node_id=eff_id,
@@ -1104,6 +1179,8 @@ class MetaService:
                                     base_node.get("isMultipleChoice") or choice_opts
                                 ),
                                 choice_options=choice_opts,
+                                prereq_notables=prereqs,
+                                min_points=bfs_dist.get(nid),
                                 flavour_text=flav,
                             )
                         )
@@ -1164,12 +1241,102 @@ class MetaService:
         self._norm_to_class = {_norm_key(k): k for k in classes_out}
         self._loaded_tree = True
 
-    def list_classes(self) -> list[ClassSummary]:
+    @staticmethod
+    def _strip_blind_summary(summary: AscendancySummary) -> AscendancySummary:
+        return summary.model_copy(update={"archetype_summary": ""})
+
+    @staticmethod
+    def _strip_blind_detail(detail: AscendancyDetail) -> AscendancyDetail:
+        return detail.model_copy(update={"archetype_summary": "", "meta_archetypes": []})
+
+    def _resolve_prev_tree_path(self, diff_from: str) -> Path:
+        raw = diff_from.strip()
+        cand = Path(raw)
+        if cand.exists():
+            return cand
+        ver = raw.replace(".", "_")
+        roots: list[Path] = []
+        if self._tree_path is not None:
+            tp = self._tree_path
+            roots.append(tp.parent if tp.is_dir() else tp.parent.parent)
+        roots.append(get_pob2_paths().src_dir / "TreeData")
+        for r in roots:
+            sub = r / ver
+            if (sub / "tree.lua").is_file():
+                return sub / "tree.lua"
+            if (sub / "tree.json").is_file():
+                return sub / "tree.json"
+        raise FileNotFoundError(
+            f"Previous TreeData version {diff_from!r} not found under {[str(r) for r in roots]}."
+        )
+
+    def _attach_patch_diff(
+        self,
+        details: list[AscendancyDetail],
+        diff_from: str,
+    ) -> list[AscendancyDetail]:
+        prev_path = self._resolve_prev_tree_path(diff_from)
+        with MetaService(tree_path=prev_path) as prev_svc:
+            prev_svc._ensure_tree_loaded()
+            prev_details = prev_svc._asc_details_by_name
+
+        out: list[AscendancyDetail] = []
+        for det in details:
+            prev = prev_details.get(det.name)
+            if prev is None or not prev.notables:
+                pdiff = AscendancyPatchDiff(
+                    prev_tree=diff_from,
+                    is_new_in_patch=True,
+                    added_notables=[n.name for n in det.notables],
+                )
+            else:
+                curr_map = {n.name: list(n.stats) for n in det.notables}
+                prev_map = {n.name: list(n.stats) for n in prev.notables}
+                added = sorted(set(curr_map) - set(prev_map))
+                removed = sorted(set(prev_map) - set(curr_map))
+                modified: list[ModifiedNotableDiff] = []
+                unchanged = 0
+                for nname in sorted(set(curr_map) & set(prev_map)):
+                    if curr_map[nname] != prev_map[nname]:
+                        modified.append(
+                            ModifiedNotableDiff(
+                                name=nname,
+                                prev_stats=prev_map[nname],
+                                curr_stats=curr_map[nname],
+                            )
+                        )
+                    else:
+                        unchanged += 1
+                pdiff = AscendancyPatchDiff(
+                    prev_tree=diff_from,
+                    is_new_in_patch=False,
+                    added_notables=added,
+                    removed_notables=removed,
+                    modified_notables=modified,
+                    unchanged_count=unchanged,
+                )
+            out.append(det.model_copy(update={"patch_diff": pdiff}))
+        return out
+
+    def list_classes(self, *, blind: bool = False) -> list[ClassSummary]:
         """List all 8 playable PoE2 Patch 0.5.5 classes and their 23 Ascendancies."""
         self._ensure_tree_loaded()
-        return list(self._classes_by_name.values())
+        classes = list(self._classes_by_name.values())
+        if not blind:
+            return classes
+        return [
+            c.model_copy(
+                update={"ascendancies": [self._strip_blind_summary(a) for a in c.ascendancies]}
+            )
+            for c in classes
+        ]
 
-    def list_ascendancies(self, class_name: str | None = None) -> list[AscendancySummary]:
+    def list_ascendancies(
+        self,
+        class_name: str | None = None,
+        *,
+        blind: bool = False,
+    ) -> list[AscendancySummary]:
         """List all 23 PoE2 Patch 0.5.5 Ascendancies (or filter by base class name)."""
         from poe2brain.knowledge.zh_aliases import translate_zh_query
 
@@ -1190,14 +1357,21 @@ class MetaService:
                     f"Unknown PoE2 class {class_name!r}; valid classes: "
                     f"{', '.join(self._classes_by_name)}"
                 )
-            return list(self._classes_by_name[resolved_cls].ascendancies)
+            ascs = list(self._classes_by_name[resolved_cls].ascendancies)
+            return [self._strip_blind_summary(a) for a in ascs] if blind else ascs
 
         out: list[AscendancySummary] = []
         for cls_summary in self._classes_by_name.values():
             out.extend(cls_summary.ascendancies)
-        return out
+        return [self._strip_blind_summary(a) for a in out] if blind else out
 
-    def inspect_ascendancy(self, name_or_class: str) -> AscendancyInspection:
+    def inspect_ascendancy(
+        self,
+        name_or_class: str,
+        *,
+        blind: bool = False,
+        diff_from: str | None = None,
+    ) -> AscendancyInspection:
         """Inspect a PoE2 Ascendancy (or all Ascendancies of a base Class) with full notables."""
         from poe2brain.knowledge.zh_aliases import translate_zh_query
 
@@ -1215,42 +1389,42 @@ class MetaService:
         if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
             raise LookupError(POE1_OR_UNRELEASED_TRAP_CLASSES[norm])
 
+        def _finalize(
+            matched_kind: Literal["ascendancy", "class"],
+            cls_name: str,
+            raw_details: list[AscendancyDetail],
+        ) -> AscendancyInspection:
+            details = (
+                [self._strip_blind_detail(d) for d in raw_details] if blind else list(raw_details)
+            )
+            if diff_from:
+                details = self._attach_patch_diff(details, diff_from)
+            return AscendancyInspection(
+                query=q_clean,
+                matched_kind=matched_kind,
+                class_name=cls_name,
+                primary=details[0] if matched_kind == "ascendancy" and details else None,
+                ascendancies=details,
+            )
+
         # 1. Exact or alias match on Ascendancy
         asc_match = self._norm_to_asc.get(norm)
         if asc_match is not None:
             detail = self._asc_details_by_name[asc_match]
-            return AscendancyInspection(
-                query=q_clean,
-                matched_kind="ascendancy",
-                class_name=detail.class_name,
-                primary=detail,
-                ascendancies=[detail],
-            )
+            return _finalize("ascendancy", detail.class_name, [detail])
 
         # 2. Exact match on Base Class
         cls_match = self._norm_to_class.get(norm)
         if cls_match is not None:
             cls_summary = self._classes_by_name[cls_match]
             details = [self._asc_details_by_name[a.name] for a in cls_summary.ascendancies]
-            return AscendancyInspection(
-                query=q_clean,
-                matched_kind="class",
-                class_name=cls_match,
-                primary=None,
-                ascendancies=details,
-            )
+            return _finalize("class", cls_match, details)
 
         # 3. Substring or fuzzy match across Ascendancies and Classes
         for k_norm, target_asc in self._norm_to_asc.items():
             if norm in k_norm or k_norm in norm:
                 detail = self._asc_details_by_name[target_asc]
-                return AscendancyInspection(
-                    query=q_clean,
-                    matched_kind="ascendancy",
-                    class_name=detail.class_name,
-                    primary=detail,
-                    ascendancies=[detail],
-                )
+                return _finalize("ascendancy", detail.class_name, [detail])
 
         candidates = list(self._norm_to_asc.keys()) + list(self._norm_to_class.keys())
         close = difflib.get_close_matches(norm, candidates, n=1, cutoff=0.72)
@@ -1258,25 +1432,13 @@ class MetaService:
             hit = close[0]
             if hit in self._norm_to_asc:
                 detail = self._asc_details_by_name[self._norm_to_asc[hit]]
-                return AscendancyInspection(
-                    query=q_clean,
-                    matched_kind="ascendancy",
-                    class_name=detail.class_name,
-                    primary=detail,
-                    ascendancies=[detail],
-                )
+                return _finalize("ascendancy", detail.class_name, [detail])
             cls_name = self._norm_to_class[hit]
             details = [
                 self._asc_details_by_name[a.name]
                 for a in self._classes_by_name[cls_name].ascendancies
             ]
-            return AscendancyInspection(
-                query=q_clean,
-                matched_kind="class",
-                class_name=cls_name,
-                primary=None,
-                ascendancies=details,
-            )
+            return _finalize("class", cls_name, details)
 
         raise LookupError(
             f"No PoE2 {POE2_PATCH} Ascendancy or Class matching {q_clean!r}. "

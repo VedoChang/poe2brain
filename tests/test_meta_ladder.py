@@ -495,3 +495,51 @@ def test_rejects_legacy_poe1_ladder_contamination(tmp_path: Path) -> None:
         assert rep.primary_mode.source == "poeninja_build_index"
         assert rep.primary_mode.ascendancy_shares[0].ascendancy_name == "Stormweaver"
         assert any("Rejected legacy PoE1 ladder" in n for n in rep.source_notes)
+
+
+def test_blind_mode_prereq_topology_and_patch_diff() -> None:
+    tree_dir = _require_pob2_tree_dir()
+    prev_dir = get_pob2_paths().src_dir / "TreeData" / "0_4"
+    with MetaService(tree_path=tree_dir) as svc:
+        # 1. Blind mode strips curated post-launch summaries & meta archetypes
+        blind_list = svc.list_ascendancies(blind=True)
+        assert len(blind_list) == 23
+        assert all(a.archetype_summary == "" for a in blind_list)
+
+        gemling = svc.inspect_ascendancy("Gemling Legionnaire", blind=True).primary
+        assert gemling is not None
+        assert gemling.archetype_summary == ""
+        assert gemling.meta_archetypes == []
+
+        # 2. Directed prerequisite topology & min_points
+        by_name = {n.name: n for n in gemling.notables}
+        assert by_name["Essence of Virtue"].prereq_notables == []
+        assert by_name["Essence of Virtue"].min_points == 2
+        assert by_name["Advanced Thaumaturgy"].prereq_notables == ["Essence of Virtue"]
+        assert by_name["Implanted Gems"].prereq_notables == ["Essence of Virtue"]
+        assert by_name["Implanted Gems"].min_points == 4
+
+        bm = svc.inspect_ascendancy("Blood Mage", blind=True).primary
+        assert bm is not None
+        bm_by = {n.name: n for n in bm.notables}
+        assert bm_by["Crimson Power"].prereq_notables == ["Sanguimancy", "Grasping Wounds"]
+
+        # 3. 0_4 -> 0_5 exact tree diff
+        if prev_dir.is_dir():
+            gem_diff = svc.inspect_ascendancy(
+                "Gemling Legionnaire", blind=True, diff_from="0_4"
+            ).primary
+            assert gem_diff is not None and gem_diff.patch_diff is not None
+            assert not gem_diff.patch_diff.is_new_in_patch
+            assert "Essence of Virtue" in gem_diff.patch_diff.added_notables
+            assert "Crystalline Potential" in gem_diff.patch_diff.removed_notables
+            assert any(
+                m.name == "Advanced Thaumaturgy" for m in gem_diff.patch_diff.modified_notables
+            )
+
+            ma_diff = svc.inspect_ascendancy(
+                "Martial Artist", blind=True, diff_from="0_4"
+            ).primary
+            assert ma_diff is not None and ma_diff.patch_diff is not None
+            assert ma_diff.patch_diff.is_new_in_patch is True
+            assert len(ma_diff.patch_diff.added_notables) >= 8
