@@ -543,3 +543,27 @@ def test_blind_mode_prereq_topology_and_patch_diff() -> None:
             assert ma_diff is not None and ma_diff.patch_diff is not None
             assert ma_diff.patch_diff.is_new_in_patch is True
             assert len(ma_diff.patch_diff.added_notables) >= 8
+
+        # 4. Granted ascendancy skill hydration from PoB2 Data/Skills/{other,minion}.lua
+        gem_gs = {g.name: g for g in gemling.granted_skill_details}
+        assert "Virtuous Barrier" in gem_gs
+        assert any(
+            "gem_barrier_red_grants_maximum_life" in s
+            for s in gem_gs["Virtuous Barrier"].constant_stats
+        )
+
+        varashta = svc.inspect_ascendancy("Disciple of Varashta", blind=True).primary
+        assert varashta is not None
+        v_gs = {g.name: g for g in varashta.granted_skill_details}
+        assert "Navira's Fracturing" in v_gs
+        assert v_gs["Navira's Fracturing"].base_effectiveness == pytest.approx(14.25)
+        assert v_gs["Kelari's Deception"].base_effectiveness == pytest.approx(5.01, abs=0.01)
+
+        ma = svc.inspect_ascendancy("Martial Artist", blind=True).primary
+        assert ma is not None
+        ma_gs = {g.name: g for g in ma.granted_skill_details}
+        assert ma_gs["Hollow Focus"].base_multiplier_l20 == pytest.approx(2.37)
+        assert any(
+            "bonus_illusions_when_consuming_power_charge=2" in s
+            for s in ma_gs["Hollow Form"].constant_stats
+        )

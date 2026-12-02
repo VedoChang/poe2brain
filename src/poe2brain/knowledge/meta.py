@@ -691,6 +691,17 @@ class AscendancyPatchDiff(Poe2Model):
     unchanged_count: int = 0
 
 
+class GrantedSkillDetail(Poe2Model):
+    name: str
+    skill_id: str
+    source: str
+    description: str = ""
+    base_effectiveness: float | None = None
+    base_multiplier_l20: float | None = None
+    cooldown: float | None = None
+    constant_stats: list[str] = Field(default_factory=list)
+
+
 class AscendancySmallPassive(Poe2Model):
     node_id: int
     name: str
@@ -719,6 +730,7 @@ class AscendancyDetail(AscendancySummary):
     meta_archetypes: list[str] = Field(default_factory=list)
     notables: list[AscendancyNotable] = Field(default_factory=list)
     small_passives: list[AscendancySmallPassive] = Field(default_factory=list)
+    granted_skill_details: list[GrantedSkillDetail] = Field(default_factory=list)
     patch_diff: AscendancyPatchDiff | None = None
 
 
@@ -1241,6 +1253,110 @@ class MetaService:
         self._norm_to_class = {_norm_key(k): k for k in classes_out}
         self._loaded_tree = True
 
+    _SKIP_CONST_STATS: frozenset[str] = frozenset(
+        {
+            "skill_desired_amount_override",
+            "skill_specific_stat_description_mode",
+            "channel_start_duration_as_%_of_attack_time",
+            "channel_end_duration_as_%_of_attack_time",
+            "channel_start_lock_cancelling_of_attack_time_%",
+        }
+    )
+
+    def _load_granted_skill_index(self) -> dict[str, GrantedSkillDetail]:
+        cached = getattr(self, "_granted_skill_index", None)
+        if cached is not None:
+            return cached
+        skills_dir = get_pob2_paths().src_dir / "Data" / "Skills"
+        out: dict[str, GrantedSkillDetail] = {}
+        if not skills_dir.is_dir():
+            self._granted_skill_index = out
+            return out
+
+        for fname in ("other.lua", "minion.lua"):
+            fpath = skills_dir / fname
+            if not fpath.is_file():
+                continue
+            txt = fpath.read_text(encoding="utf-8", errors="ignore")
+            starts = list(re.finditer(r'skills\["([^"]+)"\]\s*=\s*\{', txt))
+            for i, m in enumerate(starts):
+                sk_id = m.group(1)
+                end = starts[i + 1].start() if i + 1 < len(starts) else len(txt)
+                blk = txt[m.start() : end]
+                nm = re.search(r'\bname\s*=\s*"([^"]+)"', blk)
+                if not nm:
+                    continue
+                name = nm.group(1).strip()
+                if not name or name.startswith("Command:"):
+                    continue
+                key = name.lower()
+                if key in out:
+                    continue
+                dm = re.search(r'\bdescription\s*=\s*"([^"]+)"', blk)
+                desc = dm.group(1).strip() if dm else ""
+                effs = [
+                    round(float(x), 4)
+                    for x in re.findall(r"baseEffectiveness\s*=\s*([0-9.]+)", blk)
+                    if float(x) > 0
+                ]
+                l20_blocks = re.findall(r"\[20\]\s*=\s*\{([^\n]+)\}", blk)
+                mults = [
+                    round(float(mm.group(1)), 4)
+                    for l20 in l20_blocks
+                    for mm in [re.search(r"baseMultiplier\s*=\s*([0-9.]+)", l20)]
+                    if mm
+                ]
+                cd: float | None = None
+                for l20 in l20_blocks:
+                    cm = re.search(r"cooldown\s*=\s*([0-9.]+)", l20)
+                    if cm:
+                        cd = round(float(cm.group(1)), 4)
+                        break
+                if cd is None:
+                    cm = re.search(r"cooldown\s*=\s*([0-9.]+)", blk[:1200])
+                    if cm:
+                        cd = round(float(cm.group(1)), 4)
+                cstats: list[str] = []
+                for cs_blk in re.findall(r"constantStats\s*=\s*\{(.*?)\n\t\t\},", blk, re.S):
+                    for st_k, st_v in re.findall(r'\{\s*"([^"]+)"\s*,\s*([-0-9.]+)\s*\}', cs_blk):
+                        if st_k in self._SKIP_CONST_STATS:
+                            continue
+                        pair = f"{st_k}={st_v}"
+                        if pair not in cstats:
+                            cstats.append(pair)
+                out[key] = GrantedSkillDetail(
+                    name=name,
+                    skill_id=sk_id,
+                    source=fname,
+                    description=desc,
+                    base_effectiveness=max(effs) if effs else None,
+                    base_multiplier_l20=max(mults) if mults else None,
+                    cooldown=cd,
+                    constant_stats=cstats[:12],
+                )
+        self._granted_skill_index = out
+        return out
+
+    def _hydrate_granted_skills(self, detail: AscendancyDetail) -> AscendancyDetail:
+        idx = self._load_granted_skill_index()
+        if not idx:
+            return detail
+        cand_names: list[str] = list(detail.granted_skills)
+        for n in detail.notables:
+            if n.name not in cand_names and n.name.lower() in idx:
+                cand_names.append(n.name)
+            for opt in n.choice_options:
+                if opt.name not in cand_names and opt.name.lower() in idx:
+                    cand_names.append(opt.name)
+        hydrated: list[GrantedSkillDetail] = []
+        seen: set[str] = set()
+        for cname in cand_names:
+            hit = idx.get(cname.lower())
+            if hit is not None and hit.name.lower() not in seen:
+                seen.add(hit.name.lower())
+                hydrated.append(hit)
+        return detail.model_copy(update={"granted_skill_details": hydrated})
+
     @staticmethod
     def _strip_blind_summary(summary: AscendancySummary) -> AscendancySummary:
         return summary.model_copy(update={"archetype_summary": ""})
@@ -1394,9 +1510,12 @@ class MetaService:
             cls_name: str,
             raw_details: list[AscendancyDetail],
         ) -> AscendancyInspection:
-            details = (
-                [self._strip_blind_detail(d) for d in raw_details] if blind else list(raw_details)
-            )
+            details = [
+                self._hydrate_granted_skills(
+                    self._strip_blind_detail(d) if blind else d
+                )
+                for d in raw_details
+            ]
             if diff_from:
                 details = self._attach_patch_diff(details, diff_from)
             return AscendancyInspection(
