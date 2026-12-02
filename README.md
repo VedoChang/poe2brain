@@ -109,6 +109,10 @@ uv run poe2 ninja search --preset sleeper --limit 5
 # Dewatering audit + automatic top-5 bottleneck diagnosis + mobility & CI immunity
 uv run poe2 pob audit --slot main
 
+# Zero-install '10D Budget -> Top 3 Upgrades' interactive web studio & shareable HTML/PNG card
+uv run poe2 web --port 8765 --open
+uv run poe2 audit-card example:amazon --budget 10d --priority balanced --out my_10d_card.html
+
 # Exact PoB2 formula provenance, Tier I-III + Lineage support sweep, and Controlled Metamorphosis rings
 uv run poe2 pob calc-breakdown EnergyShield --slot main
 uv run poe2 pob supports --slot main --max-tier 2 --no-lineage
@@ -315,6 +319,8 @@ Every single MCP tool maps 1:1 to a `poe2 ... --json` CLI command over the exact
 <details>
 <summary><strong>Additional CLI Utility Subcommands & Developer Commands</strong></summary>
 
+- `poe2 web [--host 127.0.0.1] [--port 8765] [--live-trade/--offline] [--lang en|zh] [--open]` — Launch the bilingual dark-fantasy **10D Budget -> Top 3 Upgrades** web studio (`GET /` + `POST /api/audit`) with 1-click example builds and PNG/HTML card export.
+- `poe2 audit-card [<code_file_or_example>] [--budget 10d] [--priority balanced|dps|ehp] [--live-trade/--offline] [--out <card.html>] [--lang en|zh] --json` — Compute ranked Top 3 DPS/EHP-per-Divine upgrades and emit a self-contained bilingual Shareable HTML Upgrade Card.
 - `poe2 wiki runeforge "<query>" [--limit 12] --json` — Search Verisium Anvil base transforms and Kalguuran Remnant rune recipes directly.
 - `poe2 pob export [--format code|xml|ggg_json] [--out <path>] [--slot main] --json` — Export a persisted build slot to share code, XML, or official GGG `.build` JSON.
 - `poe2 pob equip --equip-slot "<slot>" [--item-text "<text>" | --file <path>] [--slot main] --json` — Persistently equip an item into a saved PoB2 slot.

@@ -23,6 +23,8 @@ TOP_LEVEL_COMMANDS = (
     "update",
     "uninstall",
     "translate",
+    "audit-card",
+    "web",
 )
 
 SUB_APPS = (
@@ -48,6 +50,7 @@ EXPECTED_SUBMODULES = (
     "poe2brain.cli.ninja_cmds",
     "poe2brain.cli.filter_cmds",
     "poe2brain.cli.translate_cmds",
+    "poe2brain.cli.web_cmds",
 )
 
 

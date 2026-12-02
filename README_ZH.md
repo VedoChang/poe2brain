@@ -231,8 +231,10 @@ uv run poe2 wiki gem "拉基亚塔的流光"
 uv run poe2 ninja search --preset sleeper --limit 5
 uv run poe2 ninja search --ascendancy "!Gemling Legionnaire,!Deadeye" --unique "!Temporalis"
 
-# 3. 去水审计（含瓶颈诊断）+ 词缀溯源 + 辅助宝石扫榜 + 可控蜕变选孔
+# 3. 去水审计（含瓶颈诊断）+ 10D 预算 Top 3 升级处方网页工坊 / 分享卡
 uv run poe2 pob audit --slot main
+uv run poe2 web --port 8765 --lang zh --open
+uv run poe2 audit-card example:amazon --budget 10d --lang zh --out my_10d_card.html
 uv run poe2 pob calc-breakdown EnergyShield --slot main
 uv run poe2 pob supports --slot main --max-tier 2 --no-lineage
 uv run poe2 pob radius-jewels --jewel "Controlled Metamorphosis" --slot main
