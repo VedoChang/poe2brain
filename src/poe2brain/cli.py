@@ -2410,6 +2410,66 @@ def pob_slots_cmd(
     _run_cli(json_output, _compute, _render)
 
 
+@pob_app.command("day0-probe")
+def pob_day0_probe_cmd(
+    ascendancies: Annotated[
+        list[str] | None,
+        typer.Argument(help="Ascendancy name(s) to probe (omit to probe all live ascendancies)."),
+    ] = None,
+    template: Annotated[
+        str,
+        typer.Option(
+            "--template",
+            help="Geared L90 template: auto, caster_es_crit, attack_eva_crit, melee_armour_block.",
+        ),
+    ] = "auto",
+    json_output: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Run version-agnostic geared L90 headless PoB2 Day-0 probes across ascendancies."""
+
+    def _compute() -> dict[str, Any]:
+        from typing import Literal, cast
+
+        from poe2brain.pob.day0_probe import TemplateKind, run_day0_probe_suite
+
+        valid = {"auto", "caster_es_crit", "attack_eva_crit", "melee_armour_block"}
+        if template not in valid:
+            raise ValueError(
+                f"Unsupported --template {template!r} (expected one of {sorted(valid)})"
+            )
+        tpl = cast(TemplateKind | Literal["auto"], template)
+        report = run_day0_probe_suite(ascendancies or None, template_override=tpl)
+        return report.model_dump(mode="json")
+
+    def _render(data: dict[str, Any]) -> None:
+        table = Table(title=f"Day-0 Geared L90 PoB2 Probes (tree {data.get('tree_version', '')})")
+        table.add_column("Ascendancy", style="cyan")
+        table.add_column("Template / Skill")
+        table.add_column("Best 8pt DPS", justify="right", style="green")
+        table.add_column("Best 8pt EHP", justify="right", style="yellow")
+        table.add_column("Unmodeled Engine Tags")
+        for p in data.get("probes") or []:
+            bd = p.get("best_8pt_dps") or {}
+            be = p.get("best_8pt_ehp") or {}
+            unmod = sorted(
+                {
+                    t
+                    for nd in (p.get("notable_deltas") or [])
+                    for t in (nd.get("unmodeled_tags") or [])
+                }
+            )
+            table.add_row(
+                str(p.get("ascendancy_name", "")),
+                f"{p.get('template', '')} / {p.get('skill_name', '')}",
+                f"{bd.get('dps_mult', 1.0):.3f}x ({bd.get('points_spent', 0)}p)",
+                f"{be.get('ehp_mult', 1.0):.3f}x ({be.get('points_spent', 0)}p)",
+                ", ".join(unmod) or "-",
+            )
+        console.print(table)
+
+    _run_cli(json_output, _compute, _render)
+
+
 # ---------------------------------------------------------------------------
 # Pillar 3a: Economy (`poe2 econ ...`)
 # ---------------------------------------------------------------------------
