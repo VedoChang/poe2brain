@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+from rich.table import Table
+
+from poe2brain.cli.common import JsonOpt, _read_item_input, _run_cli, console
+from poe2brain.config import DEFAULT_LEAGUE
+from poe2brain.mcp_server import (
+    execute_craft_odds,
+    execute_craft_plan,
+    execute_scan_craft_profit,
+)
+
+craft_app = typer.Typer(
+    help="Pillar 4: Exact PoE2 0.5.5 mod-pool odds and expected-cost crafting planner.",
+    no_args_is_help=True,
+)
+
+
+@craft_app.command("odds")
+def craft_odds_cmd(
+    base: Annotated[
+        str,
+        typer.Option(
+            "--base",
+            help="PoE2 base item name or class slug (e.g. 'Attuned Wand', 'Hexer\\'s Robe').",
+        ),
+    ],
+    ilvl: Annotated[int, typer.Option("--ilvl", help="Item level.")] = 82,
+    lever: Annotated[
+        str | None, typer.Option("--lever", help="Crafting orb, essence, alloy, or bone name.")
+    ] = None,
+    target: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--target", help="Target modifier text, family, or 'T1 Spell Damage' (repeatable)."
+        ),
+    ] = None,
+    omen: Annotated[
+        list[str] | None,
+        typer.Option("--omen", help="Active Ritual/Abyssal Omen modifier (repeatable)."),
+    ] = None,
+    item_text: Annotated[
+        str | None, typer.Option("--item-text", help="Optional starting item Ctrl+C text.")
+    ] = None,
+    file_path: Annotated[
+        Path | None, typer.Option("--file", help="Optional starting item Ctrl+C file.")
+    ] = None,
+    protect_existing: Annotated[
+        bool,
+        typer.Option(
+            "--protect-existing/--no-protect-existing",
+            help="Auto-protect existing high-tier mods on --item-text against collateral bricks.",
+        ),
+    ] = True,
+    league: Annotated[
+        str, typer.Option("--league", help="PoE2 league for live currency quotes.")
+    ] = DEFAULT_LEAGUE,
+    offline_prices: Annotated[
+        bool,
+        typer.Option("--offline-prices", help="Use reference Patch 0.5.5 prices without network."),
+    ] = False,
+    json_output: JsonOpt = False,
+) -> None:
+    """Compute exact PoE2 0.5.5 conditional mod-pool hit odds and expected step cost."""
+
+    def _compute() -> dict[str, Any]:
+        raw_item = _read_item_input(file_path=file_path, text=item_text, allow_empty=True)
+        return execute_craft_odds(
+            base=base,
+            ilvl=ilvl,
+            lever=lever,
+            target=target,
+            omen=omen,
+            item_text=raw_item,
+            protect_existing_targets=protect_existing,
+            league=league,
+            offline_prices=offline_prices,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        console.print(
+            f"[bold cyan]Crafting Odds — {data['base_type']} "
+            f"(ilvl {data['ilvl']}, {data['assumed_rarity']})[/bold cyan] "
+            f"[dim]({data['price_source']})[/dim]"
+        )
+        table = Table()
+        table.add_column("Action", style="bold")
+        table.add_column("Hit %", justify="right")
+        table.add_column("Step (Ex)", justify="right")
+        table.add_column("E[Cost] (Ex)", justify="right")
+        table.add_column("Weights (Hit/Pool)", justify="right")
+        table.add_column("Notes")
+        for ev in data.get("evaluations", [])[:10]:
+            ec = (
+                f"{ev['expected_cost_to_hit_exalted']:,.1f}"
+                if ev.get("expected_cost_to_hit_exalted") is not None
+                else "-"
+            )
+            sc = (
+                f"{ev['step_cost_exalted']:,.2f}"
+                if ev.get("step_cost_exalted") is not None
+                else "-"
+            )
+            table.add_row(
+                ev["action_label"],
+                f"{ev['hit_probability'] * 100:.2f}%",
+                sc,
+                ec,
+                f"{ev['target_weight']}/{ev['eligible_pool_weight']}",
+                str(ev.get("notes") or ""),
+            )
+        console.print(table)
+
+    _run_cli(json_output, _compute, _render)
+
+
+@craft_app.command("plan")
+def craft_plan_cmd(
+    base: Annotated[str, typer.Option("--base", help="PoE2 base item name or class slug.")],
+    target: Annotated[
+        list[str],
+        typer.Option("--target", help="Target modifier text, family, or 'T1 ...' (repeatable)."),
+    ],
+    ilvl: Annotated[int, typer.Option("--ilvl", help="Item level.")] = 82,
+    buy_exalted: Annotated[
+        float | None,
+        typer.Option(
+            "--buy-exalted", help="Market buy price in Exalted for buy-vs-craft comparison."
+        ),
+    ] = None,
+    base_cost_exalted: Annotated[
+        float,
+        typer.Option(
+            "--base-cost-exalted", help="Cost of each clean/fractured starting base in Exalted."
+        ),
+    ] = 0.0,
+    sims: Annotated[
+        int,
+        typer.Option("--sims", help="Monte Carlo trial count for p50/p80/p95 cost percentiles."),
+    ] = 3000,
+    item_text: Annotated[
+        str | None, typer.Option("--item-text", help="Optional starting item Ctrl+C text.")
+    ] = None,
+    file_path: Annotated[
+        Path | None, typer.Option("--file", help="Optional starting item Ctrl+C file.")
+    ] = None,
+    league: Annotated[
+        str, typer.Option("--league", help="PoE2 league for live currency quotes.")
+    ] = DEFAULT_LEAGUE,
+    offline_prices: Annotated[
+        bool,
+        typer.Option("--offline-prices", help="Use reference Patch 0.5.5 prices without network."),
+    ] = False,
+    json_output: JsonOpt = False,
+) -> None:
+    """Solve optimal PoE2 0.5.5 crafting policy, Monte Carlo percentiles, and buy-vs-craft."""
+
+    def _compute() -> dict[str, Any]:
+        raw_item = _read_item_input(file_path=file_path, text=item_text, allow_empty=True)
+        return execute_craft_plan(
+            base=base,
+            ilvl=ilvl,
+            target=target,
+            buy_exalted=buy_exalted,
+            sims=sims,
+            base_cost_exalted=base_cost_exalted,
+            item_text=raw_item,
+            league=league,
+            offline_prices=offline_prices,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        div_s = (
+            f" (~{data['expected_cost_divine']:.2f} Div)"
+            if data.get("expected_cost_divine") is not None
+            else ""
+        )
+        console.print(
+            f"[bold cyan]Crafting Plan — {data['base_type']} "
+            f"(ilvl {data['item_level']})[/bold cyan] "
+            f"[dim]({data.get('price_source')})[/dim]"
+        )
+        console.print(f"  Targets       : {', '.join(data['target_descriptions'])}")
+        console.print(
+            f"  Expected Cost : "
+            f"[bold green]{data['expected_cost_exalted']:,.1f} Ex[/bold green]{div_s} "
+            f"(p50={data['p50_cost_exalted']:,.1f} Ex | "
+            f"p80={data['p80_cost_exalted']:,.1f} Ex | "
+            f"p95={data['p95_cost_exalted']:,.1f} Ex)"
+        )
+        for st in data.get("policy_steps", []):
+            prob_pct = st["transition_probability"] * 100
+            console.print(
+                f"  Step {st['step_index']}: When [{st['when_state']}] -> "
+                f"[bold]{st['recommended_action']}[/bold] "
+                f"(cost={st['step_cost_exalted']:.2f} Ex, p={prob_pct:.2f}%)"
+            )
+        tvc = data.get("trade_vs_craft")
+        if tvc:
+            rec_up = tvc["recommendation"].upper()
+            console.print(f"  [bold yellow]Verdict ({rec_up}):[/bold yellow] {tvc['rationale']}")
+
+    _run_cli(json_output, _compute, _render)
+
+
+@craft_app.command("profit")
+def craft_profit_cmd(
+    budget: Annotated[
+        str,
+        typer.Option("--budget", help="Budget tier filter: all, low (<5d), mid (5-40d), or high."),
+    ] = "all",
+    max_divine: Annotated[
+        float | None,
+        typer.Option("--max-divine", help="Optional maximum expected craft cost in Divines."),
+    ] = None,
+    live_trade: Annotated[
+        bool,
+        typer.Option(
+            "--live-trade/--no-live-trade",
+            help="Query live trade2 Instant Buyout (securable) exit & base quotes.",
+        ),
+    ] = True,
+    offline_prices: Annotated[
+        bool,
+        typer.Option("--offline-prices", help="Use offline Patch 0.5.5 reference quotes."),
+    ] = False,
+    max_trade_queries: Annotated[
+        int, typer.Option("--max-trade-queries", help="Max paced live trade2 queries per scan.")
+    ] = 8,
+    sims: Annotated[
+        int, typer.Option("--sims", help="Monte Carlo trial count for p50/p80/p95 drawdowns.")
+    ] = 3000,
+    league: Annotated[str, typer.Option("--league", help="PoE2 league name.")] = DEFAULT_LEAGUE,
+    json_output: JsonOpt = False,
+) -> None:
+    """Scan & rank profitable PoE2 0.5.5 crafts with live input costs, exit prices, and recipes."""
+
+    def _compute() -> dict[str, Any]:
+        return execute_scan_craft_profit(
+            budget=budget,
+            max_budget_divine=max_divine,
+            live_trade=live_trade,
+            offline_prices=offline_prices,
+            max_trade_queries=max_trade_queries,
+            sims=sims,
+            league=league,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        table = Table(
+            title=(
+                f"Profitable Crafts — {data['league']} "
+                f"(1 Div = {data['divine_rate_ex']:.1f} Ex | "
+                f"profitable={data['profitable_count']}/{data['total_recipes_evaluated']})"
+            )
+        )
+        table.add_column("#", justify="right", style="dim")
+        table.add_column("Tier", style="cyan")
+        table.add_column("Craft", style="bold")
+        table.add_column("Cost (Div)", justify="right")
+        table.add_column("Exit (Div)", justify="right")
+        table.add_column("Net (Div)", justify="right", style="green")
+        table.add_column("ROI %", justify="right")
+        table.add_column("Comp")
+        for ev in data.get("evaluations", []):
+            table.add_row(
+                str(ev["rank"]),
+                str(ev["budget_tier"]),
+                str(ev["name"])[:54],
+                f"{ev['expected_cost_divine']:.2f}",
+                f"{ev['exit_price_divine']:.2f}",
+                f"{ev['profit_divine']:+.2f}",
+                f"{ev['expected_roi_pct']:+.1f}%",
+                str(ev.get("competition_level") or "-"),
+            )
+        console.print(table)
+
+    _run_cli(json_output, _compute, _render)
