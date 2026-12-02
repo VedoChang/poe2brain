@@ -39,6 +39,7 @@ from poe2brain.cli.setup_cmds import (
     version_cmd,
 )
 from poe2brain.cli.trade_cmds import econ_app, trade_app
+from poe2brain.cli.translate_cmds import register_translate_command
 from poe2brain.cli.wiki_cmds import wiki_app
 from poe2brain.mcp_server import collect_engine_status, run_with_service_cleanup
 
@@ -60,6 +61,7 @@ app.add_typer(sync_app, name="sync")
 app.add_typer(bootstrap_app, name="bootstrap")
 
 register_setup_commands(app)
+register_translate_command(app)
 
 
 def main() -> None:

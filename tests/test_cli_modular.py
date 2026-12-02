@@ -22,6 +22,7 @@ TOP_LEVEL_COMMANDS = (
     "setup-mcp",
     "update",
     "uninstall",
+    "translate",
 )
 
 SUB_APPS = (
@@ -46,6 +47,7 @@ EXPECTED_SUBMODULES = (
     "poe2brain.cli.craft_cmds",
     "poe2brain.cli.ninja_cmds",
     "poe2brain.cli.filter_cmds",
+    "poe2brain.cli.translate_cmds",
 )
 
 
@@ -103,3 +105,39 @@ def test_cli_module_invocation_version_json() -> None:
     payload = json.loads(proc.stdout)
     assert "version" in payload
     assert "patch" in payload
+
+
+def test_cli_translate_entity_and_srt(tmp_path) -> None:
+    runner = CliRunner()
+    res = runner.invoke(app, ["translate", "鹰隼雕像", "--to", "en,zh-TW", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["mode"] == "entity"
+    assert data["translations"]["en"] == "Hawk Idol"
+    assert data["translations"]["zh-TW"]
+
+    srt = tmp_path / "sample.srt"
+    srt.write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\n流放之路2用神圣石买鹰隼雕像\n",
+        encoding="utf-8",
+    )
+    out_srt = tmp_path / "out.srt"
+    res2 = runner.invoke(
+        app,
+        [
+            "translate",
+            "--file",
+            str(srt),
+            "--from",
+            "zh-CN",
+            "--to",
+            "zh-TW",
+            "--output",
+            str(out_srt),
+            "--json",
+        ],
+    )
+    assert res2.exit_code == 0, res2.output
+    written = out_srt.read_text(encoding="utf-8")
+    assert "00:00:01,000 --> 00:00:03,000" in written
+    assert "流亡黯道" in written or "神聖石" in written

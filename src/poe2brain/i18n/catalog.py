@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 from poe2brain.i18n.slang import JEWEL_BASE_ZH_TO_EN, MAINLAND_UNIQUE_NAMES
-from poe2brain.knowledge.db import GamedataDB
 
 _CATEGORY_PRIORITY: tuple[str, ...] = (
     "ascendancy",
@@ -118,6 +117,8 @@ def load_locale_catalog(db_path: Path | None = None) -> LocaleCatalog:
     quests: list[dict[str, Any]] = []
 
     entity_variants: dict[tuple[str, str, str], list[str]] = {}
+
+    from poe2brain.knowledge.db import GamedataDB
 
     with GamedataDB(db_path=db_path) as db:
         for row in db.query_all("SELECT category, en_name, zh_name FROM zh_build_names"):

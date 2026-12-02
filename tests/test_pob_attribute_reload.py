@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
+import shutil
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -15,19 +16,20 @@ def test_named_slots_keep_independent_attribute_choices_after_reload(tmp_path: P
         '<AttributeOverride strNodes="" dexNodes="1140" intNodes=""/>'
         "</Overrides></Spec></Tree></PathOfBuilding2>"
     )
+    shutil.copytree(BRIDGE_LUA_PATH.parent / "modules", tmp_path / "modules")
     probe = tmp_path / "attribute_template.lua"
     probe.write_text(
         BRIDGE_LUA_PATH.read_text(encoding="utf-8").replace(
-            "local methods = {}",
-            """local methods = {}
-methods.attribute_template_keys = function()
+            "ctx.runRpcLoop()",
+            """ctx.methods.attribute_template_keys = function()
     local keys = {}
-    for key in pairs(build.spec.tree.nodes[1140].modList) do
+    for key in pairs(ctx.build.spec.tree.nodes[1140].modList) do
         keys[#keys + 1] = tostring(key)
     end
     table.sort(keys)
     return { keys = keys }
-end""",
+end
+ctx.runRpcLoop()""",
             1,
         ),
         encoding="utf-8",
