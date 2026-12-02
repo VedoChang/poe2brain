@@ -377,8 +377,10 @@ def format_mod_line_display(mod: ParsedMod) -> str:
 def deduplicate_listings_by_account(
     listings: Sequence[TradeListing],
 ) -> tuple[list[TradeListing], dict[str, int]]:
-    """Collapse multiple listings by the same `account_name`, keeping each account's lowest
-    priced listing (preferring Instant Buyout `securable` on ties).
+    """Collapse multiple listings by the same `account_name` within each sale channel
+    (Instant Buyout `securable` vs In-Person `whisper`), keeping each account's lowest
+    priced listing per channel so a cheap whisper listing cannot hide a seller's
+    securable instant-buyout listing.
 
     Returns `(deduplicated_sorted_listings, duplicate_extra_counts_by_display_account)`.
     """
@@ -387,19 +389,23 @@ def deduplicate_listings_by_account(
         key=lambda item: (item.price_exalted, 0 if item.is_instant_buyout else 1),
     )
     kept: list[TradeListing] = []
-    seen_accounts: dict[str, str] = {}
-    counts: Counter[str] = Counter()
+    seen_channel_accounts: set[tuple[str, bool]] = set()
+    display_names: dict[str, str] = {}
+    extra_counts: Counter[str] = Counter()
 
     for listing in ordered:
         raw_acct = listing.account_name.strip() or f"anon:{listing.listing_id}"
         norm_acct = raw_acct.lower()
-        counts[norm_acct] += 1
-        if norm_acct not in seen_accounts:
-            seen_accounts[norm_acct] = raw_acct
+        channel_key = (norm_acct, listing.is_instant_buyout)
+        display_names.setdefault(norm_acct, raw_acct)
+        if channel_key not in seen_channel_accounts:
+            seen_channel_accounts.add(channel_key)
             kept.append(listing)
+        else:
+            extra_counts[norm_acct] += 1
 
     extra_by_account: dict[str, int] = {
-        seen_accounts[norm_acct]: total - 1 for norm_acct, total in counts.items() if total > 1
+        display_names[norm_acct]: extra for norm_acct, extra in extra_counts.items() if extra > 0
     }
     return kept, extra_by_account
 

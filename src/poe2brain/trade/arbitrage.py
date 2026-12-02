@@ -379,6 +379,7 @@ class ArbitrageScanner:
             ob_quotes, ob_opps, ob_traps = self.scan_live_order_books_and_triangles(
                 league=league,
                 pairs=exchange_pairs,
+                min_volume_divine=min_volume_divine,
                 snap=snap,
             )
             order_books.extend(ob_quotes)
@@ -441,6 +442,7 @@ class ArbitrageScanner:
             for opp in opportunities
             if opp.roi_pct >= min_roi_pct
             and opp.gross_profit_exalted > 0
+            and (min_volume_divine <= 0 or opp.min_leg_volume_divine >= min_volume_divine)
             and (include_encounter_gated or opp.executable_in_hideout)
             and (max_cost_ex is None or opp.input_cost_exalted <= max_cost_ex + 1e-6)
             and (max_gold_per_cycle is None or opp.gold_per_cycle_est <= max_gold_per_cycle)
@@ -520,6 +522,7 @@ class ArbitrageScanner:
         *,
         pairs: Sequence[tuple[str, str]] = DEFAULT_EXCHANGE_TRIANGLE_PAIRS,
         min_stock: int = 2,
+        min_volume_divine: float = 0.0,
         snap: _LeagueSnapshot | None = None,
     ) -> tuple[list[OrderBookQuote], list[ArbitrageOpportunity], list[ArbitrageTrapWarning]]:
         resolved_snap = snap or self.economy._ensure_snapshot(league)
@@ -637,7 +640,17 @@ class ArbitrageScanner:
                         quote_c, best_ask, quote_unit_ex
                     ) + estimate_leg_gold(base_c, 1.0, base_unit_ex)
                     units = int(math.ceil(best_ask)) + 1
-                    if _positive_rate(cost_ex) and _positive_rate(prof_ex):
+                    min_liq_div = (
+                        min(bid_stock * quote_unit_ex, ask_stock * base_unit_ex) / div_ex
+                    )
+                    if (
+                        _positive_rate(cost_ex)
+                        and _positive_rate(prof_ex)
+                        and (
+                            min_volume_divine <= 0
+                            or _meets_volume_floor(min_volume_divine, min_liq_div)
+                        )
+                    ):
                         opportunities.append(
                             ArbitrageOpportunity(
                                 id=f"book_cross:{base_c}_{quote_c}",
@@ -660,11 +673,7 @@ class ArbitrageScanner:
                                 profit_ex_per_10k_gold=compute_profit_per_10k_gold(
                                     prof_ex, gold_est
                                 ),
-                                min_leg_volume_divine=round(
-                                    min(bid_stock * quote_unit_ex, ask_stock * base_unit_ex)
-                                    / div_ex,
-                                    2,
-                                ),
+                                min_leg_volume_divine=round(min_liq_div, 2),
                                 primary_denomination=base_c,
                                 steps=[
                                     (
@@ -689,7 +698,15 @@ class ArbitrageScanner:
                 out_ex = base_unit_ex
                 prof_ex = out_ex - cost_ex
                 gold_est = estimate_leg_gold(base_c, 1.0, base_unit_ex)
-                if _positive_rate(cost_ex) and prof_ex > 1.0:
+                min_liq_div = (ask_stock * base_unit_ex) / div_ex
+                if (
+                    _positive_rate(cost_ex)
+                    and prof_ex > 1.0
+                    and (
+                        min_volume_divine <= 0
+                        or _meets_volume_floor(min_volume_divine, min_liq_div)
+                    )
+                ):
                     opportunities.append(
                         ArbitrageOpportunity(
                             id=f"stash_to_alva:{base_c}_{quote_c}",
@@ -709,7 +726,7 @@ class ArbitrageScanner:
                             units_traded_per_cycle=int(math.ceil(best_ask)) + 1,
                             gold_per_cycle_est=gold_est,
                             profit_ex_per_10k_gold=compute_profit_per_10k_gold(prof_ex, gold_est),
-                            min_leg_volume_divine=round((ask_stock * base_unit_ex) / div_ex, 2),
+                            min_leg_volume_divine=round(min_liq_div, 2),
                             primary_denomination=quote_c,
                             steps=[
                                 (
@@ -783,6 +800,10 @@ class ArbitrageScanner:
                         (leg2[1] * c_unit_ex) / div_ex,
                         (leg3[1] * a_unit_ex) / div_ex,
                     )
+                    if min_volume_divine > 0 and not _meets_volume_floor(
+                        min_volume_divine, min_liq_div
+                    ):
+                        continue
                     opportunities.append(
                         ArbitrageOpportunity(
                             id=f"triangle:{a}_{b}_{c}",

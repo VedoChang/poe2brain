@@ -293,7 +293,6 @@ class GGGRateLimiter:
         self._sleep_async = sleep_async
         self._buckets: dict[str, _BucketState] = {}
         self._sync_lock = threading.Lock()
-        self._async_locks: dict[str, asyncio.Lock] = {}
 
     def _bucket(self, name: str) -> _BucketState:
         state = self._buckets.get(name)
@@ -315,20 +314,33 @@ class GGGRateLimiter:
             self._prune(state, ts)
             state.timestamps.append(ts)
 
+    def _pending_delay_locked(self, state: _BucketState, ts: float) -> float:
+        self._prune(state, ts)
+        delay = max(0.0, state.blocked_until - ts)
+        for win in state.windows:
+            if win.max_hits <= 0:
+                continue
+            in_win = [t for t in state.timestamps if ts - t < win.window_seconds]
+            if len(in_win) >= win.max_hits:
+                oldest_relevant = in_win[-win.max_hits]
+                reset_in = (oldest_relevant + win.window_seconds - ts) + self.safety_buffer
+                delay = max(delay, max(0.0, reset_in))
+        return delay
+
     def pending_delay(self, bucket: str, now: float | None = None) -> float:
         ts = self._clock() if now is None else now
         with self._sync_lock:
             state = self._bucket(bucket)
-            self._prune(state, ts)
-            delay = max(0.0, state.blocked_until - ts)
-            for win in state.windows:
-                if win.max_hits <= 0:
-                    continue
-                in_win = [t for t in state.timestamps if ts - t < win.window_seconds]
-                if len(in_win) >= win.max_hits:
-                    oldest_relevant = in_win[-win.max_hits]
-                    reset_in = (oldest_relevant + win.window_seconds - ts) + self.safety_buffer
-                    delay = max(delay, max(0.0, reset_in))
+            return self._pending_delay_locked(state, ts)
+
+    def _try_acquire(self, bucket: str, now: float | None = None) -> float:
+        ts = self._clock() if now is None else now
+        with self._sync_lock:
+            state = self._bucket(bucket)
+            delay = self._pending_delay_locked(state, ts)
+            if delay <= 0:
+                state.timestamps.append(ts)
+                return 0.0
             return delay
 
     def update_from_headers(
@@ -376,26 +388,22 @@ class GGGRateLimiter:
     def acquire_sync(self, bucket: str) -> float:
         total_slept = 0.0
         while True:
-            wait_s = self.pending_delay(bucket)
+            wait_s = self._try_acquire(bucket)
             if wait_s <= 0:
-                self.record_request(bucket)
                 return total_slept
             _LOG.warning("GGG rate limit for %s. Waiting %.1f seconds.", bucket, wait_s)
             self._sleep_sync(wait_s)
             total_slept += wait_s
 
     async def acquire_async(self, bucket: str) -> float:
-        lock = self._async_locks.setdefault(bucket, asyncio.Lock())
         total_slept = 0.0
-        async with lock:
-            while True:
-                wait_s = self.pending_delay(bucket)
-                if wait_s <= 0:
-                    self.record_request(bucket)
-                    return total_slept
-                _LOG.warning("GGG rate limit for %s. Waiting %.1f seconds.", bucket, wait_s)
-                await self._sleep_async(wait_s)
-                total_slept += wait_s
+        while True:
+            wait_s = self._try_acquire(bucket)
+            if wait_s <= 0:
+                return total_slept
+            _LOG.warning("GGG rate limit for %s. Waiting %.1f seconds.", bucket, wait_s)
+            await self._sleep_async(wait_s)
+            total_slept += wait_s
 
     def snapshot(self, bucket: str) -> list[RateLimitWindow]:
         with self._sync_lock:

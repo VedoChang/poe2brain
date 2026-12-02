@@ -39,11 +39,13 @@ def _configure_lua_api(dll: ctypes.CDLL) -> None:
     dll.lua_setfield.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     dll.lua_setfield.restype = None
 
-    dll.luaL_loadfile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-    dll.luaL_loadfile.restype = ctypes.c_int
-
-    dll.luaL_loadstring.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-    dll.luaL_loadstring.restype = ctypes.c_int
+    dll.luaL_loadbuffer.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.c_char_p,
+    ]
+    dll.luaL_loadbuffer.restype = ctypes.c_int
 
     dll.lua_pcall.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
     dll.lua_pcall.restype = ctypes.c_int
@@ -54,6 +56,16 @@ def _configure_lua_api(dll: ctypes.CDLL) -> None:
         ctypes.POINTER(ctypes.c_size_t),
     ]
     dll.lua_tolstring.restype = ctypes.c_char_p
+
+
+def _prepare_lua_file_bytes(raw: bytes) -> bytes:
+    """Strip UTF-8 BOM and leading shebang line to match luaL_loadfile semantics."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    if raw.startswith(b"#"):
+        nl = raw.find(b"\n")
+        raw = raw[nl:] if nl != -1 else b""
+    return raw
 
 
 def _resolve_runtime_dir() -> Path:
@@ -114,9 +126,17 @@ def run_lua(argv: list[str]) -> int:
         dll.lua_setfield(state, -10002, b"arg")
 
         if eval_mode:
-            rc = dll.luaL_loadstring(state, code_bytes)
+            rc = dll.luaL_loadbuffer(state, code_bytes, len(code_bytes), b"=(command line)")
         else:
-            rc = dll.luaL_loadfile(state, str(script_path).encode("utf-8"))
+            try:
+                raw_source = script_path.read_bytes()
+            except OSError as exc:
+                sys.stderr.write(f"[win_luajit] Failed to read {script_path}: {exc}\n")
+                sys.stderr.flush()
+                return 1
+            source_bytes = _prepare_lua_file_bytes(raw_source)
+            chunk_name = f"@{script_path}".encode()
+            rc = dll.luaL_loadbuffer(state, source_bytes, len(source_bytes), chunk_name)
 
         if rc == 0:
             rc = dll.lua_pcall(state, 0, 0, 0)

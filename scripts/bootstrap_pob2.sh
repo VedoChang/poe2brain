@@ -22,7 +22,7 @@ if [ "${1:-}" = "--force" ]; then
 fi
 
 CACHE_ROOT="${POE2BRAIN_CACHE_DIR:-$HOME/.cache/poe2brain}"
-POB2_DIR="${CACHE_ROOT}/pob2"
+POB2_DIR="${POE2BRAIN_POB2_DIR:-${CACHE_ROOT}/pob2}"
 BIN_DIR="${POB2_DIR}/bin"
 REPO_DIR="${POB2_DIR}/PathOfBuilding-PoE2"
 
@@ -118,32 +118,63 @@ fi
 smoke_test_runtime
 
 # 2. Provision PathOfBuildingCommunity/PathOfBuilding-PoE2 (MIT)
-if [ "${FORCE}" -eq 1 ] && [ -d "${REPO_DIR}" ]; then
-  rm -rf "${REPO_DIR}"
-fi
+swap_repo_dir() {
+  local staged="$1"
+  local backup=""
+  if [ -e "${REPO_DIR}" ] || [ -L "${REPO_DIR}" ]; then
+    backup="$(mktemp -d "${POB2_DIR}/.PathOfBuilding-PoE2.bak.XXXXXX")"
+    mv "${REPO_DIR}" "${backup}/repo"
+  fi
+  if mv "${staged}" "${REPO_DIR}"; then
+    if [ -n "${backup}" ]; then
+      rm -rf "${backup}"
+    fi
+  else
+    if [ -n "${backup}" ] && [ -e "${backup}/repo" ]; then
+      mv "${backup}/repo" "${REPO_DIR}" || true
+      rm -rf "${backup}" || true
+    fi
+    return 1
+  fi
+}
 
 EXISTING_COMMIT="$(git -C "${REPO_DIR}" rev-parse HEAD 2>/dev/null || true)"
-if [ -f "${REPO_DIR}/src/HeadlessWrapper.lua" ] && [ "${EXISTING_COMMIT}" = "${POB2_PINNED_COMMIT}" ]; then
+if [ "${FORCE}" -eq 0 ] && [ -f "${REPO_DIR}/src/HeadlessWrapper.lua" ] && [ "${EXISTING_COMMIT}" = "${POB2_PINNED_COMMIT}" ]; then
   echo "[bootstrap_pob2] Existing PathOfBuilding-PoE2 checkout verified at ${REPO_DIR} (${EXISTING_COMMIT:0:10})"
-elif [ -d "${REPO_DIR}/.git" ] \
+elif [ "${FORCE}" -eq 0 ] && [ -d "${REPO_DIR}/.git" ] \
   && git -C "${REPO_DIR}" fetch --depth 1 origin "${POB2_PINNED_COMMIT}" 2>/dev/null \
-  && git -C "${REPO_DIR}" checkout -f --detach "${POB2_PINNED_COMMIT}" 2>/dev/null; then
+  && git -C "${REPO_DIR}" checkout -f --detach FETCH_HEAD 2>/dev/null; then
   echo "[bootstrap_pob2] Updated PathOfBuilding-PoE2 checkout to ${POB2_PINNED_COMMIT:0:10}"
-elif [ -d "${SEED_REPO_DIR}/.git" ] && [ -f "${SEED_REPO_DIR}/src/HeadlessWrapper.lua" ]; then
-  echo "[bootstrap_pob2] Seeding PathOfBuilding-PoE2 checkout from ${SEED_REPO_DIR}"
-  rm -rf "${REPO_DIR}"
-  if cp -cR "${SEED_REPO_DIR}" "${REPO_DIR}" 2>/dev/null; then
-    :
-  else
-    cp -a "${SEED_REPO_DIR}" "${REPO_DIR}"
-  fi
-  git -C "${REPO_DIR}" remote set-url origin "${POB2_UPSTREAM_URL}"
 else
-  echo "[bootstrap_pob2] Cloning PathOfBuilding-PoE2 (${POB2_PINNED_COMMIT:0:10}) from ${POB2_UPSTREAM_URL}"
-  rm -rf "${REPO_DIR}"
-  git clone --depth 1 --branch dev "${POB2_UPSTREAM_URL}" "${REPO_DIR}"
-  git -C "${REPO_DIR}" fetch --depth 1 origin "${POB2_PINNED_COMMIT}" 2>/dev/null || true
-  git -C "${REPO_DIR}" checkout --detach "${POB2_PINNED_COMMIT}" 2>/dev/null || true
+  STAGE_PARENT="$(mktemp -d "${POB2_DIR}/.PathOfBuilding-PoE2.stage.XXXXXX")"
+  STAGE_REPO="${STAGE_PARENT}/PathOfBuilding-PoE2"
+  cleanup_bootstrap_tmp() { rm -rf "${STAGE_PARENT}" "${WORKDIR:-}"; }
+  trap cleanup_bootstrap_tmp EXIT
+
+  SEEDED=0
+  if [ "${FORCE}" -eq 0 ] && [ -d "${SEED_REPO_DIR}/.git" ] && [ -f "${SEED_REPO_DIR}/src/HeadlessWrapper.lua" ]; then
+    SEED_COMMIT="$(git -C "${SEED_REPO_DIR}" rev-parse HEAD 2>/dev/null || true)"
+    if [ "${SEED_COMMIT}" = "${POB2_PINNED_COMMIT}" ]; then
+      echo "[bootstrap_pob2] Seeding PathOfBuilding-PoE2 checkout from ${SEED_REPO_DIR}"
+      if cp -cR "${SEED_REPO_DIR}" "${STAGE_REPO}" 2>/dev/null; then
+        :
+      else
+        cp -a "${SEED_REPO_DIR}" "${STAGE_REPO}"
+      fi
+      git -C "${STAGE_REPO}" remote set-url origin "${POB2_UPSTREAM_URL}"
+      SEEDED=1
+    fi
+  fi
+
+  if [ "${SEEDED}" -eq 0 ]; then
+    echo "[bootstrap_pob2] Cloning PathOfBuilding-PoE2 (${POB2_PINNED_COMMIT:0:10}) from ${POB2_UPSTREAM_URL}"
+    git clone --depth 1 --branch dev "${POB2_UPSTREAM_URL}" "${STAGE_REPO}"
+    git -C "${STAGE_REPO}" fetch --depth 1 origin "${POB2_PINNED_COMMIT}"
+    git -C "${STAGE_REPO}" checkout --detach FETCH_HEAD
+  fi
+
+  swap_repo_dir "${STAGE_REPO}"
+  rm -rf "${STAGE_PARENT}"
 fi
 
 ln -sfn "PathOfBuilding-PoE2/src" "${POB2_DIR}/src"
@@ -157,6 +188,7 @@ cat > "${POB2_DIR}/manifest.json" <<EOF
   "pob2_upstream": "${POB2_UPSTREAM_URL}",
   "pob2_license": "MIT",
   "pob2_commit": "${POB2_COMMIT}",
+  "pob2_ref": "${POB2_PINNED_COMMIT}",
   "luajit_bin": "${BIN_DIR}/luajit",
   "luautf8_lib": "${BIN_DIR}/lua-utf8.so",
   "pob2_repo_dir": "${REPO_DIR}",

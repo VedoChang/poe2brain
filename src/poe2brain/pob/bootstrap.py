@@ -290,6 +290,38 @@ def _is_valid_windows_pob2_tree(root: Path, *, require_patch_tree: bool = False)
     return True
 
 
+def _swap_dir_atomically(staged_dir: Path, dest_dir: Path) -> None:
+    """Replace `dest_dir` with sibling `staged_dir`, restoring backup if the swap fails."""
+    dest_dir.parent.mkdir(parents=True, exist_ok=True)
+    backup_holder: Path | None = None
+    backup_dir: Path | None = None
+    if dest_dir.exists() or dest_dir.is_symlink():
+        backup_holder = Path(
+            tempfile.mkdtemp(prefix=f".{dest_dir.name}.bak.", dir=dest_dir.parent)
+        )
+        backup_dir = backup_holder / dest_dir.name
+        try:
+            dest_dir.rename(backup_dir)
+        except BaseException:
+            shutil.rmtree(backup_holder, ignore_errors=True)
+            raise
+
+    try:
+        staged_dir.rename(dest_dir)
+    except BaseException:
+        if backup_dir is not None and backup_dir.exists():
+            try:
+                backup_dir.rename(dest_dir)
+            except OSError:
+                pass
+        if backup_holder is not None:
+            shutil.rmtree(backup_holder, ignore_errors=True)
+        raise
+
+    if backup_holder is not None:
+        shutil.rmtree(backup_holder, ignore_errors=True)
+
+
 def _download_pob2_archive(
     dest_repo_dir: Path,
     ref: str,
@@ -298,7 +330,11 @@ def _download_pob2_archive(
     mirror: str | None = None,
 ) -> str:
     url = f"{POB2_UPSTREAM_REPO}/archive/{ref}.zip"
-    with tempfile.TemporaryDirectory(prefix="p2b_pob2_dl_") as td:
+    dest_repo_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=f".{dest_repo_dir.name}.stage.",
+        dir=dest_repo_dir.parent,
+    ) as td:
         zip_path = Path(td) / "pob2.zip"
         used_url = _download_with_mirror_fallback(
             url, zip_path, cn=cn, mirror=mirror, timeout=180.0
@@ -315,10 +351,7 @@ def _download_pob2_archive(
             )
         src_root = top_dirs[0]
 
-        if dest_repo_dir.exists():
-            shutil.rmtree(dest_repo_dir)
-        dest_repo_dir.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src_root), str(dest_repo_dir))
+        _swap_dir_atomically(src_root, dest_repo_dir)
     return used_url
 
 
@@ -371,15 +404,18 @@ def _bootstrap_windows(
     ref = expected_pob2_ref()
     source_note = "github_archive"
 
-    if (force or drift) and paths.repo_dir.exists():
-        shutil.rmtree(paths.repo_dir)
-
-    if not _is_valid_windows_pob2_tree(paths.repo_dir):
+    if force or drift or not _is_valid_windows_pob2_tree(paths.repo_dir):
         reused = False
         if not force and not drift:
             for cand in _windows_existing_pob2_candidates(explicit_app_dir=pob2_app_dir):
                 if _is_valid_windows_pob2_tree(cand, require_patch_tree=True):
-                    shutil.copytree(cand, paths.repo_dir, dirs_exist_ok=True)
+                    with tempfile.TemporaryDirectory(
+                        prefix=f".{paths.repo_dir.name}.stage.",
+                        dir=paths.root_dir,
+                    ) as td:
+                        staged = Path(td) / paths.repo_dir.name
+                        shutil.copytree(cand, staged)
+                        _swap_dir_atomically(staged, paths.repo_dir)
                     source_note = f"local_pob2:{cand}"
                     reused = True
                     break
@@ -490,9 +526,7 @@ def _bootstrap_posix_python(
 
     ref = expected_pob2_ref()
     drift = is_pob2_commit_current(paths) is False
-    if (force or drift) and paths.repo_dir.exists():
-        shutil.rmtree(paths.repo_dir)
-    if not (paths.src_dir / "HeadlessWrapper.lua").is_file():
+    if force or drift or not (paths.src_dir / "HeadlessWrapper.lua").is_file():
         _download_pob2_archive(paths.repo_dir, ref, cn=cn, mirror=mirror)
 
     for link_name, rel_target in (
@@ -551,6 +585,8 @@ def bootstrap_pob2_runtime(
     use_mirror = cn or bool(mirror or os.environ.get("POE2BRAIN_GITHUB_MIRROR", "").strip())
     if BOOTSTRAP_SCRIPT_PATH.is_file() and not use_mirror:
         env = os.environ.copy()
+        env["POE2BRAIN_POB2_DIR"] = str(paths.root_dir)
+        env["POE2BRAIN_POB2_REF"] = expected_pob2_ref()
         if pob2_dir is not None:
             env["POE2BRAIN_CACHE_DIR"] = str(pob2_dir.parent)
         args = ["bash", str(BOOTSTRAP_SCRIPT_PATH)]

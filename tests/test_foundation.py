@@ -761,3 +761,82 @@ def test_pob2_runtime_ready() -> None:
     )
     assert "POB2_RT_OK" in proc.stdout
     assert (paths.src_dir / "HeadlessWrapper.lua").is_file()
+
+
+def test_ggg_rate_limiter_cross_loop_and_atomic_threads() -> None:
+    import asyncio
+    import threading
+
+    limiter = GGGRateLimiter(safety_buffer=0.0, clock=lambda: 100.0)
+    # Must never bind an asyncio.Lock to an event loop across separate asyncio.run() calls.
+    assert asyncio.run(limiter.acquire_async("trade-search-request-limit")) == 0.0
+    assert asyncio.run(limiter.acquire_async("trade-search-request-limit")) == 0.0
+
+    # Atomic check-and-record under concurrent threads: with max_hits=1, strictly 1 thread
+    # acquires without sleeping while concurrent threads wait.
+    clock_lock = threading.Lock()
+    now = 500.0
+    slept_calls: list[float] = []
+
+    def fake_clock() -> float:
+        with clock_lock:
+            return now
+
+    def fake_sleep(seconds: float) -> None:
+        nonlocal now
+        with clock_lock:
+            slept_calls.append(seconds)
+            now += seconds
+
+    atomic_limiter = GGGRateLimiter(
+        safety_buffer=0.5,
+        clock=fake_clock,
+        sleep_sync=fake_sleep,
+    )
+    atomic_limiter.update_from_headers(
+        {
+            "X-Rate-Limit-Rules": "Ip",
+            "X-Rate-Limit-Ip": "1:10:60",
+            "X-Rate-Limit-Ip-State": "0:10:0",
+        },
+        bucket="atomic-bucket",
+        now=500.0,
+    )
+
+    barrier = threading.Barrier(4)
+    waits: list[float] = []
+
+    def worker() -> None:
+        barrier.wait()
+        waits.append(atomic_limiter.acquire_sync("atomic-bucket"))
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.0)
+
+    assert sorted(w == 0.0 for w in waits) == [False, False, False, True]
+    assert len(slept_calls) >= 3
+
+
+def test_get_gamedata_db_path_prefers_highest_numeric_patch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from poe2brain import config as cfg
+
+    monkeypatch.setattr(cfg, "BUNDLED_DATA_DIR", tmp_path)
+    monkeypatch.setenv("POE2BRAIN_PATCH", "9.9.9")
+
+    for name in (
+        "poe2_0.5.5.sqlite",
+        "poe2_0.9.0.sqlite",
+        "poe2_0.10.0.sqlite",
+        "poe2_test.sqlite",
+    ):
+        (tmp_path / name).write_bytes(b"sqlite")
+
+    assert cfg.get_gamedata_db_path().name == "poe2_0.10.0.sqlite"
+
+    monkeypatch.setenv("POE2BRAIN_PATCH", "0.9.0")
+    assert cfg.get_gamedata_db_path().name == "poe2_0.9.0.sqlite"

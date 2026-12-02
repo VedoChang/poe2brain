@@ -1428,3 +1428,48 @@ async def test_html_cloudflare_challenge_detected_and_stale_cache_preserved(
     finally:
         client.close()
         await client.aclose()
+
+
+def test_dedup_splits_by_sale_channel_so_whisper_cannot_hide_buyout(tmp_path: Path) -> None:
+    client = Trade2Client(
+        http_client=Poe2HttpClient(
+            sync_transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={})),
+            rate_limiter=GGGRateLimiter(sleep_sync=lambda _: None),
+        ),
+        cache_dir=tmp_path,
+    )
+    try:
+        raw_entries = [
+            _make_raw_fetch_entry(
+                "w1", account="DualSeller#1111", amount=5.0, whisper="@DualSeller buy", online=True
+            ),
+            _make_raw_fetch_entry(
+                "w2", account="DualSeller#1111", amount=6.0, whisper="@DualSeller buy", online=True
+            ),
+            _make_raw_fetch_entry(
+                "b1", account="DualSeller#1111", amount=50.0, fee=15000, online=False
+            ),
+            _make_raw_fetch_entry(
+                "b2", account="DualSeller#1111", amount=60.0, fee=16000, online=False
+            ),
+            _make_raw_fetch_entry(
+                "b3", account="OtherMerchant#2222", amount=55.0, fee=15500, online=True
+            ),
+        ]
+        listings = client.parse_listings(
+            raw_entries,
+            league="Forbidden Rites",
+            currency_rates={"exalted": 1.0, "divine": 450.0},
+        )
+        result = summarize_price_check(listings, league="Forbidden Rites", divine_exalted=450.0)
+
+        assert result.distribution.count_total == 5
+        assert result.distribution.count_securable == 2
+        assert result.distribution.count_whisper == 1
+        assert result.distribution.count_deduplicated == 3
+        assert result.distribution.securable_min_exalted == 50.0
+        assert [item.listing_id for item in result.securable_listings] == ["b1", "b3"]
+        assert [item.listing_id for item in result.whisper_listings] == ["w1"]
+        assert any("DualSeller#1111" in w for w in result.fixer_warnings)
+    finally:
+        client.close()

@@ -269,9 +269,24 @@ def get_market_snapshot_manifest_url() -> str:
     return DEFAULT_MARKET_SNAPSHOT_MANIFEST_URL
 
 
+_GAMEDATA_DB_VERSION_RE = re.compile(r"^poe2_(\d+(?:\.\d+)*)\.sqlite$")
+
+
+def _gamedata_db_sort_key(path: Path) -> tuple[int, tuple[int, ...], str]:
+    match = _GAMEDATA_DB_VERSION_RE.match(path.name)
+    if match is None:
+        return (0, (), path.name)
+    return (1, tuple(int(part) for part in match.group(1).split(".")), path.name)
+
+
 def get_gamedata_db_path() -> Path:
-    exact = BUNDLED_DATA_DIR / f"poe2_{POE2_PATCH}.sqlite"
+    patch = os.environ.get("POE2BRAIN_PATCH", "").strip() or POE2_PATCH
+    exact = BUNDLED_DATA_DIR / f"poe2_{patch}.sqlite"
     if exact.is_file():
         return exact
-    candidates = sorted(BUNDLED_DATA_DIR.glob("poe2_*.sqlite"), reverse=True)
+    candidates = sorted(
+        (p for p in BUNDLED_DATA_DIR.glob("poe2_*.sqlite") if p.is_file()),
+        key=_gamedata_db_sort_key,
+        reverse=True,
+    )
     return candidates[0] if candidates else exact

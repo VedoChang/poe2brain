@@ -33,9 +33,16 @@ DEFAULT_REQUEST_TIMEOUT_SECONDS: float = 300.0 if os.name == "nt" else 120.0
 class Pob2BridgeError(RuntimeError):
     """Raised when the headless PathOfBuilding-PoE2 LuaJIT bridge fails."""
 
-    def __init__(self, message: str, *, code: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: int | None = None,
+        timed_out: bool = False,
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.timed_out = timed_out
 
 
 def _reap_popen(proc: subprocess.Popen[str]) -> None:
@@ -105,7 +112,7 @@ def _idle_watchdog_entry(
 class Pob2Bridge:
     """Thread-safe JSON-RPC 2.0 client for PathOfBuilding-PoE2 (stdio or Unix socket)."""
 
-    _default_target: tuple[Path | None, Path]
+    _default_target: tuple[Path | None, Path] | None = None
 
     def __init__(
         self,
@@ -136,6 +143,7 @@ class Pob2Bridge:
         self._hibernated_snapshot: dict[str, Any] | None = None
         self._snapshot_response_pending = False
         self._win_read_queue: queue.Queue[tuple[str | None, BaseException | None]] | None = None
+        self._stderr_lock = threading.Lock()
         self._stderr_tail: deque[str] = deque(maxlen=64)
         self._last_activity_ts = time.monotonic()
         self._active_calls = 0
@@ -322,8 +330,10 @@ class Pob2Bridge:
             proc = subprocess.Popen(cmd, **popen_kwargs)
             self._proc = proc
             self._proc_finalizer = weakref.finalize(self, _reap_popen, proc)
-            self._stderr_tail.clear()
-            stderr_buf = self._stderr_tail
+            stderr_buf: deque[str] = deque(maxlen=64)
+            stderr_lock = self._stderr_lock
+            with stderr_lock:
+                self._stderr_tail = stderr_buf
 
             def _drain_stderr() -> None:
                 stream = proc.stderr
@@ -331,7 +341,8 @@ class Pob2Bridge:
                     return
                 try:
                     for err_line in stream:
-                        stderr_buf.append(err_line)
+                        with stderr_lock:
+                            stderr_buf.append(err_line)
                 except (OSError, ValueError):
                     pass
 
@@ -438,7 +449,8 @@ class Pob2Bridge:
 
     def _read_stderr_tail(self, proc: subprocess.Popen[str]) -> str:
         _ = proc
-        return "".join(self._stderr_tail).strip()[-1000:]
+        with self._stderr_lock:
+            return "".join(self._stderr_tail).strip()[-1000:]
 
     def _readline_with_timeout(self, proc: subprocess.Popen[str], timeout: float) -> str:
         assert proc.stdout is not None
@@ -517,7 +529,10 @@ class Pob2Bridge:
         except TimeoutError as exc:
             self._close_sock_locked()
             self._state_epoch += 1
-            raise Pob2BridgeError(f"Timeout calling PoB2 daemon method '{method}': {exc}") from exc
+            raise Pob2BridgeError(
+                f"Timeout calling PoB2 daemon method '{method}': {exc}",
+                timed_out=True,
+            ) from exc
         except OSError as exc:
             self._close_sock_locked()
             self._state_epoch += 1
@@ -575,7 +590,10 @@ class Pob2Bridge:
         except TimeoutError as exc:
             if not (is_snapshot or self._snapshot_response_pending):
                 self._kill_locked(preserve_snapshot=False)
-            raise Pob2BridgeError(f"Timeout calling PoB2 method '{method}': {exc}") from exc
+            raise Pob2BridgeError(
+                f"Timeout calling PoB2 method '{method}': {exc}",
+                timed_out=True,
+            ) from exc
         except OSError as exc:
             stderr_tail = self._read_stderr_tail(proc)
             if not (is_snapshot or self._snapshot_response_pending):
@@ -616,11 +634,14 @@ class Pob2Bridge:
                     return self._send_and_recv_locked(method, params, timeout=eff_timeout)
                 except Pob2BridgeError as exc:
                     # Only auto-retry once if the underlying subprocess/socket died cleanly
-                    # (never retry logical RPC errors where the transport is still alive).
+                    # (never retry logical RPC errors where the transport is still alive,
+                    # and never replay timed-out RPCs where a live daemon may still be
+                    # executing a mutating call).
                     if (
                         retry_on_crash
                         and was_already_running
                         and exc.code is None
+                        and not exc.timed_out
                         and self._proc is None
                         and self._sock is None
                         and method != "shutdown"
@@ -656,7 +677,7 @@ def get_default_pob2_bridge() -> Pob2Bridge:
     global _DEFAULT_BRIDGE
     with _DEFAULT_BRIDGE_LOCK:
         raw_socket = os.environ.get(POB_SOCKET_ENV_VAR, "").strip()
-        socket_path = Path(raw_socket).resolve() if raw_socket else None
+        socket_path = Path(raw_socket).expanduser().resolve() if raw_socket else None
         runtime_root = get_pob2_dir().resolve()
         target = (socket_path, runtime_root)
         if _DEFAULT_BRIDGE is not None and target != _DEFAULT_BRIDGE._default_target:

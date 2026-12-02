@@ -1095,3 +1095,142 @@ def test_crossed_book_skips_overflowing_exalted_valuation(book_scanner):
     quotes, opportunities, _ = _crossed_book(book_scanner, "token", 30, 1)
     assert quotes[0].crossed_taker_profit_pct == pytest.approx(33.33)
     assert opportunities == []
+
+
+def test_triangle_and_scan_opportunities_enforce_min_volume_divine(tmp_path: Path) -> None:
+    scout_refs = [
+        {"ApiId": "exalted", "RelativePrice": 1.0},
+        {"ApiId": "chaos", "RelativePrice": 36.0},
+        {"ApiId": "divine", "RelativePrice": 450.0},
+    ]
+    scout_items = [
+        {
+            "ItemId": 1,
+            "ApiId": "exalted",
+            "Text": "Exalted Orb",
+            "CategoryApiId": "currency",
+            "CurrentPrice": 1.0,
+        },
+        {
+            "ItemId": 2,
+            "ApiId": "chaos",
+            "Text": "Chaos Orb",
+            "CategoryApiId": "currency",
+            "CurrentPrice": 36.0,
+        },
+        {
+            "ItemId": 3,
+            "ApiId": "divine",
+            "Text": "Divine Orb",
+            "CategoryApiId": "currency",
+            "CurrentPrice": 450.0,
+        },
+    ]
+    # Profitable triangle (1 Div -> 13.5 Chaos -> 486 Ex -> 1.0681 Div),
+    # but the chaos->exalted leg has only stock=200 Ex (~0.44 Div liquidity).
+    books = {
+        ("divine", "exalted"): [
+            _make_exchange_entry(
+                "d2e",
+                account="A",
+                online=True,
+                have_curr="divine",
+                have_amt=1.0,
+                want_curr="exalted",
+                want_amt=400.0,
+                stock=2000,
+            )
+        ],
+        ("exalted", "divine"): [
+            _make_exchange_entry(
+                "e2d",
+                account="B",
+                online=True,
+                have_curr="exalted",
+                have_amt=455.0,
+                want_curr="divine",
+                want_amt=1.0,
+                stock=10,
+            )
+        ],
+        ("divine", "chaos"): [
+            _make_exchange_entry(
+                "d2c",
+                account="C",
+                online=True,
+                have_curr="divine",
+                have_amt=1.0,
+                want_curr="chaos",
+                want_amt=13.5,
+                stock=100,
+            )
+        ],
+        ("chaos", "divine"): [
+            _make_exchange_entry(
+                "c2d",
+                account="D",
+                online=True,
+                have_curr="chaos",
+                have_amt=14.0,
+                want_curr="divine",
+                want_amt=1.0,
+                stock=10,
+            )
+        ],
+        ("chaos", "exalted"): [
+            _make_exchange_entry(
+                "c2e",
+                account="E",
+                online=True,
+                have_curr="chaos",
+                have_amt=1.0,
+                want_curr="exalted",
+                want_amt=36.0,
+                stock=200,
+            )
+        ],
+        ("exalted", "chaos"): [
+            _make_exchange_entry(
+                "e2c",
+                account="F",
+                online=True,
+                have_curr="exalted",
+                have_amt=37.0,
+                want_curr="chaos",
+                want_amt=1.0,
+                stock=300,
+            )
+        ],
+    }
+    econ, t2 = _build_mock_economy_and_trade2(
+        tmp_path,
+        scout_refs=scout_refs,
+        scout_items=scout_items,
+        ninja_by_type={},
+        exchange_books=books,
+    )
+    try:
+        with ArbitrageScanner(economy=econ, trade2=t2) as scanner:
+            _, low_floor_opps, _ = scanner.scan_live_order_books_and_triangles(
+                "Forbidden Rites", min_volume_divine=0.2
+            )
+            assert any(o.mechanism == ArbitrageMechanism.TRIANGULAR_CYCLE for o in low_floor_opps)
+
+            _, high_floor_opps, _ = scanner.scan_live_order_books_and_triangles(
+                "Forbidden Rites", min_volume_divine=2.0
+            )
+            assert not any(
+                o.mechanism == ArbitrageMechanism.TRIANGULAR_CYCLE for o in high_floor_opps
+            )
+
+            report = scanner.scan_all(
+                "Forbidden Rites",
+                include_live_exchange=True,
+                min_volume_divine=2.0,
+            )
+            assert not any(
+                o.mechanism == ArbitrageMechanism.TRIANGULAR_CYCLE for o in report.opportunities
+            )
+    finally:
+        t2.close()
+        econ.close()

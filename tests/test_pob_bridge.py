@@ -206,3 +206,247 @@ def test_eager_start_failure_rolls_back_listener_and_endpoint(
     assert list(tmp_path.iterdir()) == []
     assert daemon._accept_thread is None
     assert not daemon.is_running
+
+
+def test_bridge_drains_large_stderr_without_deadlock(tmp_path: Path) -> None:
+    noisy_lua = tmp_path / "noisy_stderr.lua"
+    noisy_lua.write_text(
+        "local line = io.stdin:read('*l')\n"
+        "local chunk = string.rep('E', 512)\n"
+        "for i = 1, 320 do\n"
+        "  io.stderr:write(string.format('%s [%03d]\\n', chunk, i))\n"
+        "end\n"
+        "io.stderr:flush()\n"
+        "io.stdout:write('{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\\n')\n"
+        "io.stdout:flush()\n",
+        encoding="utf-8",
+    )
+    with Pob2Bridge(
+        bridge_lua_path=noisy_lua,
+        use_daemon=False,
+        request_timeout=5.0,
+        idle_timeout_seconds=0.0,
+    ) as bridge:
+        assert bridge.ping() == {"ok": True}
+        assert bridge._proc is not None
+        # Drain thread may still be consuming the final buffered line on POSIX; wait briefly.
+        import time
+
+        deadline = time.monotonic() + 2.0
+        tail = ""
+        while time.monotonic() < deadline:
+            tail = bridge._read_stderr_tail(bridge._proc)
+            if "[320]" in tail:
+                break
+            time.sleep(0.01)
+        assert "[320]" in tail
+
+
+@pytest.mark.parametrize("transport", ["tcp"] if os.name == "nt" else ["tcp", "unix"])
+def test_daemon_socket_timeout_does_not_replay_mutating_rpc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    daemon = Pob2SocketDaemon(socket_path=f"slow_{transport}.sock")
+    daemon._use_tcp = transport == "tcp"
+    calls: list[str] = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_call(method: str, params: object = None, **_kwargs: object) -> dict[str, object]:
+        calls.append(method)
+        if method == "mutate_build":
+            started.set()
+            assert release.wait(timeout=5.0)
+            return {"mutated": len(calls)}
+        return {"ok": True}
+
+    monkeypatch.setattr(daemon.bridge, "call", slow_call)
+    with daemon:
+        bridge = Pob2Bridge(
+            socket_path=daemon.socket_path,
+            request_timeout=0.15,
+            idle_timeout_seconds=0.0,
+        )
+        try:
+            assert bridge.ping() == {"ok": True}
+            with pytest.raises(Pob2BridgeError, match="Timeout") as exc_info:
+                bridge.call("mutate_build", {"slot": "main"}, timeout=0.15, retry_on_crash=True)
+            assert exc_info.value.timed_out is True
+            assert started.is_set()
+            assert calls == ["ping", "mutate_build"]
+        finally:
+            release.set()
+            bridge.close()
+
+
+@pytest.mark.parametrize("transport", ["tcp"] if os.name == "nt" else ["tcp", "unix"])
+def test_daemon_close_does_not_unlink_replacement_socket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    endpoint = Path(f"shared_{transport}.sock")
+    first = Pob2SocketDaemon(socket_path=endpoint)
+    second = Pob2SocketDaemon(socket_path=endpoint)
+    first._use_tcp = second._use_tcp = transport == "tcp"
+    monkeypatch.setattr(first.bridge, "call", Mock(return_value={"owner": "first"}))
+    monkeypatch.setattr(second.bridge, "call", Mock(return_value={"owner": "second"}))
+
+    first.start()
+    second.start()
+    try:
+        # Closing the superseded daemon (or its __del__) must leave replacement intact.
+        first.close()
+        assert endpoint.exists()
+        with Pob2Bridge(socket_path=endpoint, idle_timeout_seconds=0.0) as client:
+            assert client.ping() == {"owner": "second"}
+    finally:
+        second.close()
+    assert not endpoint.exists()
+
+
+def test_bootstrap_force_preserves_working_repo_on_download_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from poe2brain.config import get_pob2_paths
+    from poe2brain.pob import bootstrap as boot
+
+    paths = get_pob2_paths(tmp_path / "custom_pob")
+    (paths.src_dir).mkdir(parents=True, exist_ok=True)
+    (paths.runtime_lua_dir).mkdir(parents=True, exist_ok=True)
+    sentinel = paths.src_dir / "HeadlessWrapper.lua"
+    sentinel.write_text("-- existing working install\n", encoding="utf-8")
+    (paths.runtime_lua_dir / "dkjson.lua").write_text("return {}\n", encoding="utf-8")
+    (paths.runtime_dir / "lua51.dll").write_bytes(b"dll")
+    (paths.runtime_dir / "lua-utf8.dll").write_bytes(b"dll")
+
+    def fail_download(*_args: object, **_kwargs: object) -> str:
+        raise RuntimeError("network offline")
+
+    monkeypatch.setattr(boot, "_download_with_mirror_fallback", fail_download)
+    monkeypatch.setattr(boot, "_smoke_test_posix_runtime", lambda _p: True)
+    (paths.root_dir / "manifest.json").write_text(
+        json.dumps({"pob2_commit": "0000000000000000000000000000000000000000"}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="network offline"):
+        boot._bootstrap_posix_python(paths, force=False)
+    assert sentinel.read_text(encoding="utf-8") == "-- existing working install\n"
+
+    with pytest.raises(RuntimeError, match="network offline"):
+        boot._bootstrap_posix_python(paths, force=True)
+    assert sentinel.read_text(encoding="utf-8") == "-- existing working install\n"
+
+    with pytest.raises(RuntimeError, match="network offline"):
+        boot._bootstrap_windows(paths, force=True)
+    assert sentinel.read_text(encoding="utf-8") == "-- existing working install\n"
+    assert not list(paths.root_dir.glob("*.stage.*"))
+    assert not list(paths.root_dir.glob("*.bak.*"))
+
+
+def test_bootstrap_download_archive_stages_and_swaps_atomically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+
+    from poe2brain.pob import bootstrap as boot
+
+    root = tmp_path / "pob_root"
+    repo_dir = root / "PathOfBuilding-PoE2"
+    (repo_dir / "src").mkdir(parents=True, exist_ok=True)
+    (repo_dir / "src" / "HeadlessWrapper.lua").write_text("-- old\n", encoding="utf-8")
+
+    def fake_download(_url: str, dest_path: Path, **_kwargs: object) -> str:
+        # Must download inside a sibling staging dir while old repo_dir is still intact.
+        assert dest_path.parent.parent == root
+        assert (repo_dir / "src" / "HeadlessWrapper.lua").read_text(encoding="utf-8") == "-- old\n"
+        with zipfile.ZipFile(dest_path, "w") as zf:
+            zf.writestr("PathOfBuilding-PoE2-new/src/HeadlessWrapper.lua", "-- new\n")
+        return "https://example.invalid/new.zip"
+
+    monkeypatch.setattr(boot, "_download_with_mirror_fallback", fake_download)
+    used = boot._download_pob2_archive(repo_dir, "deadbeef")
+    assert used == "https://example.invalid/new.zip"
+    assert (repo_dir / "src" / "HeadlessWrapper.lua").read_text(encoding="utf-8") == "-- new\n"
+    assert [p.name for p in root.iterdir()] == ["PathOfBuilding-PoE2"]
+
+
+def test_bootstrap_passes_pob2_dir_and_ref_to_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from poe2brain.config import get_pob2_paths
+    from poe2brain.pob import bootstrap as boot
+
+    custom_dir = tmp_path / "custom_named_runtime"
+    monkeypatch.setenv("POE2BRAIN_POB2_DIR", str(custom_dir))
+    monkeypatch.setenv("POE2BRAIN_POB2_REF", "abc1234567890")
+    monkeypatch.delenv("POE2BRAIN_GITHUB_MIRROR", raising=False)
+
+    captured_env: dict[str, str] = {}
+
+    def fake_run(args: list[str], *, env: dict[str, str], **_kwargs: object) -> object:
+        captured_env.update(env)
+        paths = get_pob2_paths()
+        paths.bin_dir.mkdir(parents=True, exist_ok=True)
+        paths.src_dir.mkdir(parents=True, exist_ok=True)
+        paths.runtime_lua_dir.mkdir(parents=True, exist_ok=True)
+        paths.luajit_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+        paths.luajit_bin.chmod(0o755)
+        paths.luautf8_lib.write_bytes(b"so")
+        (paths.src_dir / "HeadlessWrapper.lua").write_text("", encoding="utf-8")
+        (paths.runtime_lua_dir / "dkjson.lua").write_text("", encoding="utf-8")
+        return Mock(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(boot.os, "name", "posix")
+    monkeypatch.setattr(boot.subprocess, "run", fake_run)
+    refreshed = boot.bootstrap_pob2_runtime(force=True)
+    assert refreshed.root_dir == custom_dir.resolve()
+    assert captured_env["POE2BRAIN_POB2_DIR"] == str(custom_dir.resolve())
+    assert captured_env["POE2BRAIN_POB2_REF"] == "abc1234567890"
+
+
+def test_win_luajit_uses_loadbuffer_for_unicode_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from poe2brain.pob import win_luajit
+
+    runtime_dir = tmp_path / "运行库"
+    runtime_dir.mkdir()
+    (runtime_dir / "lua51.dll").write_bytes(b"fake")
+
+    script_dir = tmp_path / "用户_张三"
+    script_dir.mkdir()
+    script_path = script_dir / "脚本.lua"
+    script_path.write_bytes(b"\xef\xbb\xbf#!/usr/bin/env luajit\nreturn 42\n")
+
+    calls: list[tuple[object, ...]] = []
+
+    class FakeCDLL:
+        def __init__(self, _path: str) -> None:
+            self.luaL_newstate = Mock(return_value=1234)
+            self.luaL_openlibs = Mock()
+            self.lua_close = Mock()
+            self.lua_createtable = Mock()
+            self.lua_pushstring = Mock()
+            self.lua_rawseti = Mock()
+            self.lua_setfield = Mock()
+            self.luaL_loadbuffer = Mock(side_effect=self._loadbuffer)
+            self.lua_pcall = Mock(return_value=0)
+            self.lua_tolstring = Mock(return_value=b"")
+
+        def _loadbuffer(self, state: int, buf: bytes, sz: int, name: bytes) -> int:
+            calls.append((state, buf, sz, name))
+            return 0
+
+    monkeypatch.setenv("POB2_RUNTIME_DIR", str(runtime_dir))
+    monkeypatch.setattr(win_luajit.ctypes, "CDLL", FakeCDLL)
+
+    rc = win_luajit.run_lua([str(script_path), "hello"])
+    assert rc == 0
+    assert len(calls) == 1
+    state, buf, sz, name = calls[0]
+    assert state == 1234
+    assert buf == b"\nreturn 42\n"
+    assert sz == len(b"\nreturn 42\n")
+    assert name == f"@{script_path.resolve()}".encode()

@@ -46,6 +46,7 @@ class Pob2SocketDaemon:
 
         self._use_tcp = os.name == "nt" or not hasattr(socket, "AF_UNIX")
         self._auth_token: str | None = None
+        self._socket_identity: tuple[int, int] | None = None
 
         self._bridge = Pob2Bridge(
             pob2_dir=pob2_dir,
@@ -83,6 +84,37 @@ class Pob2SocketDaemon:
             Path(tmp_name).unlink(missing_ok=True)
             raise
 
+    def _capture_socket_identity(self) -> tuple[int, int] | None:
+        try:
+            st = os.lstat(self.socket_path)
+        except OSError:
+            return None
+        return (st.st_dev, st.st_ino)
+
+    def _unlink_owned_socket(self) -> None:
+        identity = self._socket_identity
+        token = self._auth_token
+        self._socket_identity = None
+        if identity is None:
+            return
+        try:
+            st = os.lstat(self.socket_path)
+        except OSError:
+            return
+        if (st.st_dev, st.st_ino) != identity:
+            return
+        if self._use_tcp and token is not None:
+            try:
+                parsed = json.loads(self.socket_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return
+            if not isinstance(parsed, dict) or parsed.get("token") != token:
+                return
+        try:
+            self.socket_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def start(self) -> Path:
         if self._server_sock is not None:
             return self.socket_path
@@ -98,14 +130,18 @@ class Pob2SocketDaemon:
             else:
                 self.socket_path.unlink(missing_ok=True)
                 srv.bind(str(self.socket_path))
-                rollback.callback(self.socket_path.unlink, missing_ok=True)
+                self._socket_identity = self._capture_socket_identity()
+                rollback.callback(self._unlink_owned_socket)
                 self.socket_path.chmod(0o600)
             srv.listen(32)
             srv.settimeout(0.5)
             if self._use_tcp:
                 token = secrets.token_hex(24)
+                self._auth_token = token
+                rollback.callback(setattr, self, "_auth_token", None)
                 self._publish_tcp_descriptor(srv.getsockname()[1], token)
-                rollback.callback(self.socket_path.unlink, missing_ok=True)
+                self._socket_identity = self._capture_socket_identity()
+                rollback.callback(self._unlink_owned_socket)
             if not self._lazy:
                 self._bridge.ensure_started()
             rollback.pop_all()
@@ -250,13 +286,12 @@ class Pob2SocketDaemon:
 
         self._bridge.close()
 
-        try:
-            if srv is not None:
-                self.socket_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if srv is not None:
+            self._unlink_owned_socket()
+        self._auth_token = None
         if self._owns_temp_dir and self._temp_dir is not None and self._temp_dir.exists():
             shutil.rmtree(self._temp_dir, ignore_errors=True)
+            self._temp_dir = None
 
     def __enter__(self) -> Pob2SocketDaemon:
         self.start()
