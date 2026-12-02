@@ -372,6 +372,7 @@ def test_bootstrap_download_archive_stages_and_swaps_atomically(
     assert [p.name for p in root.iterdir()] == ["PathOfBuilding-PoE2"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX bootstrap_pob2.sh path")
 def test_bootstrap_passes_pob2_dir_and_ref_to_script(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -398,7 +399,6 @@ def test_bootstrap_passes_pob2_dir_and_ref_to_script(
         (paths.runtime_lua_dir / "dkjson.lua").write_text("", encoding="utf-8")
         return Mock(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(boot.os, "name", "posix")
     monkeypatch.setattr(boot.subprocess, "run", fake_run)
     refreshed = boot.bootstrap_pob2_runtime(force=True)
     assert refreshed.root_dir == custom_dir.resolve()
