@@ -291,3 +291,205 @@ def test_cn_client_phrasings_and_wegame_share_bundle_roundtrip(
     assert res_by_skill["Elemental Conflux"] >= 60
     assert res_by_skill["Remnants of Kalguur"] == 30
     assert sum(res_by_skill.values()) > stats.spirit_total
+
+
+def test_wegame_item_granted_spirit_skills_and_fox_idol_bonded_mods(
+    shared_pob_service: BuildService,
+) -> None:
+    """Item-granted Spirit skills reserve 0 Spirit and Fox Idol activates sibling Bonded mods."""
+    bundle = {
+        "roleInfo": {"role": {"name": "精魂与雕像测试", "level": 90, "class_name": "狱术师"}},
+        "roleProfile": {"skills": [{"name": "comet_player", "total_dps": 120000}]},
+        "talentTree": {
+            "hashes": [44683],
+            "specialisations": {"set1": [], "set2": []},
+            "skill_overrides": {},
+            "quest_stats": ["+100 点精魂"],
+        },
+        "equipments": {
+            "equipments": [
+                {
+                    "inventoryId": "Amulet",
+                    "frameType": 2,
+                    "name": "恐慌 颈环",
+                    "baseType": "失神项链",
+                    "ilvl": 82,
+                    "grantedSkills": [
+                        {"name": "获得技能", "values": [["等级 20 元素异常状态时施放", 25]]}
+                    ],
+                    "implicitMods": [
+                        {"description": "允许的前缀 -1"},
+                        {"description": "允许的后缀 -1"},
+                    ],
+                    "explicitMods": [{"description": "+50 精魂"}],
+                    "socketedItems": [],
+                },
+                {
+                    "inventoryId": "BodyArmour",
+                    "frameType": 3,
+                    "name": "流丝之沙",
+                    "baseType": "符文师匠蔽影背心",
+                    "ilvl": 80,
+                    "grantedSkills": [{"name": "获得技能", "values": [["等级 20 闪现", 25]]}],
+                    "sockets": [{"type": "rune"}] * 4,
+                    "runeMods": [
+                        {
+                            "description": (
+                                "护甲: +10% 的[Armour|护甲]同样作用于[Chaos|混沌伤害]"
+                            )
+                        },
+                        {
+                            "description": (
+                                "护甲: 你的[Equipment|装备]中每镶嵌一个[Idol|雕像]，"
+                                "+3 点[Spirit|精魂]"
+                            )
+                        },
+                        {"description": "护甲: [Deflect|偏转值]提高 10%"},
+                        {
+                            "description": (
+                                "护甲: 镶嵌在该物品上的[Idol|雕像]获得其自身的"
+                                "[ShamanOnlyMods|绑定]词缀的强化效果"
+                            )
+                        },
+                    ],
+                    "explicitMods": [{"description": "[Evasion|闪避]值提高 75%"}],
+                    "socketedItems": [
+                        {
+                            "baseType": "鹰隼雕像",
+                            "icon": (
+                                "https://poecdn.game.qq.com/gen/image/"
+                                "WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvVG9ybWVudGVkU3Bpcml0"
+                                "U29ja2V0YWJsZXMvQXptZXJpU29ja2V0YWJsZUhhd2siLCJ3IjoxLCJoIjox"
+                                "LCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/91ec0a8623/"
+                                "AzmeriSocketableHawk.png"
+                            ),
+                            "explicitMods": [{"description": "护甲: [Deflect|偏转值]提高 10%"}],
+                        },
+                        {
+                            "baseType": "黑豹雕像",
+                            "icon": (
+                                "https://poecdn.game.qq.com/gen/image/"
+                                "WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvVG9ybWVudGVkU3Bpcml0"
+                                "U29ja2V0YWJsZXMvQXptZXJpU29ja2V0YWJsZVBhbnRoZXIiLCJ3IjoxLCJo"
+                                "IjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2beaea0889/"
+                                "AzmeriSocketablePanther.png"
+                            ),
+                            "explicitMods": [
+                                {
+                                    "description": (
+                                        "护甲: +10% 的[Armour|护甲]同样作用于[Chaos|混沌伤害]"
+                                    )
+                                }
+                            ],
+                        },
+                        {
+                            "baseType": "狐狸雕像",
+                            "icon": (
+                                "https://poecdn.game.qq.com/gen/image/"
+                                "WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvVG9ybWVudGVkU3Bpcml0"
+                                "U29ja2V0YWJsZXMvQXptZXJpU29ja2V0YWJsZUZveCIsInciOjEsImgiOjEs"
+                                "InNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/ade2c93a17/"
+                                "AzmeriSocketableFox.png"
+                            ),
+                            "explicitMods": [
+                                {
+                                    "description": (
+                                        "护甲: 镶嵌在该物品上的[Idol|雕像]获得其自身的"
+                                        "[ShamanOnlyMods|绑定]词缀的强化效果"
+                                    )
+                                }
+                            ],
+                        },
+                        {
+                            "baseType": "雕琢威严",
+                            "icon": (
+                                "https://poecdn.game.qq.com/gen/image/"
+                                "WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUml0dWFsL1JpdHVhbE1h"
+                                "amVzdGljQmVhc3RzIiwidyI6MSwiaCI6MSwic2NhbGUiOjEsInJlYWxtIjoi"
+                                "cG9lMiJ9XQ/72d4ce7856/RitualMajesticBeasts.png"
+                            ),
+                            "explicitMods": [
+                                {
+                                    "description": (
+                                        "护甲: 你的[Equipment|装备]中每镶嵌一个[Idol|雕像]，"
+                                        "+3 点[Spirit|精魂]"
+                                    )
+                                }
+                            ],
+                        },
+                    ],
+                },
+            ]
+        },
+        "skills": {
+            "skills": [
+                {
+                    "inventoryId": None,
+                    "baseType": "闪现",
+                    "support": False,
+                    "properties": [{"name": "等级", "values": [["20(最高等级)", 0]]}],
+                    "socketedItems": [
+                        {"baseType": "冷却回复 II", "support": True, "properties": []}
+                    ],
+                },
+                {
+                    "inventoryId": None,
+                    "baseType": "元素异常状态时施放",
+                    "support": False,
+                    "properties": [
+                        {"name": "等级", "values": [["20(最高等级)", 0]]},
+                        {"name": "保留", "values": [["100 [Spirit|精魂]", 0]]},
+                    ],
+                    "socketedItems": [
+                        {
+                            "baseType": "彗星落",
+                            "support": False,
+                            "properties": [{"name": "等级", "values": [["20", 0]]}],
+                        }
+                    ],
+                },
+                {
+                    "inventoryId": "SkillSlots",
+                    "baseType": "元素异常状态时施放",
+                    "corrupted": True,
+                    "support": False,
+                    "properties": [
+                        {"name": "等级", "values": [["20", 0]]},
+                        {"name": "保留", "values": [["100 [Spirit|精魂]", 0]]},
+                    ],
+                    "socketedItems": [
+                        {
+                            "baseType": "彗星落",
+                            "support": False,
+                            "properties": [{"name": "等级", "values": [["20", 0]]}],
+                        }
+                    ],
+                },
+            ]
+        },
+        "jewels": {"jewel_data": "[]"},
+    }
+
+    xml_str, _ = wegame_bundle_to_pob2_xml(bundle)
+    assert "Rune: Hawk Idol" in xml_str
+    assert "Rune: Panther Idol" in xml_str
+    assert "Rune: Fox Idol" in xml_str
+    assert "Rune: Carved Majesty" in xml_str
+    assert "Grants Skill: Level 20 Blink" in xml_str
+    assert "Grants Skill: Level 20 Cast on Elemental Ailment" in xml_str
+
+    stats = shared_pob_service.load_build(xml_str, slot="cn_wegame_granted_idols")
+    audit = shared_pob_service.audit_build(slot="cn_wegame_granted_idols")
+
+    assert "ambiguous_granted_skills" not in audit.warning_codes
+    # 50 amulet + 12 Carved Majesty (4 idols * 3) = 62 base; * 1.05 Bonded = 65
+    assert stats.spirit_total == 65
+    # Panther Idol Bonded (+8% Chaos) and Hawk Idol Bonded (+12% Cold) via Fox Idol
+    assert stats.chaos_resist == 8.0
+    assert stats.cold_resist == -48.0
+    # Sands of Silk Blink (0) + Absent Amulet CoEA (0) + SkillSlots CoEA (100) = 100
+    assert stats.spirit_reserved == 100
+    assert stats.spirit_unreserved == -35
+    item_granted = [sr for sr in audit.spirit_reservations if sr.source_item_name]
+    assert len(item_granted) == 2
+    assert all(sr.reserved == 0 for sr in item_granted)

@@ -365,6 +365,51 @@ def test_archive_refresh_and_run_update_child_bootstrap(
     assert any("bootstrap" in c and "--json" in c for c in invoked_cmds)
 
 
+def test_run_update_reports_dirty_files_and_real_git_stderr(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo_dir = tmp_path / "git_install"
+    (repo_dir / ".git").mkdir(parents=True)
+    (repo_dir / "pyproject.toml").write_text('version = "0.2.5"\n', encoding="utf-8")
+
+    class _FakeProc:
+        def __init__(self, returncode: int, stdout: str = "", stderr: str = "") -> None:
+            self.returncode = returncode
+            self.stdout = stdout
+            self.stderr = stderr
+
+    # Case 1: Dirty tracked file blocks pull
+    def _dirty_run(cmd: list[str], **_kwargs: object) -> _FakeProc:
+        if "status" in cmd:
+            return _FakeProc(0, stdout=" M uv.lock\n M src/poe2brain/config.py\n")
+        return _FakeProc(
+            1, stderr="error: Your local changes to the following files would be overwritten"
+        )
+
+    monkeypatch.setattr("poe2brain.setup_tools.subprocess.run", _dirty_run)
+    res_dirty = run_update(repo_dir=repo_dir, cn=True)
+    assert res_dirty["ok"] is False
+    assert res_dirty["steps"][0]["dirty_files"] == ["uv.lock", "src/poe2brain/config.py"]
+    assert "uv.lock" in res_dirty["error"]
+    assert "git stash && uv run poe2 update --cn" in res_dirty["error"]
+
+    # Case 2: Clean tree fails due to network/TLS error (should NOT falsely blame local edits)
+    def _net_err_run(cmd: list[str], **_kwargs: object) -> _FakeProc:
+        if "status" in cmd:
+            return _FakeProc(0, stdout="")
+        return _FakeProc(
+            128,
+            stderr="fatal: unable to access 'https://gitcode.com/...': Could not resolve host",
+        )
+
+    monkeypatch.setattr("poe2brain.setup_tools.subprocess.run", _net_err_run)
+    res_net = run_update(repo_dir=repo_dir, cn=True)
+    assert res_net["ok"] is False
+    assert "dirty_files" not in res_net["steps"][0]
+    assert "Could not resolve host" in res_net["error"]
+    assert "local tracked edits" not in res_net["error"]
+
+
 def test_cli_json_stdout_remains_pure_when_update_cached(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

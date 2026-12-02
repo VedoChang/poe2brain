@@ -174,6 +174,16 @@ uv run poe2 bootstrap pob2 --cn
 ### Q5：会被 GGG 封号吗？
 **不会。** `poe2brain` 严格只做局外计算、剪贴板文本分析和官方公开 API 查询：绝不读 `POESESSID`、绝不读游戏内存、绝不自动点交易或自动发密语。
 
+### Q6：运行 `uv run poe2 update --cn` 提示 `git pull --ff-only failed` 怎么办？
+通常是本地目录里有未提交的改动（或 Windows 换行符导致的临时修改）。在 `poe2brain` 目录里先暂存或还原本地改动再更新即可：
+
+```powershell
+git stash
+uv run poe2 update --cn
+```
+
+如果你没有自己改过源码，也可以直接执行 `git checkout -- . ; uv run poe2 update --cn`。
+
 ---
 
 下一步：把 `poe2brain` 接到你的 AI 助手（Claude Code / Cursor / Cherry Studio / Antigravity），见 **[AI 助手接入与中文提示词指南](AGENT_SETUP.md)**。

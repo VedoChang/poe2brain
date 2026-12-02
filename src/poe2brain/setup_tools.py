@@ -925,7 +925,7 @@ def _pull_git_checkout(
     *,
     cn: bool = False,
     mirror: str | None = None,
-) -> tuple[bool, str, str]:
+) -> tuple[bool, str, str, list[str]]:
     from poe2brain.pob.bootstrap import _candidate_github_urls
 
     dirty = subprocess.run(
@@ -935,7 +935,10 @@ def _pull_git_checkout(
         check=False,
         timeout=15,
     )
-    has_dirty_tracked = bool(dirty.stdout.strip())
+    dirty_files = [
+        ln[3:].strip() for ln in dirty.stdout.splitlines() if len(ln) >= 4 and ln[3:].strip()
+    ]
+    has_dirty_tracked = bool(dirty_files)
 
     remotes_to_try: list[list[str]] = []
     if cn:
@@ -960,11 +963,11 @@ def _pull_git_checkout(
         last_out = pull.stdout.strip()
         last_err = pull.stderr.strip()
         if pull.returncode == 0:
-            return True, last_out, last_err
+            return True, last_out, last_err, []
         if has_dirty_tracked:
             break
 
-    return False, last_out, last_err
+    return False, last_out, last_err, dirty_files
 
 
 def run_update(
@@ -981,23 +984,39 @@ def run_update(
     steps: list[dict[str, Any]] = []
 
     if (root / ".git").exists() and shutil.which("git"):
-        ok_pull, out_pull, err_pull = _pull_git_checkout(root, cn=use_cn, mirror=mirror)
-        steps.append(
-            {
-                "step": "git_pull",
-                "ok": ok_pull,
-                "stdout": out_pull,
-                "stderr": err_pull,
-            }
+        ok_pull, out_pull, err_pull, dirty_files = _pull_git_checkout(
+            root, cn=use_cn, mirror=mirror
         )
+        pull_step: dict[str, Any] = {
+            "step": "git_pull",
+            "ok": ok_pull,
+            "stdout": out_pull,
+            "stderr": err_pull,
+        }
+        if dirty_files:
+            pull_step["dirty_files"] = dirty_files
+        steps.append(pull_step)
         if not ok_pull:
+            retry_cmd = "uv run poe2 update --cn" if use_cn else "uv run poe2 update"
+            if dirty_files:
+                shown = ", ".join(dirty_files[:5])
+                if len(dirty_files) > 5:
+                    shown += f" (+{len(dirty_files) - 5} more)"
+                err_msg = (
+                    f"git pull --ff-only blocked by local tracked edits ({shown}). "
+                    f"Run `git stash && {retry_cmd}` (or `git checkout -- . && {retry_cmd}`)."
+                )
+            else:
+                detail = err_pull.splitlines()[-1] if err_pull else "unknown git error"
+                err_msg = (
+                    f"git pull --ff-only failed ({detail}). "
+                    f"Retry with `--cn` or check network/branch state."
+                )
             return {
                 "ok": False,
                 "repo_dir": str(root),
                 "steps": steps,
-                "error": (
-                    "git pull --ff-only failed; commit/stash local edits or retry with --cn."
-                ),
+                "error": err_msg,
             }
     elif (root / "pyproject.toml").is_file():
         try:

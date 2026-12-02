@@ -4532,9 +4532,13 @@ def update_cmd(
         else:
             console.print(f"[bold red]Update failed:[/bold red] {d.get('error')}")
         for s in d["steps"]:
-            console.print(
-                f"  • {s['step']}: {'OK' if s.get('ok') or s.get('skipped') else 'FAILED'}"
-            )
+            ok_step = s.get("ok") or s.get("skipped")
+            console.print(f"  • {s['step']}: {'OK' if ok_step else 'FAILED'}")
+            if not ok_step:
+                if s.get("dirty_files"):
+                    console.print(f"    dirty: {', '.join(s['dirty_files'][:5])}")
+                elif s.get("stderr"):
+                    console.print(f"    stderr: {str(s['stderr']).splitlines()[-1]}")
         if d["ok"] and d.get("mcp_reload_hint"):
             console.print(f"  [cyan]Next:[/cyan] {d['mcp_reload_hint']}")
 

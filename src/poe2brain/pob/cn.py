@@ -191,6 +191,9 @@ _MAINLAND_UNIQUE_NAMES: dict[str, str] = {
     "阿兹里的统治": "Atziri's Rule",
     "阿兹里的蔑视": "Atziri's Disdain",
     "神圣之火": "Sacred Flame",
+    "浮华": "The Adorned",
+    "拉维安加之灵": "Lavianga's Spirits",
+    "落刃时刻": "The Fall of the Axe",
 }
 
 _JEWEL_BASE_ZH_TO_EN: dict[str, str] = {
@@ -353,7 +356,9 @@ def _wegame_gamedata_index() -> dict[str, Any]:
     zh_to_base: dict[str, str] = dict(_JEWEL_BASE_ZH_TO_EN)
     zh_to_augment: dict[str, str] = {}
     dds_to_bases: dict[str, list[tuple[str, int]]] = {}
+    dds_to_augment: dict[str, str] = {}
     all_bases: set[str] = set()
+    augment_names: set[str] = set()
     active_gems_by_en: dict[str, str] = {}
     support_gems_by_en: dict[str, str] = {}
     gem_kind_by_en: dict[str, str] = {}
@@ -393,6 +398,12 @@ def _wegame_gamedata_index() -> dict[str, Any]:
         for row in db.query_all("SELECT name FROM augments WHERE is_live_poe2 = 1"):
             aname = str(row["name"])
             all_bases.add(aname)
+            augment_names.add(aname)
+
+        for dds_key, base_entries in dds_to_bases.items():
+            aug_hits = [bname for bname, _ in base_entries if bname in augment_names]
+            if len(aug_hits) == 1:
+                dds_to_augment.setdefault(dds_key, aug_hits[0])
 
         for row in db.query_all("SELECT category, en_name, zh_name FROM entity_names"):
             cat = str(row["category"])
@@ -455,6 +466,7 @@ def _wegame_gamedata_index() -> dict[str, Any]:
         "zh_to_base": zh_to_base,
         "zh_to_augment": zh_to_augment,
         "dds_to_bases": dds_to_bases,
+        "dds_to_augment": dds_to_augment,
         "all_bases": all_bases,
         "active_gems_by_en": active_gems_by_en,
         "support_gems_by_en": support_gems_by_en,
@@ -648,9 +660,52 @@ def _is_granted_skill_socket(si: Mapping[str, Any]) -> bool:
     base = strip_inline_markup(
         str(si.get("baseType") or si.get("typeLine") or si.get("name") or "")
     )
-    if re.search(r"Rune|Idol|Soul Core|符文|神像|魔像|灵魂核心|灵魂之核", base, re.IGNORECASE):
+    if re.search(r"Rune|Idol|Soul Core|符文|神像|雕像|魔像|灵魂核心|灵魂之核", base, re.IGNORECASE):
         return False
     return not _is_socketed_jewel(si)
+
+
+def _parse_wegame_granted_skills(
+    raw_eq: Mapping[str, Any],
+    idx: dict[str, Any],
+) -> list[tuple[str, int | None, str]]:
+    """Parse WeGame `grantedSkills` entries into `(en_skill_name, level, pob_implicit_line)`."""
+    out: list[tuple[str, int | None, str]] = []
+    for entry in raw_eq.get("grantedSkills") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        vals = entry.get("values")
+        raw_val = (
+            strip_inline_markup(str(vals[0][0])).strip()
+            if isinstance(vals, list) and vals and vals[0]
+            else ""
+        )
+        if not raw_val:
+            continue
+        lvl: int | None = None
+        raw_skill = raw_val
+        m_lvl = re.match(r"^(?:等级|Level)\s*(\d+)\s+(.+)$", raw_val, re.IGNORECASE)
+        if m_lvl:
+            lvl = int(m_lvl.group(1))
+            raw_skill = m_lvl.group(2).strip()
+        norm_zh = re.sub(r"(?<=[\u3400-\u9fff])([IVX]+)$", r" \1", raw_skill)
+        en_skill = (
+            idx["gem_zh_to_en"].get(norm_zh)
+            or idx["gem_zh_to_en"].get(raw_skill)
+            or ZH_TO_EN_ALIASES.get(norm_zh)
+            or ZH_TO_EN_ALIASES.get(raw_skill)
+            or (raw_skill if not contains_cjk(raw_skill) else None)
+        )
+        if not en_skill:
+            continue
+        en_skill = en_skill.removesuffix(" Support").strip()
+        line = (
+            f"Grants Skill: Level {lvl} {en_skill}"
+            if lvl is not None
+            else f"Grants Skill: {en_skill}"
+        )
+        out.append((en_skill, lvl, line))
+    return out
 
 
 def _extract_gem_level_quality_reservation(
@@ -933,6 +988,7 @@ def wegame_bundle_to_pob2_xml(
     ws1_spirit = 0
     ws2_spirit = 0
     shared_spirit = 0
+    granted_skill_sources: dict[str, list[tuple[int, str, str, int | None]]] = {}
 
     raw_equips = (bundle.get("equipments") or {}).get("equipments") or []
     for raw_eq in raw_equips:
@@ -1031,13 +1087,16 @@ def wegame_bundle_to_pob2_xml(
                 raw_aug = strip_inline_markup(
                     str(si.get("baseType") or si.get("typeLine") or si.get("name") or "")
                 ).strip()
-                if raw_aug:
+                aug_f_path, _ = _decode_icon_asset_path(str(si.get("icon") or ""))
+                if raw_aug or aug_f_path:
                     aug_en = (
                         idx["zh_to_augment"].get(raw_aug)
                         or ZH_TO_EN_ALIASES.get(raw_aug)
+                        or (idx["dds_to_augment"].get(aug_f_path) if aug_f_path else None)
                         or raw_aug
                     )
-                    rune_names.append(aug_en)
+                    if aug_en:
+                        rune_names.append(aug_en)
 
         raw_sockets = raw_eq.get("sockets") if isinstance(raw_eq.get("sockets"), list) else []
         non_jewel_sockets = sum(
@@ -1048,6 +1107,12 @@ def wegame_bundle_to_pob2_xml(
         rune_mod_lines = _extract_mod_lines(raw_eq.get("runeMods"), prefix_tag="{enchant}{rune}")
         enchant_lines = _extract_mod_lines(raw_eq.get("enchantMods"), prefix_tag="{enchant}")
         implicit_lines = _extract_mod_lines(raw_eq.get("implicitMods"))
+        eq_granted_skills = _parse_wegame_granted_skills(raw_eq, idx)
+        existing_lower = {ln.lower() for ln in implicit_lines}
+        for _en_sk, _lvl, grant_line in eq_granted_skills:
+            if grant_line.lower() not in existing_lower:
+                implicit_lines.append(grant_line)
+                existing_lower.add(grant_line.lower())
         all_implicits = [*rune_mod_lines, *enchant_lines, *implicit_lines]
 
         explicit_lines = [
@@ -1079,6 +1144,15 @@ def wegame_bundle_to_pob2_xml(
         next_item_id += 1
         item_records.append((item_id, "\n".join(item_lines)))
         slot_bindings.append((slot_name, item_id))
+        item_display_name = (
+            f"{title}, {base_en}"
+            if rarity not in {"NORMAL", "MAGIC"} and title != base_en
+            else title
+        )
+        for en_sk, g_lvl, _grant_line in eq_granted_skills:
+            granted_skill_sources.setdefault(en_sk.lower(), []).append(
+                (item_id, slot_name, item_display_name, g_lvl)
+            )
 
     # 2. Passive tree jewels (`GetJewels`) -> exact 31 `JEWEL_SLOTS_0_5` nodeId bindings
     raw_jewel_payload = (
@@ -1234,9 +1308,23 @@ def wegame_bundle_to_pob2_xml(
         if not primary:
             continue
         sub_raw = [g for g in (raw_sk.get("socketedItems") or []) if isinstance(g, Mapping)]
-        if not sub_raw and primary[0] in seen_bare_actives:
+        is_item_granted = raw_sk.get("inventoryId") is None
+        matched_grant: tuple[int, str, str] | None = None
+        if is_item_granted:
+            primary_b_lvl, _, _, _ = _extract_gem_level_quality_reservation(
+                raw_sk.get("properties")
+            )
+            cands = granted_skill_sources.get(primary[1].lower())
+            if cands:
+                pick_i = next(
+                    (i for i, (_, _, _, gl) in enumerate(cands) if gl == primary_b_lvl),
+                    0,
+                )
+                g_iid, g_slot, g_name, _ = cands.pop(pick_i)
+                matched_grant = (g_iid, g_slot, g_name)
+        if not sub_raw and not matched_grant and primary[0] in seen_bare_actives:
             continue
-        if not sub_raw:
+        if not sub_raw and not matched_grant:
             seen_bare_actives.add(primary[0])
 
         gem_xml_rows: list[str] = []
@@ -1249,7 +1337,7 @@ def wegame_bundle_to_pob2_xml(
             b_lvl, c_lvl, qual, sp_flat = _extract_gem_level_quality_reservation(
                 g_obj.get("properties")
             )
-            if g_pos == 0 and sp_flat:
+            if g_pos == 0 and sp_flat and not is_item_granted:
                 demanded_spirit += sp_flat
             if spec_id and spec_id not in spectre_ids:
                 spectre_ids.append(spec_id)
@@ -1311,9 +1399,21 @@ def wegame_bundle_to_pob2_xml(
             best_group_score = g_score
             best_group_idx = cur_group_idx
 
+        skill_attrs = [
+            'enabled="true"',
+            f'mainActiveSkill="{main_active_idx}"',
+            f'mainActiveSkillCalcs="{main_active_idx}"',
+        ]
+        if matched_grant:
+            g_iid, g_slot, g_name = matched_grant
+            skill_attrs.append(f"source={xml_quoteattr(f'Item:{g_iid}:{g_name}')}")
+            skill_attrs.append(f"slot={xml_quoteattr(g_slot)}")
+            if g_slot in {"Weapon 1", "Weapon 2"}:
+                skill_attrs.extend(['set1="true"', 'set2="false"'])
+            elif g_slot in {"Weapon 1 Swap", "Weapon 2 Swap"}:
+                skill_attrs.extend(['set1="false"', 'set2="true"'])
         skill_groups_xml.append(
-            f'      <Skill enabled="true" mainActiveSkill="{main_active_idx}" '
-            f'mainActiveSkillCalcs="{main_active_idx}">\n'
+            f"      <Skill {' '.join(skill_attrs)}>\n"
             + "\n".join(gem_xml_rows)
             + "\n      </Skill>"
         )

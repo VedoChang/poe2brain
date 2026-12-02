@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "poe2brain"
-version = "0.2.5"
+version = "0.2.6"
 description = "Agent-native Path of Exile 2 intelligence engine: Patch 0.5.5 knowledge & ladder meta, poe.ninja build discovery, headless PoB2 math, live trade & arbitrage, exact crafting solver, and validated loot filter studio."
 authors = [{ name = "lifan-builds" }]
 readme = "README.md"
