@@ -3,7 +3,7 @@
 ## 1. Currency Baseline & Active Leagues
 
 - **Exalted Orb (`exalted = 1.0`) is the PoE2 unit currency**, NOT Chaos Orb!
-  - In `Forbidden Rites` (SC primary challenge league), `1 Divine ≈ 453–462 Exalted` and `1 Chaos ≈ 36.5 Exalted` (`1 Divine ≈ 12.7 Chaos`) — **always pull live rates via `poe2_currency_price` (`EconomyService.get_reference_rates`)**, never hardcode ratios.
+  - **Always pull live `Divine` / `Chaos` / `Exalted` ratios via `poe2_currency_price` (`EconomyService.get_reference_rates`)** — never hardcode exchange rates.
   - **Tiered Basic Currencies** trade independently at distinct premiums: `exalted` vs `greater-exalted-orb` vs `perfect-exalted-orb`, `chaos` vs `greater-chaos-orb` vs `perfect-chaos-orb`, `regal` vs `greater-regal-orb` vs `perfect-regal-orb`, `greater-orb-of-transmutation` / `perfect-orb-of-transmutation`, `greater-orb-of-augmentation` / `perfect-orb-of-augmentation`.
 - **Active League IDs** (identical across `trade2`, `poe2scout`, and `poe.ninja`):
   - `Forbidden Rites` (default SC challenge league)
@@ -20,8 +20,8 @@
 ### Tier 1: Bulk Currency, Omen, Essence, Gem & Base-Unique Snapshot (`15m` TTL)
 Combines two zero-CAPTCHA public APIs:
 1. **`https://api.poe2scout.com`** (**NEVER** `https://poe2scout.com/api`, which returns HTML):
-   - `/poe2/Leagues/{league}/ReferenceCurrencies` and `/poe2/Leagues/{league}/Items` (1,288+ priced Currencies & Uniques in Exalted).
-   - `/Currencies/ByCategory` across 17 categories: `currency`, `ritual` (50 Omens), `essences` (82), `ultimatum` (Soul Cores), `runes` (143), `abyss` (Gnawed/Preserved/Ancient Bones & Desecrated mats), `uncutgems`, `lineagesupportgems` (75), `fragments`, `breach`, `delirium`, `expedition`, `verisium` (Alloys), `incursion`, `idol`, `vaultkeys`, `vaal` — with 7-day `PriceLogs`.
+   - `/poe2/Leagues/{league}/ReferenceCurrencies` and `/poe2/Leagues/{league}/Items` (priced Currencies & Uniques in Exalted).
+   - `/Currencies/ByCategory` across categories: `currency`, `ritual` (Omens), `essences`, `ultimatum` (Soul Cores), `runes`, `abyss` (Gnawed/Preserved/Ancient Bones & Desecrated mats), `uncutgems`, `lineagesupportgems`, `fragments`, `breach`, `delirium`, `expedition`, `verisium` (Alloys), `incursion`, `idol`, `vaultkeys`, `vaal` — with 7-day `PriceLogs`.
    - `/Uniques/ByCategory` across 7 categories (`accessory`, `armour`, `flask`, `jewel`, `map`, `weapon`, `sanctum`) with `CurrentPrice`, `CurrentQuantity`, and **`IsChanceable`**.
 2. **`https://poe.ninja/poe2/api/economy/exchange/current/overview?league={league}&type={type}`**:
    - Adds **real in-game Currency Exchange liquidity** (`volumePrimaryValue` in Divines, `maxVolumeCurrency`) and 7-day sparklines across 13 exchange types (`Currency`, `Fragments`, `Runes`, `Essences`, `Ritual`, `SoulCores`, `Delirium`, `Breach`, `Expedition`, `Verisium`, `Abyss`, `UncutGems`, `LineageSupportGems`).
@@ -107,7 +107,7 @@ Use `poe2_scan_arbitrage` (`poe2 econ arbitrage --json`) rather than eyeballing 
 
 1. **Strip Aggregator Numeraire Lag First**: `poe2scout` and `poe.ninja` compute `Div/Ex` VWAP over different windows (`scout_divine_exalted` vs `ninja_divine_exalted`), creating illusory `13–18%` Exalted spreads on Divine-quoted items whose true Divine spread is `<0.5%`. Always normalize each source by its contemporaneous `Div/Ex` rate first.
 2. **Avoid Public `/api/trade2/exchange` Shark Traps**: `99%+` of PoE2 currency volume executes asynchronously inside **Alva's in-game Currency Exchange**. Public `/api/trade2/exchange` (`status_option="online"`) is thin and dominated by wide two-sided sharks and misclick tags — post two-way asynchronous Alva limit orders instead of crossing public bids.
-3. **Price Per-Unit Gold Friction (`profit_ex_per_10k_gold`)**: Alva taxes every unit moved (`~30 Gold` splinters, `~100 Gold` Exalted, `~280 Gold` Chaos, `~1,000 Gold` Divine/Omens/Perfect Runes). Flipping `1 Div <-> 450 Ex` burns `~45k Gold/cycle`; always quote bulk legs in **`Divine` or `Chaos`** rather than `Exalted` stacks.
+3. **Price Per-Unit Gold Friction (`profit_ex_per_10k_gold`)**: Alva taxes every unit moved (`~30 Gold` splinters, `~100 Gold` Exalted, `~280 Gold` Chaos, `~1,000 Gold` Divine/Omens/Perfect Runes). Flipping large Exalted stacks per Divine burns tens of thousands of Gold per cycle; always quote bulk legs in **`Divine` or `Chaos`** rather than `Exalted` stacks.
 4. **Patch `0.5.5` Conversion Rules & Bench Traps**:
    - **Valid Plays**: Multi-socket **`Masterwork Rune` + `Orb of Extraction` -> `Perfect Runes`** (`Orb of Extraction` extracts ALL socketed augments simultaneously, halving/thirding extraction cost on 2–3 socket trash gear), **`Origin Spark` + `Origin Cradle` -> `Origin Core`**, **`300x Simulacrum Splinter` -> `Simulacrum`**, **`DistilledEmotion` 3-to-1** up to `Concentrated Liquid Isolation`, and empirical drop-weighted **`Catalyst` / `Refined Catalyst` 3-to-1 EV**.
    - **Blocked Traps**: **`3x Greater Rune` CANNOT 3-to-1 into `Perfect Rune`**; **`Potent Liquid Melancholy / Ferocity / Contempt`** are NOT on the `DistilledEmotion` 3-to-1 ladder; and **`300x Breach Splinter` combines into `Revelatory Wombgift`** (requires non-tradeable **Hiveblood** at The Genesis Tree), NOT directly into a Breachstone.

@@ -36,7 +36,7 @@ Higher-tier basic orbs truncate every affix tier with `required_level < floor` o
 ### B. Essences & Patch `0.5` Verisium Alloys (Critical Distinction!)
 Do **NOT** confuse PoE1 Essences (reroll whole Rare) with PoE2's two distinct Essence classes:
 1. **Lesser / Normal / Greater Essences** = **`Magic -> Rare` Upgrade** (acts like a **targeted Regal Orb**: keeps existing 1–2 Magic mods and adds **1 guaranteed mod** from the Essence's category/tier). Cannot be used on Rare items!
-2. **Perfect Essences (`19`), Corrupted Essences (`6`: *Delirium, Horror, Hysteria, Insanity, Breach, Essence of the Abyss*), and Patch `0.5` Verisium Alloys (`13`)** = **`Rare -> Rare` Targeted Swap** (**removes `1` random existing explicit mod and adds `1` guaranteed high-tier/exclusive mod**!).
+2. **Perfect Essences, Corrupted Essences (*Delirium, Horror, Hysteria, Insanity, Breach, Essence of the Abyss*), and Patch `0.5` Verisium Alloys** = **`Rare -> Rare` Targeted Swap** (**removes `1` random existing explicit mod and adds `1` guaranteed high-tier/exclusive mod**!).
    - **Power Combo (`Sinistral / Dextral Crystallisation`)**: Activate **`Omen of Sinistral Crystallisation`** (forces removal of a **Prefix**) or **`Omen of Dextral Crystallisation`** (forces removal of a **Suffix**) before applying a Perfect Essence, Corrupted Essence, or Verisium Alloy! Example: if Suffixes are `3/3` finished (`+5 Lightning Skills`, `T1 Cast Speed`, `T1 Crit`), a Prefix-adding Perfect Essence + **`Sinistral Crystallisation`** removes a trash Prefix and adds a guaranteed `T1` Prefix with **`0%` risk to your finished Suffixes**!
 
 ### C. Fracturing Orb (`1/4` Rule)
