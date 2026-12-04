@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import atexit
+import functools
 import hashlib
+import json
 import logging
 import os
 import re
@@ -82,6 +84,32 @@ def _mcp_tool(fn: Callable[..., Any]) -> Callable[..., Any]:
     return fn
 
 
+def _wrap_mcp_output_guard(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Honor optional POE2BRAIN_MCP_MAX_BYTES spill limit without altering tool signatures."""
+
+    @functools.wraps(fn)
+    def _guarded(*args: Any, **kwargs: Any) -> Any:
+        result = fn(*args, **kwargs)
+        raw_limit = os.environ.get("POE2BRAIN_MCP_MAX_BYTES", "").strip()
+        if not raw_limit or not isinstance(result, (dict, list)):
+            return result
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            return result
+        if limit <= 0:
+            return result
+        from poe2brain.output_guard import OutputControls, serialize_json_payload
+
+        rendered = serialize_json_payload(result, OutputControls(max_bytes=limit))
+        parsed = json.loads(rendered)
+        if isinstance(parsed, dict) and parsed.get("truncated") is True:
+            return parsed
+        return result
+
+    return _guarded
+
+
 def get_mcp_server(profile: str = "full") -> Any:
     """Lazily import FastMCP and register MCP tools for the full or core profile."""
     from poe2brain.setup_tools import CORE_MCP_TOOL_NAMES, SUPPORTED_MCP_PROFILES
@@ -126,7 +154,7 @@ def get_mcp_server(profile: str = "full") -> Any:
     for fn in _MCP_TOOL_REGISTRY:
         if prof == "core" and fn.__name__ not in CORE_MCP_TOOL_NAMES:
             continue
-        server.tool()(fn)
+        server.tool()(_wrap_mcp_output_guard(fn))
     _MCP_SERVERS[prof] = server
     if prof == "full":
         globals()["mcp"] = server
@@ -668,9 +696,7 @@ def run_bootstrap_script(
 ) -> dict[str, Any]:
     from poe2brain.pob.bootstrap import bootstrap_pob2_runtime
 
-    paths = bootstrap_pob2_runtime(
-        force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir
-    )
+    paths = bootstrap_pob2_runtime(force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir)
     status = collect_engine_status()
     return {
         "ok": True,

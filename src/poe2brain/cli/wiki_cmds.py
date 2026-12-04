@@ -10,9 +10,11 @@ from rich.table import Table
 
 from poe2brain.cli.common import JsonOpt, _read_item_input, _run_cli, console
 from poe2brain.config import DEFAULT_LEAGUE
+from poe2brain.knowledge.tablet import TabletBudget, TabletToolMode
 from poe2brain.mcp_server import (
     execute_inspect_ascendancy,
     execute_meta_ladder,
+    execute_tablet_plan,
     execute_waystone_regex,
     get_knowledge_service,
 )
@@ -535,5 +537,133 @@ def wiki_regex_cmd(
                 f"  Item Check       : {ic['waystone_name']} -> {verdict} "
                 f"(revives={ic['revives_available']})"
             )
+
+    _run_cli(json_output, _compute, _render)
+
+
+@wiki_app.command("tablet")
+def wiki_tablet_cmd(
+    mode: Annotated[
+        TabletToolMode,
+        typer.Option("--mode", "-m", help="Mode: plan, inspect, or regex."),
+    ] = "plan",
+    goal: Annotated[
+        str,
+        typer.Option(
+            "--goal",
+            "-g",
+            help=(
+                "Farming goal for plan mode (currency, breach, delirium, expedition, "
+                "ritual, boss_rush, abyss, temple, xp, ssf)."
+            ),
+        ),
+    ] = "currency",
+    slots: Annotated[int, typer.Option("--slots", help="Map Device tablet slots (1-3).")] = 3,
+    budget: Annotated[
+        TabletBudget, typer.Option("--budget", help="Budget tier: starter, mid, or juice.")
+    ] = "mid",
+    avoid_mechanics: Annotated[
+        list[str] | None,
+        typer.Option("--avoid-mechanic", help="Mechanics to exclude from plan (CSV/repeatable)."),
+    ] = None,
+    tablet: Annotated[
+        str | None,
+        typer.Option(
+            "--tablet", "-t", help="Tablet base/alias for inspect mode (e.g. breach, 裂隙)."
+        ),
+    ] = None,
+    tablets: Annotated[
+        list[str] | None,
+        typer.Option("--tablets", help="Tablet bases for regex mode (CSV/repeatable)."),
+    ] = None,
+    want: Annotated[
+        list[str] | None,
+        typer.Option("--want", help="Desired tablet mod keywords for regex mode (CSV/repeatable)."),
+    ] = None,
+    avoid: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--avoid", help="Unwanted tablet mod keywords for regex mode (CSV/repeatable)."
+        ),
+    ] = None,
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            "--preset", help="Named tablet regex preset (e.g. breach_juice, ritual_nameless)."
+        ),
+    ] = None,
+    item_text: Annotated[
+        str | None, typer.Option("--item-text", help="Optional Tablet Ctrl+C text for inspect.")
+    ] = None,
+    file_path: Annotated[
+        Path | None, typer.Option("--file", help="Optional Tablet Ctrl+C file for inspect.")
+    ] = None,
+    max_chars: Annotated[
+        int, typer.Option("--max-chars", help="Maximum PoE2 Stash Search regex length (<= 50).")
+    ] = 50,
+    json_output: JsonOpt = False,
+) -> None:
+    """Plan, inspect, or compile <=50-char stash regexes for PoE2 0.5.5 Precursor Tablets."""
+
+    def _compute() -> dict[str, Any]:
+        raw_tab = _read_item_input(file_path=file_path, text=item_text, allow_empty=True)
+        return execute_tablet_plan(
+            mode=mode,
+            goal=goal,
+            slots=slots,
+            budget=budget,
+            avoid_mechanics=avoid_mechanics,
+            tablet=tablet,
+            item_text=raw_tab,
+            tablets=tablets,
+            want=want,
+            avoid=avoid,
+            preset=preset,
+            max_chars=max_chars,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        if "slots" in data:
+            console.print(
+                f"[bold cyan]PoE2 0.5.5 Tablet Plan[/bold cyan] "
+                f"(goal={data['goal']}, slots={data['effective_slots']}, budget={data['budget']})"
+            )
+            for slot_row in data["slots"]:
+                console.print(
+                    f"  Slot {slot_row['slot']}: [bold]{slot_row['tablet_base']}[/bold] "
+                    f"— {slot_row['role']} "
+                    f"(1P+1S hit={slot_row['combined_1p1s_probability_pct']:.1f}%)"
+                )
+            rx = data.get("stash_regex")
+            if rx:
+                console.print(
+                    f"  [bold]Stash Regex[/bold]: [green]{rx['regex']}[/green] "
+                    f"({rx['char_length']}/{rx['max_chars']} chars)"
+                )
+        elif "want_regex" in data:
+            rx = data["want_regex"]
+            console.print(
+                f"[bold cyan]Tablet Stash Regex[/bold cyan]: [green]{rx['regex']}[/green] "
+                f"({rx['char_length']}/{rx['max_chars']} chars)"
+            )
+            if data.get("avoid_regex"):
+                av = data["avoid_regex"]
+                console.print(
+                    f"  [bold]Avoid Regex[/bold]: [yellow]{av['regex']}[/yellow] "
+                    f"({av['char_length']}/{av['max_chars']} chars)"
+                )
+        else:
+            p_cnt = len(data.get("prefixes", []))
+            s_cnt = len(data.get("suffixes", []))
+            console.print(
+                f"[bold cyan]{data.get('tablet_base', 'Tablet')}[/bold cyan] "
+                f"({p_cnt} prefixes, {s_cnt} suffixes)"
+            )
+            ev = data.get("item_evaluation")
+            if ev:
+                console.print(
+                    f"  Verdict: [bold]{ev['verdict']}[/bold] "
+                    f"(matched={len(ev.get('matched_mods', []))})"
+                )
 
     _run_cli(json_output, _compute, _render)

@@ -23,7 +23,8 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_inspect_ascendancy",
     "poe2_meta_ladder",
     "poe2_waystone_regex",
-    # Pillar 2: Headless PoB2 (16)
+    "poe2_tablet_plan",
+    # Pillar 2: Headless PoB2 (18)
     "poe2_pob_load",
     "poe2_pob_stats",
     "poe2_pob_audit",
@@ -40,6 +41,8 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_pob_import_local",
     "poe2_pob_import_character",
     "poe2_pob_export",
+    "poe2_pob_fix_gaps",
+    "poe2_pob_spirit",
     # Pillar 3: Economy, Farming, Arbitrage, Trade & Triage (10)
     "poe2_currency_price",
     "poe2_market_scan",
@@ -81,7 +84,7 @@ EXPECTED_SUBMODULES: tuple[str, ...] = (
 
 def test_mcp_tool_registry_exact_count_and_names() -> None:
     registered_names = [fn.__name__ for fn in mcp_server._MCP_TOOL_REGISTRY]
-    assert len(registered_names) == 48
+    assert len(registered_names) == 51
     assert registered_names == EXPECTED_MCP_TOOL_NAMES
     assert mcp_server._MCP_TOOL_REGISTRY is common._MCP_TOOL_REGISTRY
 

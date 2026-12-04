@@ -43,6 +43,8 @@ from poe2brain.pob.bridge import (
     close_default_pob2_bridge,
     get_default_pob2_bridge,
 )
+from poe2brain.pob.fix_gaps import GapFixReport
+from poe2brain.pob.fix_gaps import fix_build_gaps as _fix_build_gaps
 from poe2brain.pob.hc_audit import (
     _evaluate_hc_rip_risks as _evaluate_hc_rip_risks,
 )
@@ -92,6 +94,8 @@ from poe2brain.pob.optimizer import (
 from poe2brain.pob.optimizer import (
     search_passive_tree as _search_passive_tree,
 )
+from poe2brain.pob.spirit import SpiritObjective, SpiritOptimizationReport
+from poe2brain.pob.spirit import optimize_spirit_reservations as _optimize_spirit_reservations
 from poe2brain.pob.stats import (
     _active_skill_names as _active_skill_names,
 )
@@ -1013,6 +1017,50 @@ class BuildService:
             league=league,
             offline_prices=offline_prices,
             rewrite_item_runes=_rewrite_item_runes,
+        )
+
+    def fix_gaps(
+        self,
+        slot: str = "main",
+        *,
+        target_ele_resist: float = 75.0,
+        target_chaos_resist: float = 60.0,
+        attr_buffer: int = 0,
+        max_passive_points: int = 3,
+        verify_in_pob: bool = True,
+    ) -> GapFixReport:
+        """Solve resistance and attribute deficits via zero-buy quests, runes, catalysts, nodes."""
+        return _fix_build_gaps(
+            self,
+            slot=slot,
+            target_ele_resist=target_ele_resist,
+            target_chaos_resist=target_chaos_resist,
+            attr_buffer=attr_buffer,
+            max_passive_points=max_passive_points,
+            verify_in_pob=verify_in_pob,
+        )
+
+    def optimize_spirit(
+        self,
+        slot: str = "main",
+        *,
+        weapon_set: int | None = None,
+        extra_spirit: int = 0,
+        include_skills: Sequence[str] | None = None,
+        exclude_skills: Sequence[str] | None = None,
+        candidate_skills: Sequence[str] | None = None,
+        objective: SpiritObjective = "balanced",
+    ) -> SpiritOptimizationReport:
+        """Audit Weapon Set 1/2 Spirit pools and solve exact 0/1 knapsack reservations."""
+        return _optimize_spirit_reservations(
+            self,
+            slot=slot,
+            weapon_set=weapon_set,
+            extra_spirit=extra_spirit,
+            include_skills=include_skills,
+            exclude_skills=exclude_skills,
+            candidate_skills=candidate_skills,
+            objective=objective,
         )
 
 

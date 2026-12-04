@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
+from typing import Any
 
+import click
 import typer
+from typer.core import TyperGroup
 
 from poe2brain.cli.common import (
     BuildLangOpt,
@@ -43,10 +47,123 @@ from poe2brain.cli.translate_cmds import register_translate_command
 from poe2brain.cli.web_cmds import register_web_commands
 from poe2brain.cli.wiki_cmds import wiki_app
 from poe2brain.mcp_server import collect_engine_status, run_with_service_cleanup
+from poe2brain.output_guard import (
+    OutputControls,
+    parse_fields_spec,
+    reset_output_controls,
+    set_output_controls,
+)
+
+
+def _extract_output_controls(args: list[str]) -> tuple[OutputControls, list[str]]:
+    """Hoist universal JSON output flags from anywhere in argv (before or after subcommands)."""
+    compact = False
+    full = False
+    fields_raw: list[str] = []
+    json_out: Path | None = None
+    max_bytes: int | None = None
+
+    positionals = [a for a in args if not a.startswith("-")]
+    is_wiki_mechanic = (
+        len(positionals) >= 2 and positionals[0] == "wiki" and (positionals[1] == "mechanic")
+    )
+
+    cleaned: list[str] = []
+    i = 0
+    n = len(args)
+    while i < n:
+        tok = args[i]
+        if tok == "--":
+            cleaned.extend(args[i:])
+            break
+        if tok == "--compact":
+            compact = True
+            if is_wiki_mechanic:
+                cleaned.append(tok)
+            i += 1
+            continue
+        if tok == "--full":
+            full = True
+            i += 1
+            continue
+        if tok == "--fields":
+            if i + 1 >= n:
+                raise click.UsageError("Option '--fields' requires a comma-separated value.")
+            fields_raw.append(args[i + 1])
+            i += 2
+            continue
+        if tok.startswith("--fields="):
+            fields_raw.append(tok.split("=", 1)[1])
+            i += 1
+            continue
+        if tok == "--json-out":
+            if i + 1 >= n:
+                raise click.UsageError("Option '--json-out' requires a file path.")
+            json_out = Path(args[i + 1])
+            i += 2
+            continue
+        if tok.startswith("--json-out="):
+            json_out = Path(tok.split("=", 1)[1])
+            i += 1
+            continue
+        if tok == "--max-bytes":
+            if i + 1 >= n:
+                raise click.UsageError("Option '--max-bytes' requires an integer byte limit.")
+            try:
+                max_bytes = int(args[i + 1])
+            except ValueError as exc:
+                raise click.BadParameter(
+                    f"Invalid integer for --max-bytes: {args[i + 1]!r}"
+                ) from exc
+            i += 2
+            continue
+        if tok.startswith("--max-bytes="):
+            raw_mb = tok.split("=", 1)[1]
+            try:
+                max_bytes = int(raw_mb)
+            except ValueError as exc:
+                raise click.BadParameter(f"Invalid integer for --max-bytes: {raw_mb!r}") from exc
+            i += 1
+            continue
+        cleaned.append(tok)
+        i += 1
+
+    controls = OutputControls(
+        compact=compact,
+        fields=parse_fields_spec(fields_raw),
+        json_out=json_out,
+        max_bytes=max_bytes,
+        full=full,
+    )
+    return controls, cleaned
+
+
+class _PoE2CliGroup(TyperGroup):
+    """Typer group supporting universal token-governance flags on every subcommand."""
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        controls, cleaned = _extract_output_controls(list(args))
+        ctx.meta["poe2_output_controls"] = controls
+        return super().parse_args(ctx, cleaned)
+
+    def invoke(self, ctx: click.Context) -> Any:
+        controls = ctx.meta.get("poe2_output_controls") or OutputControls()
+        token = set_output_controls(controls)
+        try:
+            return super().invoke(ctx)
+        finally:
+            reset_output_controls(token)
+
 
 app = typer.Typer(
     name="poe2",
-    help="poe2brain — Path of Exile 2 (0.5.5 / Forbidden Rites) intelligence CLI.",
+    cls=_PoE2CliGroup,
+    help=(
+        "poe2brain — Path of Exile 2 (0.5.5 / Forbidden Rites) intelligence CLI.\n\n"
+        "Universal --json output flags (accepted on any command): "
+        "--compact | --fields <dot.paths> | --json-out <file> | --max-bytes <N> | --full "
+        "(env: POE2BRAIN_MAX_JSON_BYTES)."
+    ),
     invoke_without_command=True,
 )
 

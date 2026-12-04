@@ -61,6 +61,8 @@ EXPECTED_BUILD_SERVICE_PUBLIC_METHODS = {
     "what_if",
     "find_megalomaniac_upgrades",
     "optimize_rune_sockets",
+    "fix_gaps",
+    "optimize_spirit",
 }
 
 

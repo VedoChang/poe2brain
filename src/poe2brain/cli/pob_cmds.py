@@ -26,10 +26,12 @@ from poe2brain.mcp_server import (
     ensure_pob_slot_loaded,
     execute_pob_calc_breakdown,
     execute_pob_compare,
+    execute_pob_fix_gaps,
     execute_pob_hc_audit,
     execute_pob_import_character,
     execute_pob_import_local,
     execute_pob_radius_jewels,
+    execute_pob_spirit,
     execute_pob_supports,
     execute_pob_what_if,
     get_build_service,
@@ -963,8 +965,7 @@ def pob_what_if_cmd(
             console.print(warning, markup=False)
         for sc in data.get("scenario_matrix", []):
             console.print(
-                f"    {sc['scenario']}  DPS={sc['effective_dps']:,.1f} | "
-                f"EHP={sc['total_ehp']:,.1f}"
+                f"    {sc['scenario']}  DPS={sc['effective_dps']:,.1f} | EHP={sc['total_ehp']:,.1f}"
             )
 
     _run_cli(json_output, _compute, _render)
@@ -1332,3 +1333,131 @@ def pob_day0_probe_cmd(
         console.print(table)
 
     _run_cli(json_output, _compute, _render)
+
+
+@pob_app.command("fix-gaps")
+def pob_fix_gaps_cmd(
+    slot: Annotated[str, typer.Option("--slot", help="Named PoB2 build slot.")] = "main",
+    target_ele: Annotated[
+        float, typer.Option("--target-ele", help="Target Fire/Cold/Lightning resistance %.")
+    ] = 75.0,
+    target_chaos: Annotated[
+        float, typer.Option("--target-chaos", help="Target Chaos resistance % (skipped if CI).")
+    ] = 60.0,
+    attr_buffer: Annotated[
+        int, typer.Option("--attr-buffer", help="Extra Str/Dex/Int headroom above gem/gear reqs.")
+    ] = 0,
+    max_points: Annotated[
+        int, typer.Option("--max-points", help="Max reachable passive points for Stage 4 fallback.")
+    ] = 3,
+    verify: Annotated[
+        bool, typer.Option("--verify/--no-verify", help="Verify rune swaps in PoB2 scratch slot.")
+    ] = True,
+    lang: BuildLangOpt = "en",
+    json_output: JsonOpt = False,
+) -> None:
+    """Solve resistance & attribute gaps via quest rewards, runes, catalysts, and nearby nodes."""
+
+    def _compute() -> dict[str, Any]:
+        return execute_pob_fix_gaps(
+            slot=slot,
+            target_ele_resist=target_ele,
+            target_chaos_resist=target_chaos,
+            attr_buffer=attr_buffer,
+            max_passive_points=max_points,
+            verify_in_pob=verify,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        status = (
+            "[green]RESOLVED[/green]"
+            if data.get("all_gaps_resolved")
+            else "[yellow]PARTIAL[/yellow]"
+        )
+        console.print(f"[bold cyan]PoB2 Gap Fixer ({data['slot_name']})[/bold cyan] — {status}")
+        for idx, step in enumerate(data.get("steps") or [], start=1):
+            v_tag = " [PoB2 verified]" if step.get("verified_in_pob") else ""
+            console.print(
+                f"  {idx}. [{step['stage']}] {step['action']} "
+                f"({step['slot_or_target']}, {step['cost_summary']}){v_tag}"
+            )
+        for rec in data.get("next_gear_recommendations") or []:
+            console.print(f"  [yellow]Next gear fix:[/yellow] {rec}")
+
+    _run_cli(json_output, _compute, _render, lang=lang)
+
+
+@pob_app.command("spirit")
+def pob_spirit_cmd(
+    slot: Annotated[str, typer.Option("--slot", help="Named PoB2 build slot.")] = "main",
+    weapon_set: Annotated[
+        int | None, typer.Option("--weapon-set", help="Weapon set to optimize (1 or 2).")
+    ] = None,
+    extra_spirit: Annotated[
+        int, typer.Option("--extra-spirit", help="Hypothetical extra Spirit headroom to simulate.")
+    ] = 0,
+    include: Annotated[
+        list[str] | None,
+        typer.Option("--include", help="Skills that must remain enabled (CSV/repeatable)."),
+    ] = None,
+    exclude: Annotated[
+        list[str] | None,
+        typer.Option("--exclude", help="Skills to exclude (CSV/repeatable)."),
+    ] = None,
+    candidates: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--candidates", help="Extra persistent buff/support candidates (CSV/repeatable)."
+        ),
+    ] = None,
+    objective: Annotated[
+        str, typer.Option("--objective", help="Optimization objective: balanced, dps, or ehp.")
+    ] = "balanced",
+    lang: BuildLangOpt = "en",
+    json_output: JsonOpt = False,
+) -> None:
+    """Audit Weapon Set 1/2 Spirit pools and solve exact 0/1 knapsack Spirit reservations."""
+
+    def _compute() -> dict[str, Any]:
+        obj = normalize_pob_objective(objective)
+        if obj not in ("balanced", "dps", "ehp"):
+            raise ValueError(
+                f"Unsupported --objective {objective!r}; expected balanced, dps, or ehp."
+            )
+        return execute_pob_spirit(
+            slot=slot,
+            weapon_set=weapon_set,
+            extra_spirit=extra_spirit,
+            include_skills=include,
+            exclude_skills=exclude,
+            candidate_skills=candidates,
+            objective=obj,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        console.print(
+            f"[bold cyan]PoB2 Spirit Optimizer ({data['slot_name']})[/bold cyan] "
+            f"(WS{data['active_weapon_set']}, budget={data['capacity']}, "
+            f"reserved={data['reserved_after']}, free={data['unreserved_after']})"
+        )
+        for pool in data.get("weapon_set_pools") or []:
+            ov = " [red]OVERFLOW[/red]" if pool.get("is_overflowing") else ""
+            console.print(
+                f"  WS{pool['weapon_set']}: {pool['spirit_reserved']}/{pool['spirit_total']} "
+                f"({pool['spirit_unreserved']:+d} free){ov}"
+            )
+        selected = ", ".join(
+            f"{s['skill_name']}({s['cost']})" for s in (data.get("selected_skills") or [])
+        )
+        console.print(f"  [green]Selected:[/green] {selected or 'none'}")
+        if data.get("dropped_skills"):
+            dropped = ", ".join(f"{s['skill_name']}({s['cost']})" for s in data["dropped_skills"])
+            console.print(f"  [yellow]Dropped :[/yellow] {dropped}")
+        bp = data.get("next_breakpoint")
+        if bp:
+            console.print(
+                f"  [cyan]Next breakpoint:[/cyan] +{bp['additional_spirit_needed']} Spirit "
+                f"({bp['kind']}: {bp.get('target_skill') or 'resolve overflow'})"
+            )
+
+    _run_cli(json_output, _compute, _render, lang=lang)

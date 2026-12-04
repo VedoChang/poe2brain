@@ -13,7 +13,12 @@ from poe2brain.config import (
     require_international,
     set_game_realm,
 )
-from poe2brain.knowledge import build_waystone_regex_plan
+from poe2brain.knowledge import (
+    TabletBudget,
+    TabletToolMode,
+    build_waystone_regex_plan,
+    run_tablet_tool,
+)
 from poe2brain.mcp import common
 
 
@@ -322,6 +327,73 @@ def poe2_waystone_regex(
             min_pack_size_pct=min_pack_size_pct,
             item_text=item_text,
             include_dangerous=include_dangerous,
+            max_chars=max_chars,
+        )
+    )
+
+
+def execute_tablet_plan(
+    *,
+    mode: TabletToolMode = "plan",
+    goal: str = "currency",
+    slots: int = 3,
+    budget: TabletBudget = "mid",
+    avoid_mechanics: list[str] | str | None = None,
+    tablet: str | None = None,
+    item_text: str | None = None,
+    tablets: list[str] | str | None = None,
+    want: list[str] | str | None = None,
+    avoid: list[str] | str | None = None,
+    preset: str | None = None,
+    max_chars: int = 50,
+) -> dict[str, Any]:
+    report = run_tablet_tool(
+        mode=mode,
+        goal=goal,
+        slots=slots,
+        budget=budget,
+        avoid_mechanics=avoid_mechanics,
+        tablet=tablet,
+        item_text=item_text,
+        tablets=tablets,
+        want=want,
+        avoid=avoid,
+        preset=preset,
+        max_chars=max_chars,
+        db_path=common.get_knowledge_service().db.db_path,
+    )
+    return report.model_dump(mode="json")
+
+
+@common._mcp_tool
+def poe2_tablet_plan(
+    mode: TabletToolMode = "plan",
+    goal: str = "currency",
+    slots: int = 3,
+    budget: TabletBudget = "mid",
+    avoid_mechanics: list[str] | str | None = None,
+    tablet: str | None = None,
+    item_text: str | None = None,
+    tablets: list[str] | str | None = None,
+    want: list[str] | str | None = None,
+    avoid: list[str] | str | None = None,
+    preset: str | None = None,
+    max_chars: int = 50,
+) -> dict[str, Any]:
+    """Plan, inspect, or compile <=50-char stash regexes for PoE2 0.5.5 Precursor Tablets."""
+    return common._safe_tool_call(
+        lambda: execute_tablet_plan(
+            mode=mode,
+            goal=goal,
+            slots=slots,
+            budget=budget,
+            avoid_mechanics=avoid_mechanics,
+            tablet=tablet,
+            item_text=item_text,
+            tablets=tablets,
+            want=want,
+            avoid=avoid,
+            preset=preset,
             max_chars=max_chars,
         )
     )

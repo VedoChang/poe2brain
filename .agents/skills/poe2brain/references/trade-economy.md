@@ -107,10 +107,19 @@ Use `poe2_scan_arbitrage` (`poe2 econ arbitrage --json`) rather than eyeballing 
 
 1. **Strip Aggregator Numeraire Lag First**: `poe2scout` and `poe.ninja` compute `Div/Ex` VWAP over different windows (`scout_divine_exalted` vs `ninja_divine_exalted`), creating illusory `13–18%` Exalted spreads on Divine-quoted items whose true Divine spread is `<0.5%`. Always normalize each source by its contemporaneous `Div/Ex` rate first.
 2. **Avoid Public `/api/trade2/exchange` Shark Traps**: `99%+` of PoE2 currency volume executes asynchronously inside **Alva's in-game Currency Exchange**. Public `/api/trade2/exchange` (`status_option="online"`) is thin and dominated by wide two-sided sharks and misclick tags — post two-way asynchronous Alva limit orders instead of crossing public bids.
-3. **Price Per-Unit Gold Friction (`profit_ex_per_10k_gold`)**: Alva taxes every unit moved (`~30 Gold` splinters, `~100 Gold` Exalted, `~280 Gold` Chaos, `~1,000 Gold` Divine/Omens/Perfect Runes). Flipping large Exalted stacks per Divine burns tens of thousands of Gold per cycle; always quote bulk legs in **`Divine` or `Chaos`** rather than `Exalted` stacks.
+3. **Price Exact Received-Item Gold Friction (`profit_ex_per_10k_gold`)**: Alva charges Gold strictly on the **received (left-side/bought)** item and quantity (`CurrencyExchange.datc64`, bundled in `data/alva_gold_fees.json`: `3g` splinters, `120g` Exalted, `160g` Chaos, `250g` Vaal Cultivation Orb / Extraction, `800g` Divine / Omen of Whittling, `1,500g` Masterwork Rune). Buying 1 Vaal Cultivation Orb (`250g`) and selling it for 4 Divine (`4 × 800 = 3,200g`) costs `3,450g` total. Flipping large Exalted stacks per Divine burns huge Gold per cycle; always quote bulk legs in **`Divine` or `Chaos`** rather than `Exalted` stacks.
 4. **Patch `0.5.5` Conversion Rules & Bench Traps**:
    - **Valid Plays**: Multi-socket **`Masterwork Rune` + `Orb of Extraction` -> `Perfect Runes`** (`Orb of Extraction` extracts ALL socketed augments simultaneously, halving/thirding extraction cost on 2–3 socket trash gear), **`Origin Spark` + `Origin Cradle` -> `Origin Core`**, **`300x Simulacrum Splinter` -> `Simulacrum`**, **`DistilledEmotion` 3-to-1** up to `Concentrated Liquid Isolation`, and empirical drop-weighted **`Catalyst` / `Refined Catalyst` 3-to-1 EV**.
    - **Blocked Traps**: **`3x Greater Rune` CANNOT 3-to-1 into `Perfect Rune`**; **`Potent Liquid Melancholy / Ferocity / Contempt`** are NOT on the `DistilledEmotion` 3-to-1 ladder; and **`300x Breach Splinter` combines into `Revelatory Wombgift`** (requires non-tradeable **Hiveblood** at The Genesis Tree), NOT directly into a Breachstone.
 5. **Capital Ceilings & Broke-to-Rich Compounding Ladder**:
    - Pass `--budget 5d` and `--gold <g>` to filter plays to a mapper's exact liquid bankroll and Gold cap.
    - Pass `--budget 250 --gold 80000 --ladder-target-divine 50` (`starting_exalted`, `gold_budget`, `target_divine` on `poe2_scan_arbitrage`) to chain multi-rung hideout conversions from `<1 Div` to `50+ Div` while transitioning quote tabs (`Exalted -> Chaos -> Divine`) to stay within Gold tax limits.
+
+---
+
+## 6. Endgame Precursor Tablet Planner & Stash Regex (`poe2_tablet_plan`)
+
+In Patch `0.5.5`, Precursor Tablets socket directly into the personal **Map Device** (up to 3 slots — not Watchtowers). Run `poe2 wiki tablet` (`poe2_tablet_plan`) for:
+- **`plan`**: Optimal 1–3 tablet base loadouts for `currency`, `breach`, `delirium`, `expedition`, `ritual`, `boss_rush`, `abyss`, `temple`, `xp`, or `ssf` with exact SQLite `mod_tiers` prefix/suffix roll probabilities and a compiled `<=50`-char stash regex.
+- **`inspect`**: Full legal prefix/suffix pool for any of the 8 `0.5.5` tablets (EN or ZH aliases) or a `keep` / `sell_high_value` / `reroll` verdict on pasted `Ctrl+C` tablet text.
+- **`regex`**: Verified `<=50`-char `want_regex` / `avoid_regex` directly against SQLite tablet mod pools with `0` false negatives.

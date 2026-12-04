@@ -2,7 +2,6 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
-import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -14,6 +13,7 @@ from rich.console import Console
 from poe2brain.config import GameRealm, get_game_realm
 from poe2brain.knowledge.zh_aliases import BuildLanguage, chinese_build_report
 from poe2brain.mcp_server import close_pob_services, format_domain_error, poe2_init
+from poe2brain.output_guard import serialize_json_payload
 
 console = Console()
 err_console = Console(stderr=True)
@@ -34,7 +34,7 @@ def set_open_browser(enabled: bool) -> None:
 
 
 def _emit_json(data: Any) -> None:
-    typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+    typer.echo(serialize_json_payload(data))
 
 
 def _maybe_print_tty_update_notice() -> None:
@@ -156,9 +156,7 @@ def _choose_first_realm() -> None:
     cli_pkg = sys.modules.get("poe2brain.cli")
     cli_sys = getattr(cli_pkg, "sys", sys) if cli_pkg is not None else sys
     prompt_fn = (
-        getattr(cli_pkg, "_prompt_realm", _prompt_realm)
-        if cli_pkg is not None
-        else _prompt_realm
+        getattr(cli_pkg, "_prompt_realm", _prompt_realm) if cli_pkg is not None else _prompt_realm
     )
     if cli_sys.stdin.isatty() and cli_sys.stderr.isatty() and get_game_realm() is None:
         poe2_init(prompt_fn())

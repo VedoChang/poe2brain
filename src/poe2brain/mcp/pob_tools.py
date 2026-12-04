@@ -721,3 +721,97 @@ def poe2_pob_export(
         return {"slot": slot, "format": fmt, "exported": exported}
 
     return common._safe_tool_call(_run)
+
+
+def execute_pob_fix_gaps(
+    *,
+    slot: str = "main",
+    target_ele_resist: float = 75.0,
+    target_chaos_resist: float = 60.0,
+    attr_buffer: int = 0,
+    max_passive_points: int = 3,
+    verify_in_pob: bool = True,
+) -> dict[str, Any]:
+    svc = common.get_build_service()
+    common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
+    return svc.fix_gaps(
+        slot=slot,
+        target_ele_resist=target_ele_resist,
+        target_chaos_resist=target_chaos_resist,
+        attr_buffer=attr_buffer,
+        max_passive_points=max_passive_points,
+        verify_in_pob=verify_in_pob,
+    ).model_dump(mode="json")
+
+
+@common._mcp_tool
+def poe2_pob_fix_gaps(
+    slot: str = "main",
+    target_ele_resist: float = 75.0,
+    target_chaos_resist: float = 60.0,
+    attr_buffer: int = 0,
+    max_passive_points: int = 3,
+    verify_in_pob: bool = True,
+    lang: BuildLanguage = "en",
+) -> dict[str, Any]:
+    """Solve resistance & attribute gaps via quest rewards, runes, catalysts, and nearby nodes."""
+    return common._safe_tool_call(
+        lambda: execute_pob_fix_gaps(
+            slot=slot,
+            target_ele_resist=target_ele_resist,
+            target_chaos_resist=target_chaos_resist,
+            attr_buffer=attr_buffer,
+            max_passive_points=max_passive_points,
+            verify_in_pob=verify_in_pob,
+        ),
+        lang=lang,
+    )
+
+
+def execute_pob_spirit(
+    *,
+    slot: str = "main",
+    weapon_set: int | None = None,
+    extra_spirit: int = 0,
+    include_skills: list[str] | str | None = None,
+    exclude_skills: list[str] | str | None = None,
+    candidate_skills: list[str] | str | None = None,
+    objective: Literal["balanced", "dps", "ehp"] = "balanced",
+) -> dict[str, Any]:
+    svc = common.get_build_service()
+    common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
+    return svc.optimize_spirit(
+        slot=slot,
+        weapon_set=weapon_set,
+        extra_spirit=extra_spirit,
+        include_skills=common._coerce_csv_or_list(include_skills) or None,
+        exclude_skills=common._coerce_csv_or_list(exclude_skills) or None,
+        candidate_skills=common._coerce_csv_or_list(candidate_skills) or None,
+        objective=objective,
+    ).model_dump(mode="json")
+
+
+@common._mcp_tool
+def poe2_pob_spirit(
+    slot: str = "main",
+    weapon_set: int | None = None,
+    extra_spirit: int = 0,
+    include_skills: list[str] | str | None = None,
+    exclude_skills: list[str] | str | None = None,
+    candidate_skills: list[str] | str | None = None,
+    objective: Literal["balanced", "dps", "ehp"] = "balanced",
+    lang: BuildLanguage = "en",
+) -> dict[str, Any]:
+    """Audit Weapon Set 1/2 Spirit pools and solve exact 0/1 knapsack Spirit reservations."""
+    return common._safe_tool_call(
+        lambda: execute_pob_spirit(
+            slot=slot,
+            weapon_set=weapon_set,
+            extra_spirit=extra_spirit,
+            include_skills=include_skills,
+            exclude_skills=exclude_skills,
+            candidate_skills=candidate_skills,
+            objective=objective,
+        ),
+        lang=lang,
+    )
