@@ -341,3 +341,168 @@ def test_canary_and_upstream_markdown_formatters() -> None:
     )
     assert "DRIFT DETECTED" in up_md
     assert "+39" in up_md
+
+
+def test_publish_gitcode_release_deletes_stale_assets_and_verifies_sha256(
+    tmp_path: Path,
+) -> None:
+    import publish_gitcode_release as pgr
+
+    web_file = tmp_path / "web_builds.json"
+    web_bytes = b'{"updated_at":"2026-12-04T23:55:00Z","builds":[]}\n'
+    web_file.write_bytes(web_bytes)
+    new_web_sha = hashlib.sha256(web_bytes).hexdigest()
+
+    manifest_file = tmp_path / "manifest.json"
+    manifest_bytes = b'{"updated_at":"2026-12-04T23:55:00Z"}\n'
+    manifest_file.write_bytes(manifest_bytes)
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+
+    state: dict[str, Any] = {
+        "assets": [
+            {
+                "name": "build-index.zip",
+                "type": "source",
+                "browser_download_url": "https://raw.gitcode.com/lifan-builds/poe2brain/archive/refs/heads/build-index.zip",
+            },
+            {
+                "id": 379473,
+                "name": "web_builds.json",
+                "type": "attach",
+                "size": 12,
+                "digest": "sha256:" + ("0" * 64),
+            },
+            {
+                "id": 379470,
+                "name": "manifest.json",
+                "type": "attach",
+                "size": len(manifest_bytes),
+                "digest": f"sha256:{manifest_sha}",
+            },
+        ],
+        "pending_web_asset": None,
+        "verify_polls_after_put": 0,
+    }
+    events: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        path = request.url.path
+        if request.method == "GET" and path.endswith("/releases/tags/build-index"):
+            assert request.headers.get("PRIVATE-TOKEN") == "tok-secret"
+            if state["pending_web_asset"] is not None:
+                state["verify_polls_after_put"] += 1
+                # Simulate brief Huawei OBS x-obs-callback delay on first verification poll
+                if state["verify_polls_after_put"] >= 2:
+                    state["assets"].append(state["pending_web_asset"])
+                    state["pending_web_asset"] = None
+            return httpx.Response(200, json={"tag_name": "build-index", "assets": state["assets"]})
+
+        if request.method == "PATCH" and path.endswith("/releases/build-index"):
+            events.append("PATCH")
+            return httpx.Response(200, json={"tag_name": "build-index", "assets": state["assets"]})
+
+        if request.method == "DELETE" and "/releases/build-index/attach_files/" in path:
+            attach_id = int(path.rsplit("/", 1)[-1])
+            events.append(f"DELETE:{attach_id}")
+            state["assets"] = [a for a in state["assets"] if a.get("id") != attach_id]
+            return httpx.Response(204)
+
+        if request.method == "GET" and path.endswith("/releases/build-index/upload_url"):
+            fname = request.url.params["file_name"]
+            events.append(f"UPLOAD_URL:{fname}")
+            return httpx.Response(
+                200,
+                json={
+                    "url": f"https://obs.example.invalid/releases/new_uuid/{fname}",
+                    "headers": {
+                        "Content-Type": "application/octet-stream",
+                        "x-obs-callback": "cb-token",
+                    },
+                },
+            )
+
+        if request.method == "PUT" and url.startswith("https://obs.example.invalid/"):
+            assert "PRIVATE-TOKEN" not in request.headers
+            assert request.headers.get("x-obs-callback") == "cb-token"
+            fname = path.rsplit("/", 1)[-1]
+            events.append(f"PUT:{fname}")
+            digest = hashlib.sha256(request.content).hexdigest()
+            state["pending_web_asset"] = {
+                "id": 999001,
+                "name": fname,
+                "type": "attach",
+                "size": len(request.content),
+                "digest": f"sha256:{digest}",
+            }
+            return httpx.Response(200)
+
+        raise AssertionError(f"Unexpected request: {request.method} {url}")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        urls = pgr.publish_gitcode_release(
+            token="tok-secret",
+            tag="build-index",
+            title="PoE2 Build Index",
+            notes="notes",
+            files=[web_file, manifest_file],
+            prerelease=True,
+            client=client,
+            verify_poll_delays=(0.0, 0.0),
+        )
+
+    assert events == [
+        "PATCH",
+        "DELETE:379473",
+        "UPLOAD_URL:web_builds.json",
+        "PUT:web_builds.json",
+    ]
+    assert urls == [
+        "https://gitcode.com/lifan-builds/poe2brain/releases/download/build-index/web_builds.json",
+        "https://gitcode.com/lifan-builds/poe2brain/releases/download/build-index/manifest.json",
+    ]
+    final_web = next(a for a in state["assets"] if a.get("name") == "web_builds.json")
+    assert final_web["id"] == 999001
+    assert final_web["digest"] == f"sha256:{new_web_sha}"
+
+
+def test_publish_gitcode_release_raises_when_post_upload_digest_stays_stale(
+    tmp_path: Path,
+) -> None:
+    import publish_gitcode_release as pgr
+
+    web_file = tmp_path / "web_builds.json"
+    web_file.write_bytes(b'{"updated_at":"2026-12-04T23:55:00Z"}\n')
+    stale_asset = {
+        "id": 379473,
+        "name": "web_builds.json",
+        "type": "attach",
+        "size": 38,
+        "digest": "sha256:" + ("f" * 64),
+    }
+
+    def stale_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path.endswith("/releases/tags/build-index"):
+            return httpx.Response(200, json={"tag_name": "build-index", "assets": [stale_asset]})
+        if request.method == "PATCH" and path.endswith("/releases/build-index"):
+            return httpx.Response(200, json={"tag_name": "build-index", "assets": [stale_asset]})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        if request.method == "GET" and path.endswith("/upload_url"):
+            return httpx.Response(200, json={"url": "https://obs.example.invalid/web_builds.json"})
+        if request.method == "PUT":
+            return httpx.Response(200)
+        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+    with httpx.Client(transport=httpx.MockTransport(stale_handler)) as client:
+        with pytest.raises(RuntimeError, match="post-upload asset verification failed.*web_builds"):
+            pgr.publish_gitcode_release(
+                token="tok-secret",
+                tag="build-index",
+                title="PoE2 Build Index",
+                notes="notes",
+                files=[web_file],
+                client=client,
+                verify_poll_delays=(0.0,),
+            )
