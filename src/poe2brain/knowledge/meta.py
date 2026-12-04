@@ -206,6 +206,7 @@ class AscendancyNotable(Poe2Model):
     is_multiple_choice: bool = False
     is_free_entry: bool = False
     choice_options: list[AscendancyChoiceOption] = Field(default_factory=list)
+    entry_small_choices: list[str] = Field(default_factory=list)
     prereq_notables: list[str] = Field(default_factory=list)
     min_points: int | None = None
     flavour_text: list[str] = Field(default_factory=list)
@@ -241,6 +242,7 @@ class AscendancySmallPassive(Poe2Model):
     node_id: int
     name: str
     stats: list[str] = Field(default_factory=list)
+    exclusive_entry_for: str | None = None
 
 
 class AscendancySummary(Poe2Model):
@@ -653,6 +655,49 @@ class MetaService:
                             bfs_parent[v] = u
                             bfs_q.append(v)
 
+                # Detect mutually-exclusive parallel small-passive entry bridges into a Notable
+                # (e.g. Ritualist's 3-way penalty bridges into Unfurled Finger: pick 1 of 3).
+                entry_choices_by_notable: dict[str, list[str]] = {}
+                exclusive_entry_by_small: dict[str, str] = {}
+                for nid, bnode in asc_node_map.items():
+                    if not bnode.get("isNotable") or nid not in bfs_dist:
+                        continue
+                    target_dist = bfs_dist[nid]
+                    small_preds = [
+                        p
+                        for p in sorted(asc_adj[nid])
+                        if bfs_dist.get(p) == target_dist - 1
+                        and not asc_node_map[p].get("isNotable")
+                        and not asc_node_map[p].get("isAscendancyStart")
+                    ]
+                    if len(small_preds) < 2:
+                        continue
+                    pred_stats_sigs = {
+                        tuple(
+                            str(s).strip()
+                            for s in (asc_node_map[p].get("stats") or [])
+                            if str(s).strip()
+                        )
+                        for p in small_preds
+                    }
+                    if len(pred_stats_sigs) < 2:
+                        continue
+                    n_label = eff_name_by_nid.get(nid, "")
+                    labels: list[str] = []
+                    for p in small_preds:
+                        p_stats = [
+                            str(s).strip()
+                            for s in (asc_node_map[p].get("stats") or [])
+                            if str(s).strip()
+                        ]
+                        p_nm = eff_name_by_nid.get(p, "")
+                        labels.append(
+                            f"{p_nm} ({'; '.join(p_stats)})" if p_stats else p_nm
+                        )
+                        if n_label:
+                            exclusive_entry_by_small[p] = n_label
+                    entry_choices_by_notable[nid] = sorted(labels)
+
                 notables: list[AscendancyNotable] = []
                 smalls: list[AscendancySmallPassive] = []
                 total_choice_opts = 0
@@ -738,6 +783,7 @@ class MetaService:
                                 ),
                                 is_free_entry=nid in free_entry_nids,
                                 choice_options=choice_opts,
+                                entry_small_choices=entry_choices_by_notable.get(nid, []),
                                 prereq_notables=prereqs,
                                 min_points=bfs_dist.get(nid),
                                 flavour_text=flav,
@@ -749,6 +795,7 @@ class MetaService:
                                 node_id=eff_id,
                                 name=eff_name,
                                 stats=eff_stats,
+                                exclusive_entry_for=exclusive_entry_by_small.get(nid),
                             )
                         )
 

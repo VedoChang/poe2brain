@@ -652,7 +652,7 @@ def collect_engine_status() -> EngineStatus:
 def run_bootstrap_script(
     *,
     force: bool = False,
-    cn: bool = False,
+    cn: bool | None = None,
     mirror: str | None = None,
     pob2_app_dir: Path | None = None,
 ) -> dict[str, Any]:

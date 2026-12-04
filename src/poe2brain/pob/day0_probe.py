@@ -587,6 +587,89 @@ def _build_ascendancy_graph(
     return cls_idx, cls_internal, asc_idx, asc_internal, start_skill, notable_paths, choice_opts
 
 
+def _all_shortest_notable_paths(
+    tree_data: Mapping[str, Any], ascendancy_name: str, *, max_paths: int = 6
+) -> dict[str, list[list[int]]]:
+    """Enumerate all shortest paths from ascendancy start to each notable (up to `max_paths`).
+
+    Allows probes to evaluate every parallel entry bridge (e.g. Ritualist's 1-of-3 penalty
+    small passives into Unfurled Finger) instead of relying on arbitrary BFS node-ID order.
+    """
+    classes = tree_data.get("classes") or []
+    replace_from: str | None = None
+    for cinfo in classes:
+        if not isinstance(cinfo, Mapping):
+            continue
+        for ainfo in cinfo.get("ascendancies") or []:
+            if isinstance(ainfo, Mapping) and str(ainfo.get("name") or "") == ascendancy_name:
+                replace_from = str(ainfo["replace"]) if ainfo.get("replace") else None
+                break
+
+    source_asc = replace_from or ascendancy_name
+    nodes = tree_data.get("nodes") or {}
+    asc_nodes: dict[str, Mapping[str, Any]] = {
+        str(nid): nd
+        for nid, nd in nodes.items()
+        if isinstance(nd, Mapping)
+        and str(nd.get("ascendancyName") or "") == source_asc
+        and not nd.get("isMultipleChoiceOption")
+    }
+    adj: dict[str, set[str]] = {nid: set() for nid in asc_nodes}
+    start_nid: str | None = None
+    for nid, nd in asc_nodes.items():
+        if nd.get("isAscendancyStart"):
+            start_nid = nid
+        for c in nd.get("connections") or []:
+            cid = str(c.get("id") if isinstance(c, Mapping) else c)
+            if cid in asc_nodes:
+                adj[nid].add(cid)
+                adj[cid].add(nid)
+    if start_nid is None:
+        return {}
+
+    dist: dict[str, int] = {start_nid: 0}
+    parents: dict[str, list[str]] = {start_nid: []}
+    q = deque([start_nid])
+    while q:
+        u = q.popleft()
+        for v in sorted(adj[u]):
+            if v not in dist:
+                dist[v] = dist[u] + 1
+                parents[v] = [u]
+                q.append(v)
+            elif dist[v] == dist[u] + 1:
+                parents[v].append(u)
+
+    def eff_name(nid: str) -> str:
+        nd = asc_nodes[nid]
+        if replace_from and isinstance(nd.get("options"), Mapping):
+            ov = nd["options"].get(ascendancy_name)
+            if isinstance(ov, Mapping) and ov.get("name"):
+                return str(ov["name"]).strip()
+        return str(nd.get("name") or "").strip()
+
+    def eff_skill(nid: str) -> int:
+        return int(asc_nodes[nid].get("skill") or nid)
+
+    def _chains(nid: str) -> list[list[int]]:
+        if nid == start_nid:
+            return [[eff_skill(start_nid)]]
+        out: list[list[int]] = []
+        sk = eff_skill(nid)
+        for p in parents.get(nid, ()):
+            for prefix in _chains(p):
+                out.append([*prefix, sk])
+                if len(out) >= max_paths:
+                    return out
+        return out
+
+    result: dict[str, list[list[int]]] = {}
+    for nid, nd in asc_nodes.items():
+        if nd.get("isNotable") and nid in dist:
+            result[eff_name(nid)] = _chains(nid)
+    return result
+
+
 def _build_probe_xml(
     *,
     tree_version: str,
@@ -730,6 +813,7 @@ def probe_ascendancy_day0(
     cls_idx, cls_internal, asc_idx, asc_internal, start_skill, notable_paths, choice_opts = (
         _build_ascendancy_graph(td, detail.name)
     )
+    alt_notable_paths = _all_shortest_notable_paths(td, detail.name)
     tree_nodes = td.get("nodes") or {}
     small_nodes = _collect_connected_small_tree_nodes(
         tree_nodes, detail.class_name, count=60
@@ -814,9 +898,12 @@ def probe_ascendancy_day0(
     inflation_warnings: list[str] = []
 
     for n in detail.notables:
-        path = notable_paths.get(n.name)
-        if not path:
+        cand_paths = alt_notable_paths.get(n.name) or (
+            [notable_paths[n.name]] if n.name in notable_paths else []
+        )
+        if not cand_paths:
             continue
+        path = cand_paths[0]
         paid_in_path = [x for x in path if x != start_skill and x not in free_entry_skills]
         pts = 0 if n.is_free_entry else max(1, len(paid_in_path))
         opts = choice_opts.get(n.name) or []
@@ -825,26 +912,27 @@ def probe_ascendancy_day0(
         best_nodes: list[int] = path
         active_nms = [*n.prereq_notables, n.name]
 
+        def _score(st_val: BuildStats) -> float:
+            return _safe_ratio(st_val.effective_dps, base_st.effective_dps) + 0.5 * _safe_ratio(
+                st_val.total_ehp, base_st.total_ehp
+            )
+
         if opts:
-            # Test each choice option and keep highest combined DPS/EHP score
-            for opt_nm, opt_sk in opts:
-                cand_nodes = [*path, opt_sk]
-                st = eval_nodes(cand_nodes, detail.name, asc_idx, asc_internal, active_nms)
-                score = _safe_ratio(st.effective_dps, base_st.effective_dps) + 0.5 * _safe_ratio(
-                    st.total_ehp, base_st.total_ehp
-                )
-                prev_score = (
-                    -1.0
-                    if best_st is None
-                    else _safe_ratio(best_st.effective_dps, base_st.effective_dps)
-                    + 0.5 * _safe_ratio(best_st.total_ehp, base_st.total_ehp)
-                )
-                if score > prev_score:
-                    best_st = st
-                    chosen_opt_name = opt_nm
-                    best_nodes = cand_nodes
+            # Test each shortest bridge path x choice option and keep highest combined score
+            for p_cand in cand_paths:
+                for opt_nm, opt_sk in opts:
+                    cand_nodes = [*p_cand, opt_sk]
+                    st = eval_nodes(cand_nodes, detail.name, asc_idx, asc_internal, active_nms)
+                    if best_st is None or _score(st) > _score(best_st):
+                        best_st = st
+                        chosen_opt_name = opt_nm
+                        best_nodes = cand_nodes
         else:
-            best_st = eval_nodes(path, detail.name, asc_idx, asc_internal, active_nms)
+            for p_cand in cand_paths:
+                st = eval_nodes(p_cand, detail.name, asc_idx, asc_internal, active_nms)
+                if best_st is None or _score(st) > _score(best_st):
+                    best_st = st
+                    best_nodes = p_cand
 
         assert best_st is not None
         best_opt_skill[n.name] = (chosen_opt_name, best_nodes)

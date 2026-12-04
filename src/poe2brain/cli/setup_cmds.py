@@ -333,9 +333,15 @@ def bootstrap_pob2_cmd(
         bool, typer.Option("--force", help="Force re-seed/rebuild of LuaJIT + PathOfBuilding-PoE2.")
     ] = False,
     cn: Annotated[
-        bool,
-        typer.Option("--cn", help="Prefer China GitHub mirrors before falling back to github.com."),
-    ] = False,
+        bool | None,
+        typer.Option(
+            "--cn/--no-cn",
+            help=(
+                "Prefer China GitHub mirrors before falling back to github.com "
+                "(auto-enabled when `poe2 init cn` is set)."
+            ),
+        ),
+    ] = None,
     mirror: Annotated[
         str | None,
         typer.Option(
@@ -437,7 +443,7 @@ def setup_mcp_cmd(
         str,
         typer.Option(
             "--profile",
-            help="MCP profile: 'full' (48 tools) or 'core' (smaller set for DeepSeek/Qwen).",
+            help="MCP profile: 'full' (55 tools) or 'core' (smaller set for DeepSeek/Qwen).",
         ),
     ] = "full",
     copy: Annotated[

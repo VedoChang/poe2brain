@@ -37,6 +37,7 @@ from poe2brain.config import (
     REPO_ROOT,
     USER_AGENT,
     Pob2RuntimePaths,
+    get_game_realm,
     get_pob2_paths,
     get_saved_pob2_app_dir,
     set_saved_pob2_app_dir,
@@ -143,10 +144,18 @@ def _download_with_mirror_fallback(
     """Download a GitHub archive with automatic mirror fallback on network errors."""
     candidates = _candidate_github_urls(raw_url, cn=cn, mirror=mirror)
     errors: list[str] = []
+    # Fail fast on blocked/blackholed hosts (e.g. github.com in mainland CN) so
+    # mirror fallback kicks in quickly instead of hanging an AI shell for 180s.
+    http_timeout = httpx.Timeout(
+        connect=min(12.0, timeout),
+        read=min(30.0, timeout),
+        write=min(15.0, timeout),
+        pool=min(15.0, timeout),
+    )
     with httpx.Client(
         headers={"User-Agent": USER_AGENT},
         follow_redirects=True,
-        timeout=timeout,
+        timeout=http_timeout,
     ) as client:
         for url in candidates:
             try:
@@ -566,12 +575,13 @@ def bootstrap_pob2_runtime(
     pob2_app_dir: Path | None = None,
     force: bool = False,
     timeout: float = 240.0,
-    cn: bool = False,
+    cn: bool | None = None,
     mirror: str | None = None,
 ) -> Pob2RuntimePaths:
     """Provision the headless PathOfBuilding-PoE2 runtime on Windows, macOS, or Linux."""
     if pob2_app_dir is not None:
         set_saved_pob2_app_dir(pob2_app_dir)
+    eff_cn = (get_game_realm() == "cn") if cn is None else bool(cn)
     paths = get_pob2_paths(pob2_dir)
     commit_match = is_pob2_commit_current(paths)
     if not force and paths.is_ready and commit_match is not False:
@@ -579,10 +589,10 @@ def bootstrap_pob2_runtime(
 
     if os.name == "nt":
         return _bootstrap_windows(
-            paths, force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir
+            paths, force=force, cn=eff_cn, mirror=mirror, pob2_app_dir=pob2_app_dir
         )
 
-    use_mirror = cn or bool(mirror or os.environ.get("POE2BRAIN_GITHUB_MIRROR", "").strip())
+    use_mirror = eff_cn or bool(mirror or os.environ.get("POE2BRAIN_GITHUB_MIRROR", "").strip())
     if BOOTSTRAP_SCRIPT_PATH.is_file() and not use_mirror:
         env = os.environ.copy()
         env["POE2BRAIN_POB2_DIR"] = str(paths.root_dir)
@@ -606,4 +616,4 @@ def bootstrap_pob2_runtime(
             raise RuntimeError(f"bootstrap_pob2.sh failed (rc={proc.returncode}): {detail}")
         return refreshed
 
-    return _bootstrap_posix_python(paths, force=force, timeout=timeout, cn=cn, mirror=mirror)
+    return _bootstrap_posix_python(paths, force=force, timeout=timeout, cn=eff_cn, mirror=mirror)
