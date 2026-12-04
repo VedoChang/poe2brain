@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -167,7 +168,8 @@ def test_cli_universal_output_flags_before_and_after_subcommand(
     for bad_limit in ("0", "-10"):
         res_bad = runner.invoke(app, ["--max-bytes", bad_limit, "version", "--json"])
         assert res_bad.exit_code != 0
-        assert "--max-bytes" in res_bad.output
+        plain_err = re.sub(r"\x1b\[[0-9;]*m", "", res_bad.output)
+        assert "--max-bytes" in plain_err
 
 
 def test_project_fields_preserves_empty_lists_and_deep_nested_list_shapes() -> None:
