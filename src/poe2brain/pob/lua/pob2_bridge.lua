@@ -142,7 +142,7 @@ else
 	local INITIAL_PPID = ffi.C.getppid()
 	checkParentAlive = function()
 		local curPpid = ffi.C.getppid()
-		if curPpid ~= INITIAL_PPID or curPpid <= 1 then
+		if curPpid ~= INITIAL_PPID or (INITIAL_PPID > 1 and curPpid <= 1) then
 			os.exit(0)
 		end
 	end
