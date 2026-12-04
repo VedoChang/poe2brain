@@ -133,6 +133,8 @@ class Pob2Bridge:
         self.bootstrap_timeout = bootstrap_timeout
         self._explicit_idle_timeout = idle_timeout_seconds
         self._explicit_socket_path = Path(socket_path) if socket_path is not None else None
+        self._auto_daemon_checked = False
+        self._auto_daemon_path: Path | None = None
         self.use_daemon = use_daemon
         self._lock = threading.RLock()
         self._proc: subprocess.Popen[str] | None = None
@@ -177,7 +179,17 @@ class Pob2Bridge:
         if self._explicit_pob2_dir is not None:
             return None
         env_sock = os.environ.get(POB_SOCKET_ENV_VAR, "").strip()
-        return Path(env_sock) if env_sock else None
+        if env_sock:
+            return Path(env_sock)
+        auto = os.environ.get("POE2BRAIN_POB_AUTO_DAEMON", "").strip().lower()
+        if auto in ("1", "true", "yes") and "PYTEST_CURRENT_TEST" not in os.environ:
+            if not self._auto_daemon_checked:
+                self._auto_daemon_checked = True
+                from poe2brain.pob.daemon import ensure_background_daemon
+
+                self._auto_daemon_path = ensure_background_daemon()
+            return self._auto_daemon_path
+        return None
 
     @property
     def is_running(self) -> bool:

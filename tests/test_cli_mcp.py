@@ -100,8 +100,10 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
         assert res.exit_code == 0, f"Failed --help for group {group}: {res.stdout}"
 
     for sub_args in (
+        ["lang", "--help"],
         ["wiki", "regex", "--help"],
         ["wiki", "tablet", "--help"],
+        ["wiki", "relic", "--help"],
         ["pob", "compare", "--help"],
         ["pob", "hc-audit", "--help"],
         ["pob", "calc-breakdown", "--help"],
@@ -110,6 +112,10 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
         ["pob", "what-if", "--help"],
         ["pob", "fix-gaps", "--help"],
         ["pob", "spirit", "--help"],
+        ["pob", "tree", "--help"],
+        ["pob", "daemon", "--help"],
+        ["craft", "next", "--help"],
+        ["craft", "sweetspot", "--help"],
         ["trade", "triage", "--help"],
         ["trade", "plan", "--help"],
         ["ninja", "snapshots", "--help"],
@@ -1422,7 +1428,7 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
             await session.initialize()
             tools_resp = await session.list_tools()
             names = {t.name for t in tools_resp.tools}
-            assert len(names) == 51
+            assert len(names) == 55
             assert {
                 "poe2_status",
                 "poe2_farming_strategy",
@@ -1430,6 +1436,7 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
                 "poe2_meta_ladder",
                 "poe2_waystone_regex",
                 "poe2_tablet_plan",
+                "poe2_relic_plan",
                 "poe2_pob_compare",
                 "poe2_pob_hc_audit",
                 "poe2_pob_calc_breakdown",
@@ -1438,6 +1445,9 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
                 "poe2_pob_what_if",
                 "poe2_pob_fix_gaps",
                 "poe2_pob_spirit",
+                "poe2_pob_tree",
+                "poe2_craft_next",
+                "poe2_craft_sweetspot",
                 "poe2_triage_dump",
                 "poe2_plan_upgrades",
                 "poe2_scan_craft_profit",

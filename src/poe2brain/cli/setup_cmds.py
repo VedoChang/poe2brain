@@ -17,7 +17,7 @@ from poe2brain.cli.common import (
     console,
     set_open_browser,
 )
-from poe2brain.config import GameRealm
+from poe2brain.config import GameRealm, get_preferred_language, set_preferred_language
 from poe2brain.mcp_server import (
     collect_engine_status,
     poe2_init,
@@ -576,8 +576,35 @@ def uninstall_cmd(
     )
 
 
+def lang_cmd(
+    locale: Annotated[
+        str | None,
+        typer.Argument(help="Preferred output language: en, zh-CN, or zh-TW (omit to view)."),
+    ] = None,
+    json_output: JsonOpt = False,
+) -> None:
+    """View or persist the default output language (en, zh-CN, zh-TW) across CLI and MCP."""
+    if locale is not None:
+        current = set_preferred_language(locale)
+        changed = True
+    else:
+        current = get_preferred_language()
+        changed = False
+    payload = {
+        "language": current,
+        "changed": changed,
+        "supported": ["en", "zh-CN", "zh-TW"],
+    }
+    if json_output:
+        _emit_json(payload)
+    else:
+        action = "Saved language" if changed else "Current language"
+        typer.echo(f"{action}: {current} (supported: en, zh-CN, zh-TW)")
+
+
 def register_setup_commands(app: typer.Typer) -> None:
     app.command("init")(init_cmd)
+    app.command("lang")(lang_cmd)
     app.callback()(_root_callback)
     app.command("status")(version_cmd)
     app.command("version")(version_cmd)

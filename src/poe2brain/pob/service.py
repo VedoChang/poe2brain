@@ -111,6 +111,20 @@ from poe2brain.pob.stats import (
 from poe2brain.pob.stats import (
     _to_build_stats as _to_build_stats,
 )
+from poe2brain.pob.tree_ops import (
+    PassivePruneReport,
+    PassiveWheelReport,
+    WeaponSetTreeReport,
+)
+from poe2brain.pob.tree_ops import (
+    analyze_weapon_set_tree as _analyze_weapon_set_tree,
+)
+from poe2brain.pob.tree_ops import (
+    prune_passive_nodes as _prune_passive_nodes,
+)
+from poe2brain.pob.tree_ops import (
+    rank_passive_wheels as _rank_passive_wheels,
+)
 from poe2brain.pob.upgrades import (
     ASCENDANCY_RESPEC_MULTIPLIER_0_5_5 as ASCENDANCY_RESPEC_MULTIPLIER_0_5_5,
 )
@@ -1063,6 +1077,57 @@ class BuildService:
             exclude_skills=exclude_skills,
             candidate_skills=candidate_skills,
             objective=objective,
+        )
+
+    def rank_passive_wheels(
+        self,
+        slot: str = "main",
+        *,
+        stat: str = "FullDPS",
+        max_path_dist: int = 10,
+        top_n: int = 8,
+        tree_path: Path | str | None = None,
+    ) -> PassiveWheelReport:
+        """Group top unallocated notables into passive wheels and evaluate exact joint gain."""
+        return _rank_passive_wheels(
+            self,
+            slot=slot,
+            stat=stat,
+            max_path_dist=max_path_dist,
+            top_n=top_n,
+            tree_path=tree_path,
+        )
+
+    def prune_passive_nodes(
+        self,
+        slot: str = "main",
+        *,
+        stat: str = "FullDPS",
+        top_n: int = 10,
+        max_evals: int = 25,
+        tree_path: Path | str | None = None,
+    ) -> PassivePruneReport:
+        """Find safe removable leaf passives ranked by lowest DPS/EHP loss and Gold cost."""
+        return _prune_passive_nodes(
+            self,
+            slot=slot,
+            stat=stat,
+            top_n=top_n,
+            max_evals=max_evals,
+            tree_path=tree_path,
+        )
+
+    def analyze_weapon_set_tree(
+        self,
+        slot: str = "main",
+        *,
+        tree_path: Path | str | None = None,
+    ) -> WeaponSetTreeReport:
+        """Audit Weapon Set 1/2 passive split, skill bindings, and 24-point capacity."""
+        return _analyze_weapon_set_tree(
+            self,
+            slot=slot,
+            tree_path=tree_path,
         )
 
 

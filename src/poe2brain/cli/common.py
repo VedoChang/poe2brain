@@ -10,7 +10,8 @@ from typing import Annotated, Any
 import typer
 from rich.console import Console
 
-from poe2brain.config import GameRealm, get_game_realm
+from poe2brain.config import GameRealm, get_game_realm, get_preferred_language
+from poe2brain.i18n.resolver import _normalize_locale, is_zh_language
 from poe2brain.knowledge.zh_aliases import BuildLanguage, chinese_build_report
 from poe2brain.mcp_server import close_pob_services, format_domain_error, poe2_init
 from poe2brain.output_guard import serialize_json_payload
@@ -23,7 +24,10 @@ JsonOpt = Annotated[
     typer.Option("--json", help="Emit structured JSON output."),
 ]
 
-BuildLangOpt = Annotated[BuildLanguage, typer.Option("--lang", help="Game name language (en, zh).")]
+BuildLangOpt = Annotated[
+    BuildLanguage | None,
+    typer.Option("--lang", help="Output language (en, zh, zh-CN, zh-TW; defaults to `poe2 lang`)."),
+]
 
 _CLI_OPEN_BROWSER: bool = False
 
@@ -62,10 +66,11 @@ def _run_cli(
     compute_fn: Callable[[], Any],
     render_fn: Callable[[Any], None],
     *,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
     suppress_update_notice: bool = False,
 ) -> None:
     global _CLI_OPEN_BROWSER
+    eff_lang: BuildLanguage = lang if lang is not None else get_preferred_language()
     bg_update_thread: Any = None
     if not json_output and not suppress_update_notice and sys.stderr.isatty():
         import threading
@@ -80,13 +85,17 @@ def _run_cli(
             if not json_output:
                 _choose_first_realm()
             result = compute_fn()
-            if lang == "zh":
-                result = chinese_build_report(result, display=not json_output)
+            if is_zh_language(eff_lang) and isinstance(result, dict):
+                result = chinese_build_report(
+                    result,
+                    display=not json_output,
+                    locale=_normalize_locale(eff_lang),
+                )
         except typer.Exit:
             raise
         except Exception as exc:
             err_payload = format_domain_error(
-                exc, lang=lang, open_browser=True if _CLI_OPEN_BROWSER else None
+                exc, lang=eff_lang, open_browser=True if _CLI_OPEN_BROWSER else None
             )
             if json_output:
                 _emit_json(err_payload)
@@ -168,8 +177,9 @@ def _display_effective_dps(stats: dict[str, Any]) -> str:
     return f"{label} {stats['effective_dps']:,.1f}"
 
 
-def _display_pob_selection(stats: dict[str, Any], lang: BuildLanguage = "en") -> str:
-    if lang == "zh":
+def _display_pob_selection(stats: dict[str, Any], lang: BuildLanguage | None = None) -> str:
+    eff = lang if lang is not None else get_preferred_language()
+    if is_zh_language(eff):
         line = (
             f"PoB 计算使用武器组 {stats['weapon_set'] or '?'}、"
             f"技能组 {stats['calculated_skill_group'] or '?'}"
@@ -214,9 +224,10 @@ def _render_audited_spirit(audit: dict[str, Any]) -> None:
 
 
 def _render_build_stats(
-    data: dict[str, Any], title: str = "PoB2 Build Stats", lang: BuildLanguage = "en"
+    data: dict[str, Any], title: str = "PoB2 Build Stats", lang: BuildLanguage | None = None
 ) -> None:
-    if lang == "zh":
+    eff = lang if lang is not None else get_preferred_language()
+    if is_zh_language(eff):
         cls = " / ".join(filter(None, (data["class_name"], data["ascendancy_name"])))
         typer.echo(f"{data['level']} 级 {cls}（{data.get('slot', 'main')}）")
         typer.echo(_display_pob_selection(data, lang))

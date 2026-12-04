@@ -819,3 +819,51 @@ def poe2_pob_spirit(
         ),
         lang=lang,
     )
+
+
+def execute_pob_tree(
+    *,
+    mode: Literal["rank-wheels", "prune", "weapon-set"] = "rank-wheels",
+    slot: str = "main",
+    stat: str = "FullDPS",
+    max_path_dist: int = 10,
+    top_n: int = 8,
+    max_evals: int = 25,
+) -> dict[str, Any]:
+    from poe2brain.pob.tree_ops import run_tree_tool
+
+    svc = common.get_build_service()
+    common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
+    return run_tree_tool(
+        svc,
+        mode=mode,
+        slot=slot,
+        stat=stat,
+        max_path_dist=max_path_dist,
+        top_n=top_n,
+        max_evals=max_evals,
+    ).model_dump(mode="json")
+
+
+@common._mcp_tool
+def poe2_pob_tree(
+    mode: Literal["rank-wheels", "prune", "weapon-set"] = "rank-wheels",
+    slot: str = "main",
+    stat: str = "FullDPS",
+    max_path_dist: int = 10,
+    top_n: int = 8,
+    max_evals: int = 25,
+    lang: BuildLanguage | None = None,
+) -> dict[str, Any]:
+    """Rank passive wheels, prune lowest-value leaf nodes, or analyze WS1/WS2 tree splits."""
+    return common._safe_tool_call(
+        lambda: execute_pob_tree(
+            mode=mode,
+            slot=slot,
+            stat=stat,
+            max_path_dist=max_path_dist,
+            top_n=top_n,
+            max_evals=max_evals,
+        ),
+        lang=lang,
+    )

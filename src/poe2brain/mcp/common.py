@@ -34,6 +34,7 @@ from poe2brain.config import (
     get_pob2_paths,
     get_pob_slot_snapshot_path,
     get_pob_slots_dir,
+    get_preferred_language,
     require_international,
 )
 from poe2brain.crafting import (
@@ -510,15 +511,18 @@ def resolve_live_crafting_prices(
 
 
 def format_domain_error(
-    exc: Exception, *, lang: BuildLanguage = "en", open_browser: bool | None = None
+    exc: Exception, *, lang: BuildLanguage | None = None, open_browser: bool | None = None
 ) -> dict[str, Any]:
+    from poe2brain.i18n.resolver import is_zh_language
+
+    eff_lang = lang if lang is not None else get_preferred_language()
     if isinstance(exc, BrowserVerificationRequired):
         payload: dict[str, Any] = {
             "ok": False,
             "error_type": "BrowserVerificationRequired",
             "error": str(exc),
             "browser_url": exc.browser_url,
-            "hint": exc.hint_zh if lang == "zh" else exc.hint,
+            "hint": exc.hint_zh if is_zh_language(eff_lang) else exc.hint,
         }
         if should_auto_open_browser(open_browser):
             payload["browser_opened"] = open_browser_handoff(exc.browser_url)
@@ -599,14 +603,19 @@ def format_domain_error(
 def _safe_tool_call(
     fn: Callable[[], dict[str, Any]],
     *,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
     open_browser: bool | None = None,
 ) -> dict[str, Any]:
+    from poe2brain.i18n.resolver import _normalize_locale, is_zh_language
+
+    eff_lang: BuildLanguage = lang if lang is not None else get_preferred_language()
     try:
         result = fn()
-        return chinese_build_report(result) if lang == "zh" else result
+        if is_zh_language(eff_lang) and isinstance(result, dict):
+            return chinese_build_report(result, locale=_normalize_locale(eff_lang))
+        return result
     except Exception as exc:
-        return format_domain_error(exc, lang=lang, open_browser=open_browser)
+        return format_domain_error(exc, lang=eff_lang, open_browser=open_browser)
 
 
 def collect_engine_status() -> EngineStatus:

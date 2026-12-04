@@ -322,6 +322,13 @@ class QuestRewardStatus(Poe2Model):
     options: list[str] = Field(default_factory=list)
 
 
+class UnmodeledMechanicWarning(Poe2Model):
+    code: str
+    skill_or_item: str
+    severity: Literal["high", "medium", "info"] = "medium"
+    reason: str
+
+
 class DewateredAudit(Poe2Model):
     slot_name: str = "main"
     configured_boss: str | None = None
@@ -337,6 +344,7 @@ class DewateredAudit(Poe2Model):
     unselected_quest_rewards: list[QuestRewardStatus] = Field(default_factory=list)
     active_skill_telemetry: ActiveSkillTelemetry | None = None
     buff_provenance: dict[str, list[str]] = Field(default_factory=dict)
+    unmodeled_mechanics: list[UnmodeledMechanicWarning] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     warning_codes: list[str] = Field(default_factory=list)
     bottlenecks: list[str] = Field(default_factory=list)

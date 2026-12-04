@@ -209,8 +209,9 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 ),
             ],
             notes=(
-                "Perfect Augmentation (floor=70) culls every Boots_int prefix except 35% MS "
-                "(w=1000) and Hybrid ES/Stun (w=1000), yielding a 50.0% 35% MS hit rate!"
+                "Perfect Transmutation/Augmentation (floor=70) culls sub-70 tiers while keeping "
+                "the highest eligible tier of low-cap Boots_int prefix families (GGG floor "
+                "exemption), yielding a 1/6 (16.7%) 35% MS hit rate per prefix roll."
             ),
         ),
         # 2. LOW/MID BUDGET: 2-Socket ES Boots Deterministic 30% MS + 60% Augment Effect

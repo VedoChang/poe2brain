@@ -251,7 +251,7 @@ class ModPoolEngine:
         pools_to_scan = (
             [source_pool] if source_pool != "desecrated_combined" else ["normal", "desecrated"]
         )
-        out: list[tuple[ModEntry, int]] = []
+        candidates: list[tuple[ModEntry, int]] = []
 
         for pname in pools_to_scan:
             for mod in self.get_mod_tiers(state.base.poe2db_slug, pname):
@@ -261,7 +261,7 @@ class ModPoolEngine:
                     continue
                 if mod.affix_side not in (AffixSide.PREFIX, AffixSide.SUFFIX):
                     continue
-                if mod.required_level > state.ilvl or mod.required_level < min_mod_level:
+                if mod.required_level > state.ilvl:
                     continue
                 if boss_tag is not None and mod.boss_tag != boss_tag:
                     continue
@@ -278,6 +278,27 @@ class ModPoolEngine:
                 if use_catalyst and state.catalyst_tag and state.quality > 0:
                     if state.catalyst_tag in mod.mod_tags:
                         w = int(round(w * (1.0 + state.quality / 20.0)))
+                candidates.append((mod, w))
+
+        if min_mod_level <= 1:
+            return candidates
+
+        # Currency-floor mod-family exemption: keep tiers >= min_mod_level when a family
+        # reaches the floor within state.ilvl; otherwise keep its highest eligible tier(s)
+        # so low-cap families are not wiped out by Greater/Perfect currency orbs.
+        max_lvl_by_family: dict[str, int] = {}
+        for mod, _ in candidates:
+            prev = max_lvl_by_family.get(mod.family_id)
+            if prev is None or mod.required_level > prev:
+                max_lvl_by_family[mod.family_id] = mod.required_level
+
+        out: list[tuple[ModEntry, int]] = []
+        for mod, w in candidates:
+            fam_max = max_lvl_by_family[mod.family_id]
+            if fam_max >= min_mod_level:
+                if mod.required_level >= min_mod_level:
+                    out.append((mod, w))
+            elif mod.required_level == fam_max:
                 out.append((mod, w))
 
         return out

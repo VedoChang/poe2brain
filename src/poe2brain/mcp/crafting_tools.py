@@ -5,7 +5,12 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from poe2brain.config import DEFAULT_LEAGUE, GameRealm, get_game_realm
-from poe2brain.crafting import CraftingMod, CraftingState
+from poe2brain.crafting import (
+    CraftingMod,
+    CraftingState,
+    find_craft_sweetspot,
+    recommend_craft_next,
+)
 from poe2brain.mcp import common
 from poe2brain.models.common import AffixSide
 from poe2brain.models.items import ItemRarity
@@ -379,5 +384,100 @@ def poe2_scan_craft_profit(
             max_trade_queries=max_trade_queries,
             sims=sims,
             league=league,
+        )
+    )
+
+
+def execute_craft_next(
+    *,
+    item_text: str,
+    target: list[str] | str,
+    buy_exalted: float | None = None,
+    base_cost_exalted: float | None = None,
+    protect_existing: bool = True,
+    max_options: int = 8,
+    league: str = DEFAULT_LEAGUE,
+    offline_prices: bool = False,
+) -> dict[str, Any]:
+    planner = common.get_crafting_planner()
+    targets = common._coerce_str_list(target)
+    report = recommend_craft_next(
+        planner.engine,
+        planner,
+        item_text=item_text,
+        target_mods=targets,
+        buy_price_ex=buy_exalted,
+        base_cost_ex=base_cost_exalted,
+        league=league,
+        offline_prices=offline_prices,
+        protect_existing=protect_existing,
+        max_options=max_options,
+    )
+    return report.model_dump(mode="json")
+
+
+@common._mcp_tool
+def poe2_craft_next(
+    item_text: str,
+    target: list[str] | str,
+    buy_exalted: float | None = None,
+    base_cost_exalted: float | None = None,
+    protect_existing: bool = True,
+    max_options: int = 8,
+    league: str = DEFAULT_LEAGUE,
+    offline_prices: bool = False,
+) -> dict[str, Any]:
+    """Recommend the optimal next orb/omen and stop-loss verdict for a half-crafted PoE2 item."""
+    return common._safe_tool_call(
+        lambda: execute_craft_next(
+            item_text=item_text,
+            target=target,
+            buy_exalted=buy_exalted,
+            base_cost_exalted=base_cost_exalted,
+            protect_existing=protect_existing,
+            max_options=max_options,
+            league=league,
+            offline_prices=offline_prices,
+        )
+    )
+
+
+def execute_craft_sweetspot(
+    *,
+    base: str,
+    target: list[str] | str,
+    lever: str = "Exalted Orb",
+    min_ilvl: int = 1,
+    max_ilvl: int = 84,
+) -> dict[str, Any]:
+    planner = common.get_crafting_planner()
+    targets = common._coerce_str_list(target)
+    report = find_craft_sweetspot(
+        planner.engine,
+        base=base,
+        target_mods=targets,
+        lever_name=lever,
+        min_ilvl=min_ilvl,
+        max_ilvl=max_ilvl,
+    )
+    return report.model_dump(mode="json")
+
+
+@common._mcp_tool
+def poe2_craft_sweetspot(
+    base: str,
+    target: list[str] | str,
+    lever: str = "Exalted Orb",
+    min_ilvl: int = 1,
+    max_ilvl: int = 84,
+) -> dict[str, Any]:
+    """Find the optimal item level (ilvl) unlocking target mods with minimal pool dilution."""
+    return common._safe_tool_call(
+        lambda: execute_craft_sweetspot(
+            base=base,
+            target=target,
+            lever=lever,
+            min_ilvl=min_ilvl,
+            max_ilvl=max_ilvl,
         )
     )

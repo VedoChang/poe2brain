@@ -1,6 +1,6 @@
 # PoE2 Patch `0.5.5` Crafting Decision Tree & Playbook
 
-All probabilities, expected Exalted costs, and profit rankings must be computed via `poe2_craft_odds`, `poe2_craft_plan`, and `poe2_scan_craft_profit` (`ModPoolEngine` + `CraftingPlanner` + `CraftProfitScanner` over `data/poe2_0.5.5.sqlite` + sanitized live `EconomyService` & `trade2` quotes). Never eyeball mod weights or apply PoE1 crafting steps.
+All probabilities, expected Exalted costs, mid-craft next steps, base `ilvl` sweetspots, and profit rankings must be computed via `poe2_craft_odds`, `poe2_craft_plan`, `poe2_craft_next`, `poe2_craft_sweetspot`, and `poe2_scan_craft_profit` (`ModPoolEngine` + `CraftingPlanner` + `CraftProfitScanner` over `data/poe2_0.5.5.sqlite` + sanitized live `EconomyService` & `trade2` quotes). Never eyeball mod weights or apply PoE1 crafting steps.
 
 ## 1. Non-Negotiable `0.5.5` Crafting Invariants
 
@@ -20,8 +20,8 @@ All probabilities, expected Exalted costs, and profit rankings must be computed 
 
 ## 2. Complete Patch `0.5.5` Crafting Lever Reference
 
-### A. Tiered Basic Orbs (`min_mod_level` Floors)
-Higher-tier basic orbs truncate every affix tier with `required_level < floor` out of the eligible weight denominator — dramatically boosting `T1`–`T2` hit rates on ilvl `80–82` bases:
+### A. Tiered Basic Orbs (`min_mod_level` Floors + Mod-Family Exemption)
+Higher-tier basic orbs truncate affix tiers with `required_level < floor` out of the eligible weight denominator — **except** GGG's **mod-family exemption**: if an entire affix family's highest eligible tier at the item's `ilvl` still has `required_level < floor` (e.g., `Boots` `IncreasedLife` max req 60 under `Perfect Transmute` `floor=70`), that family stays in the pool with its highest eligible tier instead of disappearing (`ModPoolEngine.eligible_pool` enforces this automatically). Use `poe2_craft_sweetspot` (`poe2 craft sweetspot --base B --target T`) to sweep `ilvl 1..84` and locate the exact `ilvl` where your target unlocks before high-level trash dilutes the pool, and `poe2_craft_next` (`poe2 craft next --file F --target T`) on a pasted mid-craft item to get collateral-safe next actions + sunk-cost bailout advice.
 
 | Currency Family | Action | Basic Floor | **Greater** Floor | **Perfect** Floor |
 | :--- | :--- | :---: | :---: | :---: |

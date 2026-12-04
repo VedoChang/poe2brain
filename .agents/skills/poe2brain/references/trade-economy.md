@@ -123,3 +123,12 @@ In Patch `0.5.5`, Precursor Tablets socket directly into the personal **Map Devi
 - **`plan`**: Optimal 1–3 tablet base loadouts for `currency`, `breach`, `delirium`, `expedition`, `ritual`, `boss_rush`, `abyss`, `temple`, `xp`, or `ssf` with exact SQLite `mod_tiers` prefix/suffix roll probabilities and a compiled `<=50`-char stash regex.
 - **`inspect`**: Full legal prefix/suffix pool for any of the 8 `0.5.5` tablets (EN or ZH aliases) or a `keep` / `sell_high_value` / `reroll` verdict on pasted `Ctrl+C` tablet text.
 - **`regex`**: Verified `<=50`-char `want_regex` / `avoid_regex` directly against SQLite tablet mod pools with `0` false negatives.
+
+---
+
+## 7. Trial of the Sekhemas Relic 2D Exact-Cover Placer (`poe2_relic_plan`)
+
+Trial of the Sekhemas relics sit on a non-rotating `6×3` Relic Altar (`18` cells) across 7 SQLite-verified base shapes (`Urn 1×2`, `Seal 2×1`, `Amphora 1×3`, `Tapestry 3×1`, `Vase 1×4`, `Coffer 2×2`, `Incense 4×1`). Run `poe2 wiki relic` (`poe2_relic_plan`) for:
+- **`plan`**: Optimal relic loadout for `honour_cap`, `merchant`, `boss_rush`, `zarokh_carry`, `quant_rarity`, or `speed` enforcing the strict **`75%` Honour Resistance cap** + a compiled `<=50`-char stash regex.
+- **`pack`**: Exact non-rotating 2D bitmask placement of your own owned relics (`--relics-json`) maximizing score while capping Honour Resistance cleanly without overcap waste.
+- **`inspect`**: SQLite prefix/suffix pools and dimensions for any of the 7 relic bases (EN or ZH aliases).

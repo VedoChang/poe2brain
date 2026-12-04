@@ -75,9 +75,9 @@ def test_curated_recipes_accounting_tiers_and_deterministic_variance(
         assert det_ev.p50_ex == pytest.approx(det_ev.p80_ex, abs=0.01)
         assert det_ev.p80_ex == pytest.approx(det_ev.p95_ex, abs=0.01)
 
-    # Sekhema Sandals 35% MS uses Perfect Transmute + Perfect Augment (50% combined hit rate)
+    # Sekhema Sandals 35% MS with Perfect Transmute/Augment (floor=70 + GGG family exemption -> 1/6)
     boots_ev = by_id["sekhema_boots_35ms_es"]
-    assert boots_ev.execution_steps[0].step_hit_probability == pytest.approx(0.50, abs=0.01)
+    assert boots_ev.execution_steps[0].step_hit_probability == pytest.approx(1.0 / 6.0, abs=0.01)
 
     # Headhunter chancing trap must be ranked below profitable crafts with negative EV
     hh_ev = by_id["headhunter_chance_negative_ev_check"]

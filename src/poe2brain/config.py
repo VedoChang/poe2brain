@@ -8,6 +8,7 @@ import tempfile
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal
 
 from poe2brain import __version__
 
@@ -171,6 +172,57 @@ def set_game_realm(realm: GameRealm) -> None:
     with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False, encoding="utf-8") as tmp:
         tmp.write(realm.value + "\n")
     Path(tmp.name).replace(root / "realm")
+
+
+LanguageCode = Literal["en", "zh-CN", "zh-TW"]
+
+_LANGUAGE_ALIASES: dict[str, LanguageCode] = {
+    "en": "en",
+    "en-us": "en",
+    "us": "en",
+    "zh": "zh-CN",
+    "cn": "zh-CN",
+    "zh-cn": "zh-CN",
+    "zh_cn": "zh-CN",
+    "zh-hans": "zh-CN",
+    "tw": "zh-TW",
+    "zh-tw": "zh-TW",
+    "zh_tw": "zh-TW",
+    "zh-hant": "zh-TW",
+}
+
+
+def normalize_language_code(raw: str | None) -> LanguageCode:
+    key = (raw or "").strip().lower()
+    if key in _LANGUAGE_ALIASES:
+        return _LANGUAGE_ALIASES[key]
+    raise ValueError(f"Unsupported language {raw!r}; expected one of 'en', 'zh-CN', 'zh-TW'.")
+
+
+def get_preferred_language() -> LanguageCode:
+    env_lang = os.environ.get("POE2BRAIN_LANG", "").strip()
+    if env_lang:
+        try:
+            return normalize_language_code(env_lang)
+        except ValueError:
+            pass
+    try:
+        raw = (get_cache_dir() / "lang").read_text(encoding="utf-8").strip()
+        if raw:
+            return normalize_language_code(raw)
+    except (FileNotFoundError, ValueError):
+        pass
+    return "en"
+
+
+def set_preferred_language(lang: str) -> LanguageCode:
+    code = normalize_language_code(lang)
+    root = get_cache_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False, encoding="utf-8") as tmp:
+        tmp.write(code + "\n")
+    Path(tmp.name).replace(root / "lang")
+    return code
 
 
 class RealmUnavailableError(ValueError):

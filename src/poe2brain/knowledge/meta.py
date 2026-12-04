@@ -204,6 +204,7 @@ class AscendancyNotable(Poe2Model):
     stats: list[str] = Field(default_factory=list)
     granted_skills: list[str] = Field(default_factory=list)
     is_multiple_choice: bool = False
+    is_free_entry: bool = False
     choice_options: list[AscendancyChoiceOption] = Field(default_factory=list)
     prereq_notables: list[str] = Field(default_factory=list)
     min_points: int | None = None
@@ -626,12 +627,23 @@ class MetaService:
                             asc_adj[nid].add(cid_str)
                             asc_adj[cid_str].add(nid)
 
+                # Detect 0-point free entry notables (e.g. Blood Mage's Sanguimancy:
+                # the sole direct neighbor of isAscendancyStart is a Notable).
+                free_entry_nids: set[str] = set()
                 bfs_dist: dict[str, int] = {}
                 bfs_parent: dict[str, str | None] = {}
                 bfs_q: deque[str] = deque()
                 for st in asc_starts:
                     bfs_dist[st] = 0
                     bfs_parent[st] = None
+                    if len(asc_adj[st]) == 1:
+                        sole_nb = next(iter(asc_adj[st]))
+                        if asc_node_map[sole_nb].get("isNotable"):
+                            free_entry_nids.add(sole_nb)
+                            bfs_dist[sole_nb] = 0
+                            bfs_parent[sole_nb] = st
+                            bfs_q.append(sole_nb)
+                            continue
                     bfs_q.append(st)
                 while bfs_q:
                     u = bfs_q.popleft()
@@ -724,6 +736,7 @@ class MetaService:
                                 is_multiple_choice=bool(
                                     base_node.get("isMultipleChoice") or choice_opts
                                 ),
+                                is_free_entry=nid in free_entry_nids,
                                 choice_options=choice_opts,
                                 prereq_notables=prereqs,
                                 min_points=bfs_dist.get(nid),

@@ -11,7 +11,7 @@ from poe2brain.mcp import common
 from poe2brain.setup_tools import CORE_MCP_TOOL_NAMES
 
 EXPECTED_MCP_TOOL_NAMES: list[str] = [
-    # Pillar 1: Knowledge, Meta, Waystone Regex, Status/Init (11)
+    # Pillar 1: Knowledge, Meta, Waystone Regex, Tablets, Relics, Status/Init (13)
     "poe2_init",
     "poe2_status",
     "poe2_search_knowledge",
@@ -24,7 +24,8 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_meta_ladder",
     "poe2_waystone_regex",
     "poe2_tablet_plan",
-    # Pillar 2: Headless PoB2 (18)
+    "poe2_relic_plan",
+    # Pillar 2: Headless PoB2 (19)
     "poe2_pob_load",
     "poe2_pob_stats",
     "poe2_pob_audit",
@@ -43,6 +44,7 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_pob_export",
     "poe2_pob_fix_gaps",
     "poe2_pob_spirit",
+    "poe2_pob_tree",
     # Pillar 3: Economy, Farming, Arbitrage, Trade & Triage (10)
     "poe2_currency_price",
     "poe2_market_scan",
@@ -54,10 +56,12 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_find_upgrades",
     "poe2_plan_upgrades",
     "poe2_triage_dump",
-    # Pillar 4: Crafting (3)
+    # Pillar 4: Crafting (5)
     "poe2_craft_odds",
     "poe2_craft_plan",
     "poe2_scan_craft_profit",
+    "poe2_craft_next",
+    "poe2_craft_sweetspot",
     # Pillar 5: poe.ninja (3)
     "poe2_ninja_snapshots",
     "poe2_ninja_search",
@@ -84,7 +88,7 @@ EXPECTED_SUBMODULES: tuple[str, ...] = (
 
 def test_mcp_tool_registry_exact_count_and_names() -> None:
     registered_names = [fn.__name__ for fn in mcp_server._MCP_TOOL_REGISTRY]
-    assert len(registered_names) == 51
+    assert len(registered_names) == 55
     assert registered_names == EXPECTED_MCP_TOOL_NAMES
     assert mcp_server._MCP_TOOL_REGISTRY is common._MCP_TOOL_REGISTRY
 

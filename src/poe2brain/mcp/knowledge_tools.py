@@ -14,9 +14,11 @@ from poe2brain.config import (
     set_game_realm,
 )
 from poe2brain.knowledge import (
+    RelicToolMode,
     TabletBudget,
     TabletToolMode,
     build_waystone_regex_plan,
+    run_relic_tool,
     run_tablet_tool,
 )
 from poe2brain.mcp import common
@@ -394,6 +396,61 @@ def poe2_tablet_plan(
             want=want,
             avoid=avoid,
             preset=preset,
+            max_chars=max_chars,
+        )
+    )
+
+
+def execute_relic_plan(
+    *,
+    mode: RelicToolMode = "plan",
+    goal: str = "honour_cap",
+    altar: str = "full",
+    cols: int | None = None,
+    rows: int | None = None,
+    honour_res_cap: float = 75.0,
+    item_text: str | None = None,
+    relic: str | None = None,
+    max_chars: int = 50,
+) -> dict[str, Any]:
+    report = run_relic_tool(
+        mode=mode,
+        goal=goal,
+        altar=altar,
+        cols=cols,
+        rows=rows,
+        honour_res_cap=honour_res_cap,
+        item_text=item_text,
+        relic=relic,
+        max_chars=max_chars,
+        db_path=common.get_knowledge_service().db.db_path,
+    )
+    return report.model_dump(mode="json")
+
+
+@common._mcp_tool
+def poe2_relic_plan(
+    mode: RelicToolMode = "plan",
+    goal: str = "honour_cap",
+    altar: str = "full",
+    cols: int | None = None,
+    rows: int | None = None,
+    honour_res_cap: float = 75.0,
+    item_text: str | None = None,
+    relic: str | None = None,
+    max_chars: int = 50,
+) -> dict[str, Any]:
+    """Plan, exact-pack (2D altar grid), or inspect Trial of the Sekhemas Relics + <=50c regex."""
+    return common._safe_tool_call(
+        lambda: execute_relic_plan(
+            mode=mode,
+            goal=goal,
+            altar=altar,
+            cols=cols,
+            rows=rows,
+            honour_res_cap=honour_res_cap,
+            item_text=item_text,
+            relic=relic,
             max_chars=max_chars,
         )
     )

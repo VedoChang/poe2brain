@@ -10,10 +10,12 @@ from rich.table import Table
 
 from poe2brain.cli.common import JsonOpt, _read_item_input, _run_cli, console
 from poe2brain.config import DEFAULT_LEAGUE
+from poe2brain.knowledge.relic import RelicToolMode
 from poe2brain.knowledge.tablet import TabletBudget, TabletToolMode
 from poe2brain.mcp_server import (
     execute_inspect_ascendancy,
     execute_meta_ladder,
+    execute_relic_plan,
     execute_tablet_plan,
     execute_waystone_regex,
     get_knowledge_service,
@@ -665,5 +667,87 @@ def wiki_tablet_cmd(
                     f"  Verdict: [bold]{ev['verdict']}[/bold] "
                     f"(matched={len(ev.get('matched_mods', []))})"
                 )
+
+    _run_cli(json_output, _compute, _render)
+
+
+@wiki_app.command("relic")
+def wiki_relic_cmd(
+    mode: Annotated[
+        RelicToolMode, typer.Option("--mode", "-m", help="Mode: plan, pack, or inspect.")
+    ] = "plan",
+    goal: Annotated[
+        str,
+        typer.Option(
+            "--goal",
+            "-g",
+            help="Sekhema goal: honour_cap, boss_carry, quant_farm, speed_run, balanced.",
+        ),
+    ] = "honour_cap",
+    altar: Annotated[
+        str, typer.Option("--altar", help="Altar preset: full (6x4), floor2 (4x4), starter (4x3).")
+    ] = "full",
+    cols: Annotated[int | None, typer.Option("--cols", help="Custom altar columns.")] = None,
+    rows: Annotated[int | None, typer.Option("--rows", help="Custom altar rows.")] = None,
+    honour_res_cap: Annotated[
+        float, typer.Option("--honour-res-cap", help="Honour Resistance cap % (default 75).")
+    ] = 75.0,
+    relic: Annotated[
+        str | None,
+        typer.Option("--relic", "-r", help="Relic base/alias for inspect mode (e.g. urn, 古瓮)."),
+    ] = None,
+    item_text: Annotated[
+        str | None, typer.Option("--item-text", help="Multi-relic Ctrl+C text for pack mode.")
+    ] = None,
+    file_path: Annotated[
+        Path | None, typer.Option("--file", help="Multi-relic Ctrl+C file for pack mode.")
+    ] = None,
+    max_chars: Annotated[
+        int, typer.Option("--max-chars", help="Max PoE2 Stash Search regex length (<= 50).")
+    ] = 50,
+    json_output: JsonOpt = False,
+) -> None:
+    """Plan, exact-pack (2D altar grid), or inspect Sekhema Relics + <=50c stash regex."""
+
+    def _compute() -> dict[str, Any]:
+        raw_txt = _read_item_input(file_path=file_path, text=item_text, allow_empty=True)
+        return execute_relic_plan(
+            mode=mode,
+            goal=goal,
+            altar=altar,
+            cols=cols,
+            rows=rows,
+            honour_res_cap=honour_res_cap,
+            item_text=raw_txt,
+            relic=relic,
+            max_chars=max_chars,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        pack = data.get("pack") if "pack" in data else (data if "placed" in data else None)
+        if pack:
+            tot = pack.get("totals") or {}
+            console.print(
+                f"[bold cyan]Sekhema Relic Altar ({pack['cols']}x{pack['rows']})[/bold cyan] "
+                f"placed={len(pack.get('placed', []))} "
+                f"cells={pack['cells_used']}/{pack['cells_total']} "
+                f"HR={tot.get('honour_resistance_capped', 0):.0f}% "
+                f"MS=+{tot.get('movement_speed_pct', 0):.0f}% "
+                f"Quant=+{tot.get('relic_quantity_pct', 0):.0f}%"
+            )
+            for row_s in pack.get("grid_preview") or []:
+                console.print(f"  {row_s}")
+            rx = data.get("stash_regex")
+            if rx:
+                console.print(
+                    f"  [bold]Stash Regex[/bold]: [green]{rx['regex']}[/green] "
+                    f"({rx['char_length']}/{rx['max_chars']} chars)"
+                )
+        else:
+            console.print(
+                f"[bold cyan]{data.get('name', 'Relic')}[/bold cyan] "
+                f"({data.get('width')}x{data.get('height')}, "
+                f"{len(data.get('prefixes', []))}P / {len(data.get('suffixes', []))}S)"
+            )
 
     _run_cli(json_output, _compute, _render)

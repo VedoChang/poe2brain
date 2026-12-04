@@ -14,6 +14,7 @@ from poe2brain.models.builds import (
     SkillWeaponSetBinding,
     SpiritReservationEntry,
     StrippedPobFlag,
+    UnmodeledMechanicWarning,
     WeaponSwapAudit,
 )
 from poe2brain.pob.cn import unverified_item_resistances
@@ -101,6 +102,115 @@ def _detect_conditional_support_padding(
             "sheet DPS may be padded by unplayable APS/CPS."
         )
     return flags
+
+
+_UNMODELED_SKILL_RULES: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
+    (
+        "unmodeled_tempest_bell",
+        ("tempest bell",),
+        "high",
+        "PoB2 does not simulate Tempest Bell combo shockwave pulses or multi-ailment resonance; "
+        "actual boss burst DPS substantially exceeds single-strike sheet DPS.",
+    ),
+    (
+        "unmodeled_meta_trigger_energy",
+        (
+            "cast on critical",
+            "cast on shock",
+            "cast on freeze",
+            "cast on ignite",
+            "cast on minion death",
+            "cast on melee kill",
+            "cast on melee stun",
+            "barrier invocation",
+            "elemental invocation",
+            "reaper's invocation",
+        ),
+        "high",
+        "PoB2 does not dynamically simulate Meta Energy gain rate vs trigger cooldowns; "
+        "verify trigger frequency and mana sustain separately from sheet DPS.",
+    ),
+    (
+        "unmodeled_infernal_cry_empower",
+        ("infernal cry",),
+        "medium",
+        "PoB2 does not fully model Infernal Cry exerted combustion explosions or warcry "
+        "cadence uptime across multi-skill rotations.",
+    ),
+    (
+        "unmodeled_glory_accumulation",
+        ("hammer of the gods", "ancestral cry", "spear of solaris"),
+        "medium",
+        "PoB2 does not simulate combat Glory accumulation rate or Glory-gated skill cadence; "
+        "treat average DPS as a single-cast snapshot rather than sustained boss uptime.",
+    ),
+    (
+        "unmodeled_fists_of_stone_combo",
+        ("fists of stone", "hollow palm"),
+        "medium",
+        "PoB2 only models static single-skill hit stats for unarmed/Stonefist setups and "
+        "underweights multi-skill combo/Bell/Wave interactions.",
+    ),
+)
+
+
+def _detect_unmodeled_poe2_mechanics(
+    sust_stats: BuildStats,
+    skills_block: Mapping[str, Any] | None,
+    *,
+    has_headhunter: bool = False,
+) -> list[UnmodeledMechanicWarning]:
+    """Flag PoE2 0.5.5 skills/items with known PoB2 simulation gaps."""
+    observed: list[str] = []
+    if sust_stats.main_skill:
+        observed.append(sust_stats.main_skill)
+    observed.extend(sust_stats.active_skills)
+    observed.extend(sust_stats.keystones)
+    observed.extend(sust_stats.ascendancy_notables)
+    if isinstance(skills_block, Mapping):
+        for grp in skills_block.get("socketGroups") or []:
+            if not isinstance(grp, Mapping) or not grp.get("enabled", True):
+                continue
+            for key in ("label", "mainActiveSkill", "sourceItemName"):
+                val = str(grp.get(key) or "").strip()
+                if val:
+                    observed.append(val)
+            for gem in grp.get("gems") or []:
+                if isinstance(gem, Mapping) and gem.get("enabled", True):
+                    gname = str(gem.get("name") or "").strip()
+                    if gname:
+                        observed.append(gname)
+
+    out: list[UnmodeledMechanicWarning] = []
+    seen_codes: set[str] = set()
+    for code, needles, severity, reason in _UNMODELED_SKILL_RULES:
+        for label in observed:
+            low = label.lower()
+            if any(nd in low for nd in needles):
+                if code not in seen_codes:
+                    seen_codes.add(code)
+                    out.append(
+                        UnmodeledMechanicWarning(
+                            code=code,
+                            skill_or_item=label,
+                            severity=severity,  # type: ignore[arg-type]
+                            reason=reason,
+                        )
+                    )
+                break
+    if has_headhunter and "unmodeled_headhunter_buffs" not in seen_codes:
+        out.append(
+            UnmodeledMechanicWarning(
+                code="unmodeled_headhunter_buffs",
+                skill_or_item="Headhunter",
+                severity="info",
+                reason=(
+                    "PoB2 cannot simulate dynamic rare-monster stolen modifiers; "
+                    "mapping DPS/speed/EHP will far exceed static boss sheet stats."
+                ),
+            )
+        )
+    return out
 
 
 def audit_build(
@@ -583,6 +693,16 @@ def audit_build(
             "modifiers; mapping DPS/speed/EHP will far exceed static boss sheet stats."
         )
 
+    unmodeled_mechanics = _detect_unmodeled_poe2_mechanics(
+        sust_stats,
+        skills_info,
+        has_headhunter=bool(res.get("hasHeadhunter")),
+    )
+    for um in unmodeled_mechanics:
+        if um.code not in warning_codes:
+            warning_codes.append(um.code)
+            warnings.append(f"Unmodeled PoB2 mechanic ({um.skill_or_item}): {um.reason}")
+
     return DewateredAudit(
         slot_name=slot,
         configured_boss=res.get("configuredBoss"),
@@ -598,6 +718,7 @@ def audit_build(
         unselected_quest_rewards=unselected_quests,
         active_skill_telemetry=active_skill_telemetry,
         buff_provenance=buff_provenance,
+        unmodeled_mechanics=unmodeled_mechanics,
         warnings=warnings,
         warning_codes=list(dict.fromkeys(warning_codes)),
         bottlenecks=[] if needs_skill_confirmation else bottlenecks[:6],

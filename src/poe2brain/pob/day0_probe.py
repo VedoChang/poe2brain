@@ -803,6 +803,12 @@ def probe_ascendancy_day0(
     base_st = eval_nodes([], "None", 0, "", [])
 
     # 2. Per-notable marginal probe (shortest connected BFS path)
+    free_entry_notables = [n for n in detail.notables if n.is_free_entry]
+    free_entry_skills: set[int] = {
+        notable_paths[n.name][-1]
+        for n in free_entry_notables
+        if n.name in notable_paths and notable_paths[n.name]
+    }
     deltas: list[NotableProbeDelta] = []
     best_opt_skill: dict[str, tuple[str | None, list[int]]] = {}
     inflation_warnings: list[str] = []
@@ -811,7 +817,8 @@ def probe_ascendancy_day0(
         path = notable_paths.get(n.name)
         if not path:
             continue
-        pts = max(1, len(path) - 1)
+        paid_in_path = [x for x in path if x != start_skill and x not in free_entry_skills]
+        pts = 0 if n.is_free_entry else max(1, len(paid_in_path))
         opts = choice_opts.get(n.name) or []
         chosen_opt_name: str | None = None
         best_st: BuildStats | None = None
@@ -896,13 +903,22 @@ def probe_ascendancy_day0(
                 d.notable_name,
             ),
         )
-        chosen_nodes: set[int] = {start_skill}
-        chosen_names: list[str] = []
-        raw_names: list[str] = []
+        chosen_nodes: set[int] = {start_skill, *free_entry_skills}
+        chosen_names: list[str] = [n.name for n in free_entry_notables]
+        raw_names: list[str] = [n.name for n in free_entry_notables]
+        free_names_set = set(raw_names)
         for d in ranked:
+            if d.notable_name in free_names_set:
+                continue
             _, pnodes = best_opt_skill[d.notable_name]
             cand_union = chosen_nodes | set(pnodes)
-            spent = len([x for x in cand_union if x != start_skill and x not in all_opt_ids])
+            spent = len(
+                [
+                    x
+                    for x in cand_union
+                    if x != start_skill and x not in free_entry_skills and x not in all_opt_ids
+                ]
+            )
             if spent <= 8:
                 chosen_nodes = cand_union
                 raw_names.append(d.notable_name)
@@ -912,10 +928,27 @@ def probe_ascendancy_day0(
                     else d.notable_name
                 )
                 chosen_names.append(label_nm)
-            if len([x for x in chosen_nodes if x != start_skill and x not in all_opt_ids]) >= 8:
+            if (
+                len(
+                    [
+                        x
+                        for x in chosen_nodes
+                        if x != start_skill
+                        and x not in free_entry_skills
+                        and x not in all_opt_ids
+                    ]
+                )
+                >= 8
+            ):
                 break
 
-        pts_spent = len([x for x in chosen_nodes if x != start_skill and x not in all_opt_ids])
+        pts_spent = len(
+            [
+                x
+                for x in chosen_nodes
+                if x != start_skill and x not in free_entry_skills and x not in all_opt_ids
+            ]
+        )
         st = eval_nodes(sorted(chosen_nodes), detail.name, asc_idx, asc_internal, raw_names)
         return ComboProbeResult(
             label=f"best_8pt_{metric}",

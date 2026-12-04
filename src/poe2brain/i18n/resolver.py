@@ -18,7 +18,7 @@ from poe2brain.i18n.slang import (
     ZH_TO_EN_ALIASES,
 )
 
-BuildLanguage = Literal["en", "zh"]
+BuildLanguage = Literal["en", "zh", "zh-CN", "zh-TW"]
 CanonicalLocale = Literal["en", "zh-CN", "zh-TW"]
 
 _LOCALE_ALIASES: dict[str, CanonicalLocale] = {
@@ -61,6 +61,22 @@ def _normalize_locale(locale: str) -> CanonicalLocale:
     if key in _LOCALE_ALIASES:
         return _LOCALE_ALIASES[key]
     raise ValueError(f"Unsupported locale {locale!r}; expected one of 'en', 'zh-CN', 'zh-TW'.")
+
+
+def is_zh_language(lang: str | None) -> bool:
+    if not lang:
+        return False
+    return lang.strip().lower() in {
+        "zh",
+        "cn",
+        "zh-cn",
+        "zh_cn",
+        "zh-hans",
+        "tw",
+        "zh-tw",
+        "zh_tw",
+        "zh-hant",
+    }
 
 
 def _normalize_category(category: str | None) -> str | None:
@@ -534,10 +550,32 @@ _REPORT_NAME_FIELDS = {
 }
 
 
-def chinese_build_report(report: dict[str, Any], *, display: bool = False) -> dict[str, Any]:
+def _build_names_for_locale(locale: CanonicalLocale) -> dict[str, dict[str, str]]:
+    cat = get_locale_catalog()
+    if locale != "zh-TW":
+        return cat.build_names
+    tw_by_cat = cat.en_to_locale.get("zh-TW") or {}
+    out: dict[str, dict[str, str]] = {}
+    for category, cn_map in cat.build_names.items():
+        tw_direct = tw_by_cat.get(category) or {}
+        merged: dict[str, str] = {}
+        for en_name, cn_name in cn_map.items():
+            merged[en_name] = tw_direct.get(en_name) or cn_name.translate(cat.s2t_char_table)
+        for en_name, tw_name in tw_direct.items():
+            merged.setdefault(en_name, tw_name)
+        out[category] = merged
+    return out
+
+
+def chinese_build_report(
+    report: dict[str, Any],
+    *,
+    display: bool = False,
+    locale: CanonicalLocale = "zh-CN",
+) -> dict[str, Any]:
     """Supply encountered game names to agents (`names_zh`), or render them in terminal output."""
     glossary: dict[str, dict[str, str]] = {}
-    names = get_locale_catalog().build_names
+    names = _build_names_for_locale(locale)
 
     if not display:
 
@@ -664,7 +702,7 @@ def _spirit_zh(set_number: int, total: int, reserved: int, free: int) -> str:
     return f"武器组 {set_number} 精魂总量 {total}，保留 {reserved}，剩余 {free:+d}。"
 
 
-def format_audit_zh(audit: dict[str, Any]) -> str:
+def format_audit_zh(audit: dict[str, Any], *, locale: CanonicalLocale = "zh-CN") -> str:
     raw, stats = audit["raw_stats"], audit["sustainable_pinnacle_stats"]
     before = _AUDIT_BOSSES.get(audit["configured_boss"], "未指定敌人")
     after = _AUDIT_BOSSES.get(audit["audited_boss"], "未指定敌人")
@@ -777,6 +815,11 @@ def format_audit_zh(audit: dict[str, Any]) -> str:
             if dps or ehp:
                 label = _AUDIT_CONDITIONS.get(flag["flag"], "其他战斗条件")
                 lines.append(f"  {label}，单项伤害差 {dps:+.1f}%，有效生命差 {ehp:+.1f}%。")
+    if audit.get("unmodeled_mechanics"):
+        um_names = "、".join(str(u["skill_or_item"]) for u in audit["unmodeled_mechanics"])
+        lines.append(
+            f"注意：PoB2 未完整模拟 {um_names} 的触发/连击/荣耀机制，实测伤害可能与面板存在偏差。"
+        )
     if audit["unparsed_modifiers"]:
         counts = Counter(
             _AUDIT_SLOTS.get(mod["source"], "其他部位") for mod in audit["unparsed_modifiers"]
@@ -787,4 +830,7 @@ def format_audit_zh(audit: dict[str, Any]) -> str:
             lines.append(
                 "抗性词缀未计入面板。请提供编年史角色链接或游戏内装备原文，核对后再补抗性。"
             )
-    return "\n".join(lines)
+    rendered = "\n".join(lines)
+    if locale == "zh-TW":
+        return rendered.translate(get_locale_catalog().s2t_char_table)
+    return rendered

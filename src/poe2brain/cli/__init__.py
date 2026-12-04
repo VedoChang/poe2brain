@@ -2,6 +2,7 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -207,6 +208,7 @@ register_web_commands(app)
 
 
 def main() -> None:
+    os.environ.setdefault("POE2BRAIN_POB_AUTO_DAEMON", "1")
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:

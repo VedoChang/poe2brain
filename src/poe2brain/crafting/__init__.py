@@ -2,6 +2,16 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+from poe2brain.crafting.next_step import (
+    CraftNextOption,
+    CraftNextReport,
+    CraftSweetspotReport,
+    DilutionTrap,
+    IlvlBreakpoint,
+    StopLossVerdict,
+    find_craft_sweetspot,
+    recommend_craft_next,
+)
 from poe2brain.crafting.planner import (
     CraftingPlanner,
     PriceBook,
@@ -37,14 +47,19 @@ from poe2brain.crafting.profit import (
 __all__ = [
     "BaseItemEntry",
     "BudgetTier",
+    "CraftNextOption",
+    "CraftNextReport",
     "CraftProfitEvaluation",
     "CraftProfitScanReport",
     "CraftProfitScanner",
     "CraftRecipeSpec",
     "CraftStageSpec",
+    "CraftSweetspotReport",
     "CraftingMod",
     "CraftingPlanner",
     "CraftingState",
+    "DilutionTrap",
+    "IlvlBreakpoint",
     "LeverEntry",
     "MarketQuerySpec",
     "MarketQuoteSummary",
@@ -54,10 +69,13 @@ __all__ = [
     "PriceBook",
     "RecipeExecutionStep",
     "RemovedLeverError",
+    "StopLossVerdict",
     "TargetSpec",
     "build_sanitized_crafting_prices",
     "build_trade_query_from_market_spec",
     "default_curated_recipes",
     "exact_three_choice_unveil_prob",
+    "find_craft_sweetspot",
     "get_reference_crafting_prices",
+    "recommend_craft_next",
 ]

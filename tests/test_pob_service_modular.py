@@ -63,6 +63,9 @@ EXPECTED_BUILD_SERVICE_PUBLIC_METHODS = {
     "optimize_rune_sockets",
     "fix_gaps",
     "optimize_spirit",
+    "rank_passive_wheels",
+    "prune_passive_nodes",
+    "analyze_weapon_set_tree",
 }
 
 

@@ -33,6 +33,7 @@ from poe2brain.mcp_server import (
     execute_pob_radius_jewels,
     execute_pob_spirit,
     execute_pob_supports,
+    execute_pob_tree,
     execute_pob_what_if,
     get_build_service,
     get_pob_slot_snapshot_path,
@@ -1456,5 +1457,122 @@ def pob_spirit_cmd(
                 f"  [cyan]Next breakpoint:[/cyan] +{bp['additional_spirit_needed']} Spirit "
                 f"({bp['kind']}: {bp.get('target_skill') or 'resolve overflow'})"
             )
+
+    _run_cli(json_output, _compute, _render, lang=lang)
+
+
+@pob_app.command("daemon")
+def pob_daemon_cmd(
+    action: Annotated[
+        str, typer.Argument(help="Daemon action: status, start, or stop.")
+    ] = "status",
+    idle_timeout: Annotated[
+        float, typer.Option("--idle-timeout", help="Idle auto-shutdown timeout in seconds.")
+    ] = 300.0,
+    json_output: JsonOpt = False,
+) -> None:
+    """Inspect, warm-start, or stop the local persistent headless PoB2 daemon."""
+    from poe2brain.pob.daemon import (
+        daemon_status,
+        ensure_background_daemon,
+        stop_background_daemon,
+    )
+
+    def _compute() -> dict[str, Any]:
+        act = action.strip().lower()
+        if act == "status":
+            return daemon_status()
+        if act == "start":
+            sock = ensure_background_daemon(idle_timeout_seconds=idle_timeout)
+            st = daemon_status(sock)
+            st["started"] = bool(st["running"])
+            return st
+        if act == "stop":
+            return stop_background_daemon()
+        raise ValueError(f"Unsupported daemon action {action!r}; expected status, start, or stop.")
+
+    def _render(data: dict[str, Any]) -> None:
+        if "stopped" in data:
+            console.print(
+                f"PoB2 daemon stopped={data['stopped']} (was_running={data['was_running']}, "
+                f"socket={data['socket_path']})"
+            )
+            return
+        state = "[green]RUNNING[/green]" if data.get("running") else "[dim]STOPPED[/dim]"
+        console.print(
+            f"PoB2 daemon: {state} (pid={data.get('pid')}, socket={data.get('socket_path')})"
+        )
+
+    _run_cli(json_output, _compute, _render, suppress_update_notice=True)
+
+
+@pob_app.command("tree")
+def pob_tree_cmd(
+    mode: Annotated[
+        str, typer.Option("--mode", "-m", help="Mode: rank-wheels, prune, or weapon-set.")
+    ] = "rank-wheels",
+    slot: Annotated[str, typer.Option("--slot", help="Named PoB2 build slot.")] = "main",
+    stat: Annotated[
+        str, typer.Option("--stat", help="Target stat (FullDPS, TotalEHP, Life, EnergyShield).")
+    ] = "FullDPS",
+    max_dist: Annotated[
+        int, typer.Option("--max-dist", help="Max path distance for rank-wheels mode.")
+    ] = 10,
+    top: Annotated[int, typer.Option("--top", help="Top wheels or prune candidates.")] = 8,
+    max_evals: Annotated[
+        int, typer.Option("--max-evals", help="Max leaf evaluations in prune mode.")
+    ] = 25,
+    lang: BuildLangOpt = None,
+    json_output: JsonOpt = False,
+) -> None:
+    """Rank passive wheels, prune lowest-impact leaf nodes, or analyze Weapon Set tree splits."""
+    valid_modes = {"rank-wheels", "prune", "weapon-set"}
+    clean_mode = mode.strip().lower()
+    if clean_mode not in valid_modes:
+        raise typer.BadParameter(
+            f"Unsupported --mode {mode!r}; expected rank-wheels, prune, or weapon-set."
+        )
+
+    def _compute() -> dict[str, Any]:
+        return execute_pob_tree(
+            mode=clean_mode,  # type: ignore[arg-type]
+            slot=slot,
+            stat=stat,
+            max_path_dist=max_dist,
+            top_n=top,
+            max_evals=max_evals,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        if "wheels" in data:
+            console.print(
+                f"[bold cyan]Passive Wheels ({data['slot_name']}, stat={data['stat']})[/bold cyan]"
+            )
+            for idx, w in enumerate(data.get("wheels") or [], start=1):
+                console.print(
+                    f"  {idx}. {', '.join(w['notable_names'])} "
+                    f"({w['points_needed']} pts, {w['per_point_pct']:+.2f}%/pt, "
+                    f"total {w['joint_pct']:+.2f}%)"
+                )
+        elif "candidates" in data:
+            console.print(
+                f"[bold cyan]Prune Candidates ({data['slot_name']}, "
+                f"stat={data['stat']})[/bold cyan]"
+            )
+            for idx, c in enumerate(data.get("candidates") or [], start=1):
+                console.print(
+                    f"  {idx}. {c['name']} (id={c['node_id']}, "
+                    f"DPS {c['dps_delta_pct']:+.2f}%, EHP {c['ehp_delta_pct']:+.2f}%, "
+                    f"refund={c['respec_gold_cost']:,}g)"
+                )
+        else:
+            console.print(
+                f"[bold cyan]Weapon Set Tree Split ({data['slot_name']})[/bold cyan] "
+                f"WS1={data.get('ws1_points_used', 0)} / WS2={data.get('ws2_points_used', 0)} "
+                f"(cap={data.get('max_weapon_set_points', 24)}, "
+                f"unused={data.get('unused_weapon_set_capacity', 0)})"
+            )
+            for rec in data.get("recommendations") or []:
+                console.print(f"  - [{rec['weapon_set']}] {rec['title']}: {rec['rationale']}")
 
     _run_cli(json_output, _compute, _render, lang=lang)

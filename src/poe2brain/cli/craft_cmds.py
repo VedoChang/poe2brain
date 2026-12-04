@@ -11,8 +11,10 @@ from rich.table import Table
 from poe2brain.cli.common import JsonOpt, _read_item_input, _run_cli, console
 from poe2brain.config import DEFAULT_LEAGUE
 from poe2brain.mcp_server import (
+    execute_craft_next,
     execute_craft_odds,
     execute_craft_plan,
+    execute_craft_sweetspot,
     execute_scan_craft_profit,
 )
 
@@ -280,5 +282,132 @@ def craft_profit_cmd(
                 str(ev.get("competition_level") or "-"),
             )
         console.print(table)
+
+    _run_cli(json_output, _compute, _render)
+
+
+@craft_app.command("next")
+def craft_next_cmd(
+    target: Annotated[
+        list[str],
+        typer.Option("--target", help="Target modifier text, family, or 'T1 ...' (repeatable)."),
+    ],
+    item_text: Annotated[
+        str | None, typer.Option("--item-text", help="Half-crafted item Ctrl+C text.")
+    ] = None,
+    file_path: Annotated[
+        Path | None, typer.Option("--file", help="Path to half-crafted item Ctrl+C file.")
+    ] = None,
+    buy_exalted: Annotated[
+        float | None,
+        typer.Option("--buy-exalted", help="Market buy price in Exalted for stop-loss comparison."),
+    ] = None,
+    base_cost_exalted: Annotated[
+        float | None,
+        typer.Option("--base-cost-exalted", help="Replacement base cost in Exalted."),
+    ] = None,
+    protect_existing: Annotated[
+        bool,
+        typer.Option(
+            "--protect-existing/--no-protect-existing",
+            help="Penalize actions that risk removing already-hit target mods.",
+        ),
+    ] = True,
+    max_options: Annotated[
+        int, typer.Option("--max-options", help="Maximum candidate actions to return.")
+    ] = 8,
+    league: Annotated[str, typer.Option("--league", help="PoE2 league name.")] = DEFAULT_LEAGUE,
+    offline_prices: Annotated[
+        bool,
+        typer.Option("--offline-prices", help="Use reference Patch 0.5.5 prices without network."),
+    ] = False,
+    json_output: JsonOpt = False,
+) -> None:
+    """Recommend the optimal next orb/omen and stop-loss verdict for a half-crafted item."""
+
+    def _compute() -> dict[str, Any]:
+        raw = _read_item_input(file_path=file_path, text=item_text)
+        assert raw is not None
+        return execute_craft_next(
+            item_text=raw,
+            target=target,
+            buy_exalted=buy_exalted,
+            base_cost_exalted=base_cost_exalted,
+            protect_existing=protect_existing,
+            max_options=max_options,
+            league=league,
+            offline_prices=offline_prices,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        console.print(
+            f"[bold cyan]Craft Next — {data['base_type']} "
+            f"(ilvl {data['item_level']}, {data['rarity']})[/bold cyan] "
+            f"verdict=[bold yellow]{data['stop_loss_verdict']}[/bold yellow]"
+        )
+        console.print(
+            f"  Slots: {data['prefix_count']}/{data['max_prefixes']}P "
+            f"{data['suffix_count']}/{data['max_suffixes']}S | "
+            f"Hit={len(data['matched_targets'])} Missing={len(data['missing_targets'])}"
+        )
+        rec = data.get("recommended_option")
+        if rec:
+            console.print(
+                f"  [green]Best next:[/green] {rec['action_label']} "
+                f"(cost={rec['action_cost_ex']:.2f} Ex, p={rec['hit_probability']*100:.2f}%, "
+                f"brick={rec['collateral_brick_prob']*100:.1f}%)"
+            )
+        if data.get("stop_loss_rationale"):
+            console.print(f"  Rationale: {data['stop_loss_rationale']}")
+
+    _run_cli(json_output, _compute, _render)
+
+
+@craft_app.command("sweetspot")
+def craft_sweetspot_cmd(
+    base: Annotated[str, typer.Option("--base", help="PoE2 base item name or class slug.")],
+    target: Annotated[
+        list[str],
+        typer.Option("--target", help="Target modifier text, family, or 'T1 ...' (repeatable)."),
+    ],
+    lever: Annotated[
+        str,
+        typer.Option(
+            "--lever", help="Orb/lever to evaluate (e.g. 'Exalted Orb', 'Perfect Exalted Orb')."
+        ),
+    ] = "Exalted Orb",
+    min_ilvl: Annotated[int, typer.Option("--min-ilvl", help="Minimum ilvl to consider.")] = 1,
+    max_ilvl: Annotated[int, typer.Option("--max-ilvl", help="Maximum ilvl to consider.")] = 84,
+    json_output: JsonOpt = False,
+) -> None:
+    """Find the optimal item level (ilvl) unlocking target mods with minimal pool dilution."""
+
+    def _compute() -> dict[str, Any]:
+        return execute_craft_sweetspot(
+            base=base,
+            target=target,
+            lever=lever,
+            min_ilvl=min_ilvl,
+            max_ilvl=max_ilvl,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        console.print(
+            f"[bold cyan]Craft Sweetspot — {data['base_type']}[/bold cyan] ({data['lever_name']})"
+        )
+        console.print(
+            f"  Optimal ilvl : [bold green]{data['optimal_ilvl']}[/bold green] "
+            f"(unlock={data['unlock_ilvl']}, p={data['optimal_hit_probability_pct']:.2f}%, "
+            f"~{data['optimal_expected_attempts']:.1f} tries)"
+        )
+        console.print(
+            f"  vs ilvl 82   : {data['improvement_vs_ilvl82_pct']:+.1f}% | "
+            f"vs ilvl 84: {data['improvement_vs_ilvl84_pct']:+.1f}%"
+        )
+        for trap in (data.get("dilution_traps_avoided") or [])[:5]:
+            console.print(
+                f"  Avoids ilvl {trap['unlock_ilvl']}+ dilution: {trap['family_id']} "
+                f"(w={trap['avoided_weight']})"
+            )
 
     _run_cli(json_output, _compute, _render)

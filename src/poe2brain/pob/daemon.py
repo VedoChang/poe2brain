@@ -2,20 +2,176 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+import argparse
 import atexit
+import hashlib
 import json
 import os
 import secrets
 import shutil
+import signal
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import weakref
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
+from poe2brain.config import get_cache_dir
 from poe2brain.pob.bridge import DEFAULT_REQUEST_TIMEOUT_SECONDS, Pob2Bridge, Pob2BridgeError
+
+POB_AUTO_DAEMON_ENV_VAR: str = "POE2BRAIN_POB_AUTO_DAEMON"
+DEFAULT_DAEMON_IDLE_SHUTDOWN_SECONDS: float = 300.0
+
+
+def default_daemon_socket_path() -> Path:
+    cache_dir = get_cache_dir()
+    if os.name == "nt" or not hasattr(socket, "AF_UNIX"):
+        return cache_dir / "pob2_daemon.tcp.json"
+    cand = cache_dir / "pob2_daemon.sock"
+    # macOS caps AF_UNIX paths at 104 bytes; fall back to a deterministic /tmp path when long.
+    if len(str(cand).encode("utf-8")) > 96 and Path("/tmp").is_dir():
+        tag = hashlib.sha256(str(cache_dir).encode("utf-8")).hexdigest()[:12]
+        return Path("/tmp") / f"p2b-{tag}.sock"
+    return cand
+
+
+def default_daemon_pid_path(socket_path: Path | None = None) -> Path:
+    sock = socket_path or default_daemon_socket_path()
+    return sock.with_suffix(".pid")
+
+
+def _pid_is_alive(pid: int | None) -> bool:
+    if pid is None or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def is_daemon_alive(socket_path: Path | None = None, *, timeout: float = 0.25) -> bool:
+    sock_path = Path(socket_path) if socket_path is not None else default_daemon_socket_path()
+    if not sock_path.exists():
+        return False
+    use_tcp = os.name == "nt" or not hasattr(socket, "AF_UNIX")
+    try:
+        if use_tcp:
+            meta = json.loads(sock_path.read_text(encoding="utf-8"))
+            host = str(meta.get("host") or "127.0.0.1")
+            port = int(meta["port"])
+            with socket.create_connection((host, port), timeout=timeout):
+                return True
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(str(sock_path))
+            return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def daemon_status(socket_path: Path | None = None) -> dict[str, Any]:
+    sock = Path(socket_path) if socket_path is not None else default_daemon_socket_path()
+    pid_path = default_daemon_pid_path(sock)
+    pid: int | None = None
+    if pid_path.is_file():
+        try:
+            pid = int(pid_path.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            pid = None
+    running = is_daemon_alive(sock)
+    return {
+        "running": running,
+        "socket_path": str(sock),
+        "pid": pid,
+        "pid_alive": _pid_is_alive(pid),
+    }
+
+
+def ensure_background_daemon(
+    socket_path: Path | None = None,
+    *,
+    idle_timeout_seconds: float = DEFAULT_DAEMON_IDLE_SHUTDOWN_SECONDS,
+    wait_seconds: float = 5.0,
+) -> Path | None:
+    sock = Path(socket_path) if socket_path is not None else default_daemon_socket_path()
+    if is_daemon_alive(sock):
+        return sock
+    sock.parent.mkdir(parents=True, exist_ok=True)
+    pid_path = default_daemon_pid_path(sock)
+    cmd = [
+        sys.executable,
+        "-m",
+        "poe2brain.pob.daemon",
+        "--socket",
+        str(sock),
+        "--pid-file",
+        str(pid_path),
+        "--idle-timeout",
+        str(idle_timeout_seconds),
+    ]
+    env = os.environ.copy()
+    env.pop("POE2BRAIN_POB_SOCKET", None)
+    env[POB_AUTO_DAEMON_ENV_VAR] = "0"
+    popen_kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "env": env,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "DETACHED_PROCESS", 0)
+        )
+    else:
+        popen_kwargs["start_new_session"] = True
+    try:
+        subprocess.Popen(cmd, **popen_kwargs)
+    except OSError:
+        return None
+    deadline = time.monotonic() + max(0.5, wait_seconds)
+    while time.monotonic() < deadline:
+        if is_daemon_alive(sock):
+            return sock
+        time.sleep(0.08)
+    return sock if is_daemon_alive(sock) else None
+
+
+def stop_background_daemon(socket_path: Path | None = None) -> dict[str, Any]:
+    sock = Path(socket_path) if socket_path is not None else default_daemon_socket_path()
+    pid_path = default_daemon_pid_path(sock)
+    st = daemon_status(sock)
+    pid = st["pid"]
+    stopped = False
+    if pid is not None and _pid_is_alive(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and _pid_is_alive(pid):
+                time.sleep(0.05)
+            stopped = not _pid_is_alive(pid)
+        except OSError:
+            stopped = False
+    if not is_daemon_alive(sock):
+        sock.unlink(missing_ok=True)
+        pid_path.unlink(missing_ok=True)
+    return {
+        "stopped": stopped or (not is_daemon_alive(sock)),
+        "was_running": st["running"],
+        "pid": pid,
+        "socket_path": str(sock),
+    }
 
 
 class Pob2SocketDaemon:
@@ -33,6 +189,7 @@ class Pob2SocketDaemon:
         auto_bootstrap: bool = True,
         request_timeout: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
         lazy: bool = True,
+        idle_shutdown_seconds: float | None = None,
     ) -> None:
         self._owns_temp_dir = socket_path is None
         if socket_path is None:
@@ -55,6 +212,8 @@ class Pob2SocketDaemon:
             use_daemon=False,
         )
         self._lazy = lazy
+        self._idle_shutdown_seconds = idle_shutdown_seconds
+        self._last_activity_ts = time.monotonic()
         self._stop_event = threading.Event()
         self._server_sock: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
@@ -147,6 +306,7 @@ class Pob2SocketDaemon:
             rollback.pop_all()
 
         self._auth_token = token
+        self._last_activity_ts = time.monotonic()
         self._stop_event.clear()
         self._server_sock = srv
         self._accept_thread = threading.Thread(
@@ -163,9 +323,20 @@ class Pob2SocketDaemon:
             try:
                 conn, _ = self._server_sock.accept()
             except TimeoutError:
+                if (
+                    self._idle_shutdown_seconds is not None
+                    and self._idle_shutdown_seconds > 0
+                    and (time.monotonic() - self._last_activity_ts) >= self._idle_shutdown_seconds
+                ):
+                    with self._clients_lock:
+                        has_clients = bool(self._client_threads)
+                    if not has_clients:
+                        self._stop_event.set()
+                        break
                 continue
             except OSError:
                 break
+            self._last_activity_ts = time.monotonic()
             t = threading.Thread(
                 target=self._handle_client,
                 args=(conn,),
@@ -216,6 +387,7 @@ class Pob2SocketDaemon:
                 self._client_threads.discard(cur)
 
     def _dispatch_line(self, line: str) -> dict[str, Any]:
+        self._last_activity_ts = time.monotonic()
         try:
             req = json.loads(line)
         except json.JSONDecodeError as exc:
@@ -319,3 +491,41 @@ def _close_live_daemons() -> None:
 
 
 atexit.register(_close_live_daemons)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="poe2brain headless PoB2 warm socket daemon")
+    parser.add_argument("--socket", type=Path, default=default_daemon_socket_path())
+    parser.add_argument("--pid-file", type=Path, default=None)
+    parser.add_argument(
+        "--idle-timeout", type=float, default=DEFAULT_DAEMON_IDLE_SHUTDOWN_SECONDS
+    )
+    parser.add_argument("--lazy", action="store_true")
+    args = parser.parse_args()
+
+    pid_file = args.pid_file or default_daemon_pid_path(args.socket)
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    daemon = Pob2SocketDaemon(
+        socket_path=args.socket,
+        lazy=args.lazy,
+        idle_shutdown_seconds=args.idle_timeout,
+    )
+
+    def _handle_signal(signum: int, _frame: Any) -> None:
+        daemon._stop_event.set()
+
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+
+    daemon.start()
+    try:
+        pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+        while not daemon._stop_event.is_set():
+            daemon._stop_event.wait(timeout=0.5)
+    finally:
+        daemon.close()
+        pid_file.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
