@@ -148,7 +148,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "uniques — or bulk-sell Logbooks on Day 1–2.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --slot main --tablet-preset expedition",
+            "poe2 wiki regex --slot main --tablet-preset expedition_verisium",
             "poe2 econ bosses --encounter olroth",
         ),
     ),
@@ -198,7 +198,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "Defer top-value live Omens and Sacred Blooms surfaced by the live economy feed.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --slot main --tablet-preset ritual",
+            "poe2 wiki regex --slot main --tablet-preset ritual_nameless",
             "poe2 econ bosses --encounter king",
         ),
         requires_non_negative_iir=True,
@@ -245,7 +245,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "crafters; run or sell Breachstones based on live boss EV.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --slot main --tablet-preset breach",
+            "poe2 wiki regex --slot main --tablet-preset breach_juice",
             "poe2 econ bosses --encounter xesht",
         ),
         requires_non_negative_iir=True,
@@ -291,7 +291,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "drops double Unique Relics.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --relic-preset sekhema_safe",
+            "poe2 wiki regex --relic-preset sekhema_starter",
             "poe2 econ bosses --encounter sekhema",
         ),
         honour_sensitive=True,

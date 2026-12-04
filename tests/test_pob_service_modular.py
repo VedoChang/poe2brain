@@ -217,3 +217,71 @@ def test_submodule_pure_helpers_smoke() -> None:
     assert charms == []
     assert any(r.risk_id == "bleed_poison_es_bypass" for r in risks)
     assert any(r.risk_id == "chaos_2x_es_vulnerability" for r in risks)
+
+
+def test_spirit_and_fix_gaps_subpackages_modular_contracts() -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import poe2brain.pob.fix_gaps as fix_gaps_pkg
+    import poe2brain.pob.spirit as spirit_pkg
+    from poe2brain.pob.fix_gaps import models as fg_models
+    from poe2brain.pob.fix_gaps import parsers as fg_parsers
+    from poe2brain.pob.fix_gaps import stages as fg_stages
+    from poe2brain.pob.spirit import knapsack as sp_knapsack
+    from poe2brain.pob.spirit import models as sp_models
+    from poe2brain.pob.spirit import optimizer as sp_optimizer
+    from poe2brain.pob.spirit import scoring as sp_scoring
+
+    pob_dir = Path(__file__).resolve().parents[1] / "src" / "poe2brain" / "pob"
+    assert not (pob_dir / "spirit.py").exists()
+    assert not (pob_dir / "fix_gaps.py").exists()
+
+    for rel_file in (
+        "spirit/__init__.py",
+        "spirit/models.py",
+        "spirit/scoring.py",
+        "spirit/knapsack.py",
+        "spirit/optimizer.py",
+        "fix_gaps/__init__.py",
+        "fix_gaps/models.py",
+        "fix_gaps/parsers.py",
+        "fix_gaps/stages.py",
+    ):
+        lines = (pob_dir / rel_file).read_text(encoding="utf-8").splitlines()
+        assert lines[0] == "# SPDX-License-Identifier: GPL-3.0-only", rel_file
+
+    assert spirit_pkg.SpiritOptimizationReport is sp_models.SpiritOptimizationReport
+    assert spirit_pkg._score_spirit_skill is sp_scoring._score_spirit_skill
+    assert spirit_pkg.solve_spirit_knapsack is sp_knapsack.solve_spirit_knapsack
+    assert spirit_pkg.optimize_spirit_reservations is sp_optimizer.optimize_spirit_reservations
+
+    assert fix_gaps_pkg.GapFixReport is fg_models.GapFixReport
+    assert fix_gaps_pkg._parse_stat_gains is fg_parsers._parse_stat_gains
+    assert fix_gaps_pkg.fix_build_gaps is fg_stages.fix_build_gaps
+
+    # Fresh-subprocess cross-order import checks across modularized packages
+    orders = [
+        [
+            "poe2brain.knowledge.tablet.planner",
+            "poe2brain.knowledge.tablet.regex",
+            "poe2brain.knowledge.tablet.inspect",
+            "poe2brain.knowledge.tablet.catalog",
+            "poe2brain.pob.spirit.optimizer",
+            "poe2brain.pob.fix_gaps.stages",
+            "poe2brain.pob.service",
+        ],
+        [
+            "poe2brain.pob.service",
+            "poe2brain.pob.fix_gaps.parsers",
+            "poe2brain.pob.spirit.knapsack",
+            "poe2brain.knowledge.tablet",
+            "poe2brain.mcp_server",
+            "poe2brain.cli",
+        ],
+    ]
+    for mod_seq in orders:
+        stmt = "; ".join(f"import {m}" for m in mod_seq)
+        proc = subprocess.run([sys.executable, "-c", stmt], capture_output=True, text=True)
+        assert proc.returncode == 0, f"Cross-order import failed ({mod_seq}):\n{proc.stderr}"

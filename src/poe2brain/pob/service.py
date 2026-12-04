@@ -830,6 +830,7 @@ class BuildService:
         candidate_limit: int = 10,
         sort_by_value: bool = False,
         normalize_craft_topoff: bool = True,
+        pob_lock: Any | None = None,
     ) -> LiveSlotUpgradeReport:
         return _find_live_slot_upgrades(
             self,
@@ -845,6 +846,7 @@ class BuildService:
             candidate_limit=candidate_limit,
             sort_by_value=sort_by_value,
             normalize_craft_topoff=normalize_craft_topoff,
+            pob_lock=pob_lock,
         )
 
     # ------------------------------------------------------------------

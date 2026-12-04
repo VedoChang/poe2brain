@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import click
 import typer
 from typer.core import TyperGroup
 
@@ -55,7 +54,28 @@ from poe2brain.output_guard import (
 )
 
 
-def _extract_output_controls(args: list[str]) -> tuple[OutputControls, list[str]]:
+def _parse_positive_max_bytes(raw_val: str, ctx: typer.Context | None = None) -> int:
+    try:
+        parsed = int(raw_val)
+    except ValueError as exc:
+        raise typer.BadParameter(
+            f"Invalid integer for --max-bytes: {raw_val!r}",
+            ctx=ctx,
+            param_hint="'--max-bytes'",
+        ) from exc
+    if parsed <= 0:
+        raise typer.BadParameter(
+            f"--max-bytes must be a positive integer (> 0), got {parsed}.",
+            ctx=ctx,
+            param_hint="'--max-bytes'",
+        )
+    return parsed
+
+
+def _extract_output_controls(
+    args: list[str],
+    ctx: typer.Context | None = None,
+) -> tuple[OutputControls, list[str]]:
     """Hoist universal JSON output flags from anywhere in argv (before or after subcommands)."""
     compact = False
     full = False
@@ -63,23 +83,17 @@ def _extract_output_controls(args: list[str]) -> tuple[OutputControls, list[str]
     json_out: Path | None = None
     max_bytes: int | None = None
 
-    positionals = [a for a in args if not a.startswith("-")]
-    is_wiki_mechanic = (
-        len(positionals) >= 2 and positionals[0] == "wiki" and (positionals[1] == "mechanic")
-    )
-
     cleaned: list[str] = []
+    tail_after_dashdash: list[str] = []
     i = 0
     n = len(args)
     while i < n:
         tok = args[i]
         if tok == "--":
-            cleaned.extend(args[i:])
+            tail_after_dashdash = args[i:]
             break
         if tok == "--compact":
             compact = True
-            if is_wiki_mechanic:
-                cleaned.append(tok)
             i += 1
             continue
         if tok == "--full":
@@ -88,7 +102,11 @@ def _extract_output_controls(args: list[str]) -> tuple[OutputControls, list[str]
             continue
         if tok == "--fields":
             if i + 1 >= n:
-                raise click.UsageError("Option '--fields' requires a comma-separated value.")
+                raise typer.BadParameter(
+                    "Option '--fields' requires a comma-separated value.",
+                    ctx=ctx,
+                    param_hint="'--fields'",
+                )
             fields_raw.append(args[i + 1])
             i += 2
             continue
@@ -98,7 +116,11 @@ def _extract_output_controls(args: list[str]) -> tuple[OutputControls, list[str]
             continue
         if tok == "--json-out":
             if i + 1 >= n:
-                raise click.UsageError("Option '--json-out' requires a file path.")
+                raise typer.BadParameter(
+                    "Option '--json-out' requires a file path.",
+                    ctx=ctx,
+                    param_hint="'--json-out'",
+                )
             json_out = Path(args[i + 1])
             i += 2
             continue
@@ -108,25 +130,26 @@ def _extract_output_controls(args: list[str]) -> tuple[OutputControls, list[str]
             continue
         if tok == "--max-bytes":
             if i + 1 >= n:
-                raise click.UsageError("Option '--max-bytes' requires an integer byte limit.")
-            try:
-                max_bytes = int(args[i + 1])
-            except ValueError as exc:
-                raise click.BadParameter(
-                    f"Invalid integer for --max-bytes: {args[i + 1]!r}"
-                ) from exc
+                raise typer.BadParameter(
+                    "Option '--max-bytes' requires an integer byte limit.",
+                    ctx=ctx,
+                    param_hint="'--max-bytes'",
+                )
+            max_bytes = _parse_positive_max_bytes(args[i + 1], ctx=ctx)
             i += 2
             continue
         if tok.startswith("--max-bytes="):
-            raw_mb = tok.split("=", 1)[1]
-            try:
-                max_bytes = int(raw_mb)
-            except ValueError as exc:
-                raise click.BadParameter(f"Invalid integer for --max-bytes: {raw_mb!r}") from exc
+            max_bytes = _parse_positive_max_bytes(tok.split("=", 1)[1], ctx=ctx)
             i += 1
             continue
         cleaned.append(tok)
         i += 1
+
+    positionals = [a for a in cleaned if not a.startswith("-")]
+    if compact and len(positionals) >= 2 and positionals[:2] == ["wiki", "mechanic"]:
+        cleaned.append("--compact")
+    if tail_after_dashdash:
+        cleaned.extend(tail_after_dashdash)
 
     controls = OutputControls(
         compact=compact,
@@ -141,12 +164,12 @@ def _extract_output_controls(args: list[str]) -> tuple[OutputControls, list[str]
 class _PoE2CliGroup(TyperGroup):
     """Typer group supporting universal token-governance flags on every subcommand."""
 
-    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
-        controls, cleaned = _extract_output_controls(list(args))
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        controls, cleaned = _extract_output_controls(list(args), ctx=ctx)
         ctx.meta["poe2_output_controls"] = controls
         return super().parse_args(ctx, cleaned)
 
-    def invoke(self, ctx: click.Context) -> Any:
+    def invoke(self, ctx: Any) -> Any:
         controls = ctx.meta.get("poe2_output_controls") or OutputControls()
         token = set_output_controls(controls)
         try:

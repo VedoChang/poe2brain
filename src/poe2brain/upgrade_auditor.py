@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import copy
 import json
-import math
 import re
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -38,7 +38,7 @@ from poe2brain.http import BrowserVerificationRequired
 from poe2brain.i18n import get_locale_catalog
 from poe2brain.i18n.resolver import _AUDIT_BOTTLENECK_BY_CODE, _AUDIT_SLOTS
 from poe2brain.models.builds import BuildStats, ItemUpgradeDiff, SlotStatWeights, StatWeightEntry
-from poe2brain.models.common import Poe2Model
+from poe2brain.models.common import Poe2Model, parse_unified_budget
 from poe2brain.ninja.xml_inspector import decode_pob2_code_to_xml
 from poe2brain.pob.bridge import Pob2BridgeError
 from poe2brain.pob.cn import normalize_export_item_modifiers
@@ -88,10 +88,6 @@ _NON_OFFHAND_2H_KEYWORDS: tuple[str, ...] = (
 )
 
 _XML_XXE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
-_DIVINE_BUDGET_RE = re.compile(
-    r"^\s*([+-]?\d+(?:\.\d+)?)\s*(d|div|divine|divines)?\s*$",
-    re.IGNORECASE,
-)
 _LOCAL_SUFFIX_RE = re.compile(r"\s*\((?:Local|Shields|Jewel|Desecrated)\)\s*$", re.IGNORECASE)
 
 
@@ -437,27 +433,22 @@ def parse_divine_budget(
     default: float = DEFAULT_DIVINE_BUDGET,
 ) -> float:
     """Parse and validate a Divine Orb budget (`10`, `10.0`, `'10d'`, `'10div'`)."""
-    if raw is None:
+    try:
+        parsed = parse_unified_budget(raw, default_unit="div")
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid Divine budget {raw!r}. Pass a positive number in Divines "
+            "(e.g. 10, 5.5, '10d', or '10div')."
+        ) from exc
+    if parsed is None:
         return default
-    if isinstance(raw, bool):
-        raise ValueError("Budget must be a finite number in Divines, not a boolean.")
-    if isinstance(raw, (int, float)):
-        val = float(raw)
-    elif isinstance(raw, str):
-        cleaned = raw.strip()
-        if not cleaned:
-            return default
-        m = _DIVINE_BUDGET_RE.match(cleaned)
-        if not m:
-            raise ValueError(
-                f"Invalid Divine budget {raw!r}. Pass a positive number in Divines "
-                "(e.g. 10, 5.5, '10d', or '10div')."
-            )
-        val = float(m.group(1))
-    else:
-        raise ValueError(f"Unsupported budget value {raw!r}.")
-
-    if not math.isfinite(val) or val < MIN_DIVINE_BUDGET or val > MAX_DIVINE_BUDGET:
+    val, unit = parsed
+    if unit != "div":
+        raise ValueError(
+            f"Invalid Divine budget {raw!r}. Pass a positive number in Divines "
+            "(e.g. 10, 5.5, '10d', or '10div')."
+        )
+    if val < MIN_DIVINE_BUDGET or val > MAX_DIVINE_BUDGET:
         raise ValueError(
             f"Divine budget must be between {MIN_DIVINE_BUDGET:g}D and "
             f"{MAX_DIVINE_BUDGET:,.0f}D (got {val!r})."
@@ -1298,6 +1289,7 @@ def audit_build_upgrades(
     allow_file_paths: bool = True,
     allow_remote_urls: bool = True,
     service: BuildService | None = None,
+    pob_lock: Any = None,
 ) -> UpgradeAuditReport:
     """Evaluate a PoB2 build and compute the ranked Top-K DPS/EHP-per-Divine upgrades."""
     resolved_budget = parse_divine_budget(budget_divine)
@@ -1312,104 +1304,112 @@ def audit_build_upgrades(
 
     owns_svc = service is None
     svc = service if service is not None else BuildService()
+    lock_ctx = pob_lock if pob_lock is not None else nullcontext()
     scratch = f"__audit_{uuid.uuid4().hex[:8]}"
     prev_active: str | None = None
     try:
-        try:
-            prev_active = svc.list_slots().get("activeSlot")
-        except Exception:
-            prev_active = None
-
-        decoded_xml, preset_name = _load_source_into_scratch(
-            svc,
-            source,
-            scratch_slot=scratch,
-            fallback_slot=slot,
-            character_name=character_name,
-            allow_file_paths=allow_file_paths,
-            allow_remote_urls=allow_remote_urls,
-        )
-
-        audit = svc.audit_build(slot=scratch, apply_dewater=dewater)
-        insp = svc.inspect_build(slot=scratch, include_item_raw=True)
-        baseline: BuildStats = insp["stats"]
-        raw_stats: BuildStats = audit.raw_stats
-
-        char_label = (
-            character_name
-            or preset_name
-            or _infer_character_name(
-                decoded_xml,
-                insp.get("character") or {},
-                baseline.ascendancy_name,
-                baseline.class_name or "Adventurer",
-            )
-        )
-        cls_en = baseline.class_name or "Adventurer"
-        asc_en = baseline.ascendancy_name
-        skill_en = baseline.main_skill
-
-        bottlenecks_zh = [
-            _localize_bottleneck_zh(code, text, baseline)
-            for code, text in zip(audit.bottleneck_codes, audit.bottlenecks, strict=False)
-        ]
-
-        # 1. Inspect equipped items & run <15ms batch probe across all core slots
-        items_by_slot: dict[str, Mapping[str, Any]] = {
-            str(it["slot"]): it
-            for it in (insp.get("items") or [])
-            if isinstance(it, Mapping) and it.get("slot")
-        }
-        eligible_slots = [
-            s for s in CORE_AUDIT_SLOTS if (s != "Weapon 2" or _can_audit_offhand(items_by_slot))
-        ]
-
-        floors_by_slot: dict[str, dict[str, int]] = {}
-        probe_batch: list[dict[str, Any]] = []
-        topoff_raw_by_slot: dict[str, tuple[str, list[str], str]] = {}
-
-        for eq_slot in eligible_slots:
+        with lock_ctx:
             try:
-                floors = svc.slot_resistance_floors(eq_slot, build_slot=scratch)
-            except Pob2BridgeError:
-                floors = {}
-            floors_by_slot[eq_slot] = floors
-            base_nm = _default_probe_base(eq_slot, baseline, items_by_slot)
-            probe_txt = _build_fast_slot_probe_text(eq_slot, base_nm, baseline, floors)
-            probe_batch.append(
-                {
-                    "id": f"probe::{eq_slot}",
-                    "label": f"Probe {eq_slot}",
-                    "targetSlot": eq_slot,
-                    "itemText": probe_txt,
-                }
-            )
-            cur_it = items_by_slot.get(eq_slot)
-            if isinstance(cur_it, Mapping) and cur_it.get("raw"):
-                raw_txt = str(cur_it["raw"])
-                is_corr = "Corrupted" in raw_txt
-                top_txt, applied, mats = _synthesize_topoff_pob_item_text(
-                    raw_txt,
-                    equipment_slot=eq_slot,
-                    base_type=base_nm,
-                    corrupted=is_corr,
-                )
-                if mats and applied:
-                    topoff_raw_by_slot[eq_slot] = (top_txt, applied, base_nm)
-                    probe_batch.append(
-                        {
-                            "id": f"topoff::{eq_slot}",
-                            "label": f"{cur_it.get('name') or base_nm} (20% Qual + Runes)",
-                            "targetSlot": eq_slot,
-                            "itemText": top_txt,
-                        }
-                    )
+                cur_slot = svc.list_slots().get("activeSlot")
+                if cur_slot and not str(cur_slot).startswith("__audit_"):
+                    prev_active = str(cur_slot)
+            except Exception:
+                prev_active = None
 
-        batch_resp = (
-            svc.bridge.call("diff_items_batch", {"slot": scratch, "items": probe_batch})
-            if probe_batch
-            else {"results": []}
-        )
+            decoded_xml, preset_name = _load_source_into_scratch(
+                svc,
+                source,
+                scratch_slot=scratch,
+                fallback_slot=slot,
+                character_name=character_name,
+                allow_file_paths=allow_file_paths,
+                allow_remote_urls=allow_remote_urls,
+            )
+
+            audit = svc.audit_build(slot=scratch, apply_dewater=dewater)
+            insp = svc.inspect_build(slot=scratch, include_item_raw=True)
+            baseline: BuildStats = insp["stats"]
+            raw_stats: BuildStats = audit.raw_stats
+
+            char_label = (
+                character_name
+                or preset_name
+                or _infer_character_name(
+                    decoded_xml,
+                    insp.get("character") or {},
+                    baseline.ascendancy_name,
+                    baseline.class_name or "Adventurer",
+                )
+            )
+            cls_en = baseline.class_name or "Adventurer"
+            asc_en = baseline.ascendancy_name
+            skill_en = baseline.main_skill
+
+            bottlenecks_zh = [
+                _localize_bottleneck_zh(code, text, baseline)
+                for code, text in zip(audit.bottleneck_codes, audit.bottlenecks, strict=False)
+            ]
+
+            # 1. Inspect equipped items & run <15ms batch probe across all core slots
+            items_by_slot: dict[str, Mapping[str, Any]] = {
+                str(it["slot"]): it
+                for it in (insp.get("items") or [])
+                if isinstance(it, Mapping) and it.get("slot")
+            }
+            eligible_slots = [
+                s
+                for s in CORE_AUDIT_SLOTS
+                if (s != "Weapon 2" or _can_audit_offhand(items_by_slot))
+            ]
+
+            floors_by_slot: dict[str, dict[str, int]] = {}
+            probe_batch: list[dict[str, Any]] = []
+            topoff_raw_by_slot: dict[str, tuple[str, list[str], str]] = {}
+
+            for eq_slot in eligible_slots:
+                try:
+                    floors = svc.slot_resistance_floors(eq_slot, build_slot=scratch)
+                except Pob2BridgeError:
+                    floors = {}
+                floors_by_slot[eq_slot] = floors
+                base_nm = _default_probe_base(eq_slot, baseline, items_by_slot)
+                probe_txt = _build_fast_slot_probe_text(eq_slot, base_nm, baseline, floors)
+                probe_batch.append(
+                    {
+                        "id": f"probe::{eq_slot}",
+                        "label": f"Probe {eq_slot}",
+                        "targetSlot": eq_slot,
+                        "itemText": probe_txt,
+                    }
+                )
+                cur_it = items_by_slot.get(eq_slot)
+                if isinstance(cur_it, Mapping) and cur_it.get("raw"):
+                    raw_txt = str(cur_it["raw"])
+                    is_corr = bool(cur_it.get("corrupted")) or any(
+                        ln.strip().lower() == "corrupted" for ln in raw_txt.splitlines()
+                    )
+                    top_txt, applied, mats = _synthesize_topoff_pob_item_text(
+                        raw_txt,
+                        equipment_slot=eq_slot,
+                        base_type=base_nm,
+                        corrupted=is_corr,
+                    )
+                    if mats and applied:
+                        topoff_raw_by_slot[eq_slot] = (top_txt, applied, base_nm)
+                        probe_batch.append(
+                            {
+                                "id": f"topoff::{eq_slot}",
+                                "label": f"{cur_it.get('name') or base_nm} (20% Qual + Runes)",
+                                "targetSlot": eq_slot,
+                                "itemText": top_txt,
+                            }
+                        )
+
+            batch_resp = (
+                svc.bridge.call("diff_items_batch", {"slot": scratch, "items": probe_batch})
+                if probe_batch
+                else {"results": []}
+            )
         probe_results: dict[str, Mapping[str, Any]] = {
             str(r["id"]): r
             for r in (batch_resp.get("results") or [])
@@ -1555,17 +1555,19 @@ def audit_build_upgrades(
             if pricing_mode == "live_trade2" and divine_exalted is not None:
                 try:
                     max_ex = max(1.0, round(slot_cap_div * divine_exalted, 1))
-                    live_rep = svc.find_live_slot_upgrades(
-                        eq_slot,
-                        build_slot=scratch,
-                        metric=pob_metric,
-                        league=resolved_league,
-                        max_price_exalted=max_ex,
-                        securable_only=True,
-                        candidate_limit=8,
-                        sort_by_value=True,
-                        normalize_craft_topoff=True,
-                    )
+                    live_kwargs: dict[str, Any] = {
+                        "build_slot": scratch,
+                        "metric": pob_metric,
+                        "league": resolved_league,
+                        "max_price_exalted": max_ex,
+                        "securable_only": True,
+                        "candidate_limit": 8,
+                        "sort_by_value": True,
+                        "normalize_craft_topoff": True,
+                    }
+                    if pob_lock is not None:
+                        live_kwargs["pob_lock"] = pob_lock
+                    live_rep = svc.find_live_slot_upgrades(eq_slot, **live_kwargs)
                     best_live: tuple[float, LiveUpgradeCandidate] | None = None
                     for cand in live_rep.candidates:
                         if not _is_safe_upgrade(
@@ -1682,40 +1684,43 @@ def audit_build_upgrades(
                 continue
 
             # 2b. Deterministic Offline PoB2 Slot Upgrade Synthesis & Verification
-            try:
-                weights = svc.compute_slot_trade_weights(
-                    eq_slot,
-                    build_slot=scratch,
-                    metric=pob_metric,
-                    league=resolved_league,
-                    securable_only=True,
-                    top_n=18,
-                )
-            except Pob2BridgeError:
-                weights = SlotStatWeights(
-                    equipment_slot=eq_slot,
-                    objective=pob_metric,
-                    weights=[],
-                    trade2_weighted_filter={},
-                )
+            with lock_ctx:
+                try:
+                    weights = svc.compute_slot_trade_weights(
+                        eq_slot,
+                        build_slot=scratch,
+                        metric=pob_metric,
+                        league=resolved_league,
+                        securable_only=True,
+                        top_n=18,
+                    )
+                except Pob2BridgeError:
+                    weights = SlotStatWeights(
+                        equipment_slot=eq_slot,
+                        objective=pob_metric,
+                        weights=[],
+                        trade2_weighted_filter={},
+                    )
 
-            cand_txt, key_aff_en = _synthesize_weighted_rare_candidate(
-                eq_slot,
-                cur_base,
-                weights,
-                baseline,
-                floors_by_slot[eq_slot],
-                slot_cap_div,
-            )
-            eval_batch = [
-                {
-                    "id": "synth_rare",
-                    "label": f"Target {cur_base}",
-                    "targetSlot": eq_slot,
-                    "itemText": cand_txt,
-                }
-            ]
-            eval_resp = svc.bridge.call("diff_items_batch", {"slot": scratch, "items": eval_batch})
+                cand_txt, key_aff_en = _synthesize_weighted_rare_candidate(
+                    eq_slot,
+                    cur_base,
+                    weights,
+                    baseline,
+                    floors_by_slot[eq_slot],
+                    slot_cap_div,
+                )
+                eval_batch = [
+                    {
+                        "id": "synth_rare",
+                        "label": f"Target {cur_base}",
+                        "targetSlot": eq_slot,
+                        "itemText": cand_txt,
+                    }
+                ]
+                eval_resp = svc.bridge.call(
+                    "diff_items_batch", {"slot": scratch, "items": eval_batch}
+                )
             synth_raw = next(
                 (
                     r
@@ -1965,6 +1970,7 @@ def audit_build_upgrades(
         }
         projected_resists = dict(baseline_resists)
 
+        report_warnings: list[str] = list(audit.warnings[:6])
         combo_items = [
             {
                 "slot": u.slot,
@@ -1976,31 +1982,26 @@ def audit_build_upgrades(
         ]
         if combo_items:
             try:
-                combo_res = svc.bridge.call(
-                    "measure_budget_combination",
-                    {"slot": scratch, "items": combo_items},
-                )
-                if combo_res.get("stats") and not combo_res.get("rejection"):
+                with lock_ctx:
+                    combo_res = svc.bridge.call(
+                        "measure_budget_combination",
+                        {"slot": scratch, "items": combo_items},
+                    )
+                rejection = combo_res.get("rejection")
+                if rejection:
+                    rej_msg = (
+                        f"Combined upgrade projection rejected by PoB2 ({rejection}); "
+                        "verify multi-slot attribute, level, and offhand compatibility "
+                        "before equipping all items together."
+                    )
+                    report_warnings = [rej_msg, *report_warnings[:5]]
+                elif combo_res.get("stats"):
                     after_stats = _to_build_stats(
                         combo_res["stats"],
                         character=combo_res.get("character"),
                         skills=combo_res.get("skills"),
                         tree=combo_res.get("tree"),
                     )
-                    projected_dps = after_stats.effective_dps
-                    projected_ehp = after_stats.total_ehp
-                    projected_resists = {
-                        "fire": round(after_stats.fire_resist, 1),
-                        "cold": round(after_stats.cold_resist, 1),
-                        "lightning": round(after_stats.lightning_resist, 1),
-                        "chaos": round(after_stats.chaos_resist, 1),
-                    }
-                else:
-                    # Fallback if a single-item resist improvement caused a benign strict check
-                    for u in selected:
-                        if u.candidate_item_text:
-                            svc.equip_item(u.candidate_item_text, target_slot=u.slot, slot=scratch)
-                    after_stats = svc.get_stats(slot=scratch)
                     projected_dps = after_stats.effective_dps
                     projected_ehp = after_stats.total_ehp
                     projected_resists = {
@@ -2065,19 +2066,22 @@ def audit_build_upgrades(
             pinnacle_ready=audit.pinnacle_ready,
             bottlenecks=list(audit.bottlenecks),
             bottlenecks_zh=bottlenecks_zh,
-            warnings=list(audit.warnings[:6]),
+            warnings=report_warnings,
             slot_weaknesses=slot_weaknesses,
             top_upgrades=selected,
         )
     finally:
-        try:
-            if prev_active:
-                svc.bridge.call("switch_slot", {"slot": prev_active, "createIfMissing": False})
-        except Exception:
-            pass
-        try:
-            svc.bridge.call("delete_slot", {"slot": scratch})
-        except Exception:
-            pass
+        with lock_ctx:
+            try:
+                if prev_active:
+                    svc.bridge.call(
+                        "switch_slot", {"slot": prev_active, "createIfMissing": False}
+                    )
+            except Exception:
+                pass
+            try:
+                svc.bridge.call("delete_slot", {"slot": scratch})
+            except Exception:
+                pass
         if owns_svc:
             svc.close()

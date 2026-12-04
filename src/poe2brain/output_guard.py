@@ -77,55 +77,48 @@ def resolve_effective_max_bytes(controls: OutputControls) -> int | None:
     return parsed if parsed > 0 else None
 
 
-def _project_path(node: Any, parts: Sequence[str]) -> tuple[bool, Any]:
-    if not parts:
-        return True, node
-    head, *tail = parts
-    if isinstance(node, Mapping):
-        if head not in node:
-            return False, None
-        return _project_path(node[head], tail)
-    if isinstance(node, list):
-        projected: list[Any] = []
-        any_hit = False
-        for item in node:
-            hit, val = _project_path(item, parts)
-            if hit:
-                any_hit = True
-                projected.append(val)
-        return any_hit, projected
+def _lookup_mapping_key(node: Mapping[Any, Any], key: str) -> tuple[bool, Any]:
+    if key in node:
+        return True, node[key]
+    for raw_k, val in node.items():
+        if str(raw_k) == key:
+            return True, val
     return False, None
 
 
-def _insert_projected(target: Any, parts: Sequence[str], value: Any) -> Any:
-    if not parts:
-        return value
-    head, *tail = parts
-    if isinstance(value, list) and tail and isinstance(target, list):
-        # Align projected list-of-dicts element-by-element.
-        while len(target) < len(value):
-            target.append({})
-        for idx, item_val in enumerate(value):
-            target[idx] = _insert_projected(target[idx], parts, item_val)
-        return target
-    if not isinstance(target, dict):
-        target = {}
-    if not tail:
-        target[head] = value
-        return target
-    if isinstance(value, list) and all(isinstance(v, (dict, list)) or v is None for v in value):
-        existing_list = target.get(head)
-        if not isinstance(existing_list, list):
-            existing_list = [{} for _ in range(len(value))]
-            target[head] = existing_list
-        while len(existing_list) < len(value):
-            existing_list.append({})
-        for idx, item_val in enumerate(value):
-            existing_list[idx] = _insert_projected(existing_list[idx], tail, item_val)
-        return target
-    existing = target.get(head)
-    target[head] = _insert_projected(existing if isinstance(existing, dict) else {}, tail, value)
-    return target
+def _project_node(node: Any, paths: Sequence[tuple[str, ...]]) -> tuple[bool, Any]:
+    if any(not p for p in paths):
+        return True, node
+
+    if isinstance(node, Mapping):
+        grouped: dict[str, list[tuple[str, ...]]] = {}
+        for head, *tail in paths:
+            grouped.setdefault(head, []).append(tuple(tail))
+        out: dict[str, Any] = {}
+        any_hit = False
+        for key, sub_paths in grouped.items():
+            found, child = _lookup_mapping_key(node, key)
+            if not found:
+                continue
+            hit, proj_child = _project_node(child, sub_paths)
+            if hit:
+                out[key] = proj_child
+                any_hit = True
+        return any_hit, out
+
+    if isinstance(node, list):
+        if not node:
+            return True, []
+        out_list: list[Any] = []
+        any_hit = False
+        for elem in node:
+            hit, proj_elem = _project_node(elem, paths)
+            if hit:
+                any_hit = True
+                out_list.append(proj_elem)
+        return any_hit, out_list
+
+    return False, None
 
 
 def project_fields(data: Any, fields: Sequence[str]) -> Any:
@@ -134,39 +127,18 @@ def project_fields(data: Any, fields: Sequence[str]) -> Any:
     if not spec:
         return data
 
+    paths = [tuple(p for p in path.split(".") if p) for path in spec]
+    paths = [p for p in paths if p]
+    if not paths:
+        return data
+
     if isinstance(data, list):
         return [project_fields(item, spec) for item in data]
     if not isinstance(data, Mapping):
         return data
 
-    result: dict[str, Any] = {}
-    for path in spec:
-        parts = [p for p in path.split(".") if p]
-        if not parts:
-            continue
-        if len(parts) == 1:
-            key = parts[0]
-            if key in data:
-                result[key] = data[key]
-            continue
-        head = parts[0]
-        if head not in data:
-            continue
-        root_val = data[head]
-        if isinstance(root_val, list):
-            existing_list = result.get(head)
-            if not isinstance(existing_list, list):
-                existing_list = [{} for _ in range(len(root_val))]
-                result[head] = existing_list
-            for idx, elem in enumerate(root_val):
-                hit, val = _project_path(elem, parts[1:])
-                if hit:
-                    existing_list[idx] = _insert_projected(existing_list[idx], parts[1:], val)
-        else:
-            hit, val = _project_path(root_val, parts[1:])
-            if hit:
-                result = _insert_projected(result, parts, val)
-    return result
+    _, projected = _project_node(data, paths)
+    return projected
 
 
 def compact_prune(data: Any, *, _depth: int = 0) -> Any:
@@ -217,7 +189,7 @@ def _build_preview(data: Any, *, max_items: int = DEFAULT_SPILL_PREVIEW_ITEMS) -
                 }
             elif isinstance(v, Mapping):
                 preview[str(k)] = {
-                    sub_k: _trim_scalar(sub_v) for sub_k, sub_v in list(v.items())[:8]
+                    str(sub_k): _trim_scalar(sub_v) for sub_k, sub_v in list(v.items())[:8]
                 }
             else:
                 preview[str(k)] = _trim_scalar(v)
@@ -236,8 +208,11 @@ def _trim_scalar(val: Any) -> Any:
     if isinstance(val, list):
         return f"<list[{len(val)}]>"
     if isinstance(val, Mapping):
-        keys = [str(k) for k in list(val.keys())[:6]]
-        return {k: _trim_scalar(val[k]) for k in keys if not isinstance(val[k], (list, Mapping))}
+        return {
+            str(k): _trim_scalar(v)
+            for k, v in list(val.items())[:6]
+            if not isinstance(v, (list, Mapping))
+        }
     return val
 
 
@@ -256,6 +231,80 @@ def _write_spill_file(serialized: str) -> Path:
     spill_path = get_cache_dir() / "spill" / f"poe2-{digest}.json"
     _atomic_write_text(spill_path, serialized)
     return spill_path
+
+
+def _build_truncation_envelope(
+    shaped: Any,
+    serialized: str,
+    byte_len: int,
+    limit: int,
+) -> dict[str, Any]:
+    spill_path = _write_spill_file(serialized + "\n")
+    schema = _summarize_schema(shaped)
+    top_keys = [k for k in schema if k != "_root"][:6]
+    fields_hint = f"--fields {','.join(top_keys[:3])}" if top_keys else "--fields <k1,k2>"
+    return {
+        "truncated": True,
+        "bytes": byte_len,
+        "max_bytes": limit,
+        "full_output_path": str(spill_path),
+        "schema_summary": schema,
+        "preview": _build_preview(shaped),
+        "hint": (
+            f"Output exceeded {limit} bytes ({byte_len} bytes written to full_output_path). "
+            f"Narrow with {fields_hint}, --compact, --json-out <file>, or bypass with --full."
+        ),
+    }
+
+
+def _upper_bound_json_bytes(node: Any, limit: int, *, _depth: int = 0) -> int:
+    """Fast conservative upper bound on UTF-8 `json.dumps(..., indent=2)` byte size."""
+    if node is None or isinstance(node, bool):
+        return 5
+    if isinstance(node, (int, float)):
+        return 32
+    if isinstance(node, str):
+        return 6 * len(node) + 2
+    if isinstance(node, (list, tuple)):
+        if not node:
+            return 2
+        total = 4 + 2 * _depth
+        per_item_pad = 4 + 2 * (_depth + 1)
+        for item in node:
+            total += per_item_pad + _upper_bound_json_bytes(item, limit, _depth=_depth + 1)
+            if total > limit:
+                return total
+        return total
+    if isinstance(node, dict):
+        if not node:
+            return 2
+        total = 4 + 2 * _depth
+        per_entry_pad = 6 + 2 * (_depth + 1)
+        for k, v in node.items():
+            k_str = k if isinstance(k, str) else str(k)
+            total += (
+                per_entry_pad
+                + 6 * len(k_str)
+                + 2
+                + _upper_bound_json_bytes(v, limit, _depth=_depth + 1)
+            )
+            if total > limit:
+                return total
+        return total
+    return limit + 1
+
+
+def guard_mcp_payload(data: Any, max_bytes: int) -> Any:
+    """Return `data` untouched when within `max_bytes`, or a truncation envelope dict if over."""
+    if max_bytes <= 0 or not isinstance(data, (dict, list)):
+        return data
+    if _upper_bound_json_bytes(data, max_bytes) <= max_bytes:
+        return data
+    serialized = json.dumps(data, ensure_ascii=False, indent=2)
+    byte_len = len(serialized.encode("utf-8"))
+    if byte_len <= max_bytes:
+        return data
+    return _build_truncation_envelope(data, serialized, byte_len, max_bytes)
 
 
 def serialize_json_payload(data: Any, controls: OutputControls | None = None) -> str:
@@ -290,22 +339,7 @@ def serialize_json_payload(data: Any, controls: OutputControls | None = None) ->
 
     limit = resolve_effective_max_bytes(ctrl)
     if limit is not None and byte_len > limit:
-        spill_path = _write_spill_file(serialized + "\n")
-        schema = _summarize_schema(shaped)
-        top_keys = [k for k in schema if k != "_root"][:6]
-        fields_hint = f"--fields {','.join(top_keys[:3])}" if top_keys else "--fields <k1,k2>"
-        trunc_envelope: dict[str, Any] = {
-            "truncated": True,
-            "bytes": byte_len,
-            "max_bytes": limit,
-            "full_output_path": str(spill_path),
-            "schema_summary": schema,
-            "preview": _build_preview(shaped),
-            "hint": (
-                f"Output exceeded {limit} bytes ({byte_len} bytes written to full_output_path). "
-                f"Narrow with {fields_hint}, --compact, --json-out <file>, or bypass with --full."
-            ),
-        }
+        trunc_envelope = _build_truncation_envelope(shaped, serialized, byte_len, limit)
         return (
             json.dumps(trunc_envelope, ensure_ascii=False, separators=(",", ":"))
             if ctrl.compact

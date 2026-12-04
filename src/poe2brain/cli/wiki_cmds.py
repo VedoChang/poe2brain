@@ -414,7 +414,7 @@ def wiki_regex_cmd(
             "--tablet-preset",
             help=(
                 "Tablet preset (expedition_verisium, ritual_nameless, breach_juice, "
-                "delirium_splinters, boss_irradiated)."
+                "delirium_splinters, boss_irradiated, abyss_farm, temple_farm)."
             ),
         ),
     ] = None,

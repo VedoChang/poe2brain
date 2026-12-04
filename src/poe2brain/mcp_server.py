@@ -44,6 +44,7 @@ _EXPLICIT_EXPORTS: dict[str, types.ModuleType] = {
     "_NEVERSINK_ADAPTER": common,
     "_HYDRATED_SLOTS": common,
     "get_pob_slot_snapshot_path": common,
+    "parse_unified_budget": common,
     "split_multi_item_clipboard_dump": trade_tools,
 }
 

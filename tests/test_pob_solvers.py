@@ -63,6 +63,7 @@ class FakePob2Bridge:
         self.audit_payload = copy.deepcopy(dict(audit_payload or {}))
         self.equipped_calls: list[tuple[str, str, str]] = []
         self.deleted_slots: list[str] = []
+        self.audit_build_calls: int = 0
 
     def close(self) -> None:
         pass
@@ -94,6 +95,9 @@ class FakePob2Bridge:
                 for it in data.get("items") or []:
                     if isinstance(it, dict):
                         it.pop("raw", None)
+            if p.get("includeWeaponSwap") and "weaponSwap" not in data:
+                if "weaponSwap" in self.audit_payload:
+                    data["weaponSwap"] = copy.deepcopy(self.audit_payload["weaponSwap"])
             return data
 
         if method == "clone_slot":
@@ -186,6 +190,7 @@ class FakePob2Bridge:
             }
 
         if method == "audit_build":
+            self.audit_build_calls += 1
             if self.audit_payload:
                 return copy.deepcopy(self.audit_payload)
             base = copy.deepcopy(self.slots[slot])
@@ -1237,6 +1242,7 @@ def test_optimize_spirit_weapon_set_2_swap_audit() -> None:
     svc = _make_service(bridge)
 
     rep_ws2 = optimize_spirit_reservations(svc, weapon_set=2, objective="balanced")
+    assert bridge.audit_build_calls == 0
     assert rep_ws2.active_weapon_set == 2
     assert rep_ws2.capacity == 200
     ws1, ws2 = rep_ws2.weapon_set_pools[0], rep_ws2.weapon_set_pools[1]
@@ -1248,3 +1254,309 @@ def test_optimize_spirit_weapon_set_2_swap_audit() -> None:
     assert "Blink" in sel_names
     assert "Arctic Armour" in sel_names
     assert "Ghost Dance" not in sel_names
+
+
+def test_fix_gaps_regressions_surplus_decrement_dual_chaos_non_player_catalyst_swap_and_3rd_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from poe2brain.knowledge.db import GamedataDB
+
+    # 1. Dual Chaos resist parsing + Minion / Ally / Totem / Small Passive in Radius exclusion
+    rg_dual, ag_dual = _parse_stat_gains(
+        "+15% to Fire and Chaos Resistances; "
+        "+12% to Cold and Chaos Resistances; "
+        "+10% to Lightning and Chaos Resistances; "
+        "Minions have +20% to all Elemental Resistances; "
+        "Allies in your Presence have +15% to Fire Resistance; "
+        "Totems gain +25% to Cold Resistance; "
+        "Small Passive Skills in Radius also grant +5 to Strength"
+    )
+    assert rg_dual == {"fire": 15.0, "cold": 12.0, "lightning": 10.0, "chaos": 37.0}
+    assert ag_dual == {}
+
+    # 2. Stage 2 multi-rune surplus decrement (95% Fire w/ 2x +18% Desert Runes -> only 1 replaced)
+    #    AND verify_in_pob=False overwritten-rune stat deduction preventing Stage 3 Fire uncap!
+    db_enters = 0
+    db_exits = 0
+    orig_enter = GamedataDB.__enter__
+    orig_exit = GamedataDB.__exit__
+
+    def _spy_enter(self: GamedataDB) -> GamedataDB:
+        nonlocal db_enters
+        db_enters += 1
+        return orig_enter(self)
+
+    def _spy_exit(self: GamedataDB, *exc_info: object) -> None:
+        nonlocal db_exits
+        db_exits += 1
+        orig_exit(self, *exc_info)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(GamedataDB, "__enter__", _spy_enter)
+    monkeypatch.setattr(GamedataDB, "__exit__", _spy_exit)
+
+    multi_rune_summary = {
+        "character": {"level": 85},
+        "stats": {
+            "FireResist": 75.0,
+            "FireResistOverCap": 20.0,  # 95% effective -> +20% surplus (fits 1x 18%, NOT 2x 18%!)
+            "ColdResist": 39.0,  # gap 36%
+            "LightningResist": 75.0,
+            "MissingFireResist": 0.0,
+            "MissingColdResist": 36.0,
+            "MissingLightningResist": 0.0,
+            "ChaosResist": 65.0,
+            "ChaosInoculation": False,
+            "Str": 100,
+            "ReqStr": 80,
+            "Dex": 100,
+            "ReqDex": 80,
+            "Int": 100,
+            "ReqInt": 80,
+        },
+        "skills": {"socketGroups": [], "spiritReservations": []},
+        "tree": {"allocatedCount": 90, "notables": [], "keystones": [], "ascendancyNodes": []},
+        "config": {"unselectedQuestRewards": []},
+        "items": [
+            {
+                "slot": "Body Armour",
+                "name": "Flame Plate",
+                "baseName": "Full Plate",
+                "type": "Body Armour",
+                "corrupted": False,
+                "runeSockets": 2,
+                "runes": ["Greater Desert Rune", "Greater Desert Rune"],
+                "raw": (
+                    "Rarity: RARE\nFlame Plate\nFull Plate\nSockets: S S\n"
+                    "Rune: Greater Desert Rune\nRune: Greater Desert Rune\n"
+                    "Implicits: 0\n+100 to maximum Life"
+                ),
+            },
+            {
+                "slot": "Ring 1",
+                "name": "Ember Band",
+                "baseName": "Ruby Ring",
+                "type": "Ring",
+                "corrupted": False,
+                "runeSockets": 0,
+                "runes": [],
+                # Existing 20% Fire catalyst gives +6% Fire; after overwriting 1x +18% Fire rune,
+                # Fire is 77% (+2% surplus), so swapping Fire->Cold catalyst (-6% Fire -> 71%)
+                # MUST be rejected even when verify_in_pob=False!
+                "raw": (
+                    "Rarity: RARE\nEmber Band\nRuby Ring\n"
+                    "Quality (Fire Modifiers): +20%\n"
+                    "Implicits: 0\n+36% to Fire Resistance\n+30% to Cold Resistance"
+                ),
+            },
+        ],
+    }
+    mr_bridge = FakePob2Bridge(multi_rune_summary)
+    mr_svc = _make_service(mr_bridge)
+
+    rep_pob = fix_build_gaps(mr_svc, verify_in_pob=True, max_passive_points=0)
+    assert rep_pob.pob_verified is True
+    assert rep_pob.pob_verified_resists_after["fire"] == 75.0  # 77% capped at 75, NOT 59%!
+    assert rep_pob.pob_verified_resists_after["cold"] == 57.0  # 39 + 18
+    assert not any(s.stage == "jewellery_catalysts" for s in rep_pob.steps)
+
+    rep_no_pob = fix_build_gaps(mr_svc, verify_in_pob=False, max_passive_points=0)
+    assert len([s for s in rep_no_pob.steps if s.stage == "rune_swaps"]) == 1
+    assert not any(s.stage == "jewellery_catalysts" for s in rep_no_pob.steps)
+    assert rep_no_pob.deficits_after.fire_resist_gap == 0.0
+    assert rep_no_pob.deficits_after.cold_resist_gap == 18.0
+    assert db_enters == db_exits >= 2
+
+    # 3. Stage 3 Catalyst swap allowed ONLY when Fire surplus covers lost Fire Catalyst bonus
+    safe_swap_summary = copy.deepcopy(multi_rune_summary)
+    safe_swap_summary["items"] = [multi_rune_summary["items"][1]]  # Ring 1 only, no runes
+    safe_swap_summary["stats"]["FireResistOverCap"] = 10.0  # 85% Fire -> 85 - 6 = 79 >= 75!
+    safe_swap_summary["stats"]["ColdResist"] = 69.0  # gap 6%
+    safe_swap_summary["stats"]["MissingColdResist"] = 6.0
+    rep_cat_ok = fix_build_gaps(
+        _make_service(FakePob2Bridge(safe_swap_summary)),
+        verify_in_pob=False,
+        max_passive_points=0,
+    )
+    cat_steps = [s for s in rep_cat_ok.steps if s.stage == "jewellery_catalysts"]
+    assert len(cat_steps) == 1
+    assert "Tul's Catalyst" in cat_steps[0].action
+    assert cat_steps[0].gains == {"cold": 6.0, "fire": -6.0}
+    assert rep_cat_ok.all_gaps_resolved is True
+
+    # 4. Stage 4 addresses 3rd deficit while points_left > 0 ([:2] truncation removed)
+    three_gap_summary = {
+        "character": {"level": 80},
+        "stats": {
+            "FireResist": 70.0,
+            "ColdResist": 70.0,
+            "LightningResist": 70.0,
+            "MissingFireResist": 5.0,
+            "MissingColdResist": 5.0,
+            "MissingLightningResist": 5.0,
+            "ChaosResist": 65.0,
+            "ChaosInoculation": False,
+            "Str": 100,
+            "ReqStr": 80,
+            "Dex": 100,
+            "ReqDex": 80,
+            "Int": 100,
+            "ReqInt": 80,
+        },
+        "skills": {"socketGroups": [], "spiritReservations": []},
+        "tree": {"allocatedCount": 80, "notables": [], "keystones": [], "ascendancyNodes": []},
+        "config": {"unselectedQuestRewards": []},
+        "items": [],
+    }
+    three_nodes = {
+        "fire resistance": [
+            {
+                "nodeId": 101,
+                "name": "Fire Ward",
+                "type": "Normal",
+                "pathDist": 1,
+                "pathNodeIds": [101],
+                "stats": ["+8% to Fire Resistance"],
+            }
+        ],
+        "cold resistance": [
+            {
+                "nodeId": 102,
+                "name": "Cold Ward",
+                "type": "Normal",
+                "pathDist": 1,
+                "pathNodeIds": [102],
+                "stats": ["+8% to Cold Resistance"],
+            }
+        ],
+        "lightning resistance": [
+            {
+                "nodeId": 103,
+                "name": "Storm Ward",
+                "type": "Normal",
+                "pathDist": 1,
+                "pathNodeIds": [103],
+                "stats": ["+8% to Lightning Resistance"],
+            }
+        ],
+    }
+    rep_3 = fix_build_gaps(
+        _make_service(FakePob2Bridge(three_gap_summary, passive_matches=three_nodes)),
+        verify_in_pob=False,
+        max_passive_points=3,
+    )
+    assert len([s for s in rep_3.steps if s.stage == "passive_nodes"]) == 3
+    assert rep_3.all_gaps_resolved is True
+
+
+def test_spirit_knapsack_fast_path_db_close_cli_objectives_and_real_ws2(
+    shared_pob_service: BuildService,
+    pob_daemon_socket,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    import json as _json
+
+    from typer.testing import CliRunner
+
+    from poe2brain import mcp_server as mcp_mod
+    from poe2brain.cli import app
+    from poe2brain.config import get_pob2_paths
+    from poe2brain.knowledge.db import GamedataDB
+    from poe2brain.pob.bridge import POB_SOCKET_ENV_VAR
+
+    # 1. O(1) fast-path in solve_spirit_knapsack when rem_cap >= sum(costs) (50M capacity, gcd=1)
+    prime_items = [
+        SpiritSkillReservation(skill_name="Prime17", cost=17, value_score=20.0),
+        SpiritSkillReservation(skill_name="Prime31", cost=31, value_score=35.0),
+        SpiritSkillReservation(skill_name="Prime43", cost=43, value_score=50.0),
+    ]
+    sel_fast, drop_fast, infeas_fast, _ = solve_spirit_knapsack(prime_items, capacity=50_000_000)
+    assert infeas_fast is False
+    assert drop_fast == []
+    assert [it.skill_name for it in sel_fast] == ["Prime17", "Prime31", "Prime43"]
+
+    # 2. GamedataDB closed via context manager in optimize_spirit_reservations
+    db_enters = 0
+    db_exits = 0
+    orig_enter = GamedataDB.__enter__
+    orig_exit = GamedataDB.__exit__
+
+    def _spy_enter(self: GamedataDB) -> GamedataDB:
+        nonlocal db_enters
+        db_enters += 1
+        return orig_enter(self)
+
+    def _spy_exit(self: GamedataDB, *exc_info: object) -> None:
+        nonlocal db_exits
+        db_exits += 1
+        orig_exit(self, *exc_info)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(GamedataDB, "__enter__", _spy_enter)
+    monkeypatch.setattr(GamedataDB, "__exit__", _spy_exit)
+
+    # 3. Real headless PoB2 Weapon Set 2 Spirit pool without audit_build
+    ws2_xml = """<PathOfBuilding2>
+      <Build level="80" targetVersion="0_1" mainSocketGroup="1"/>
+      <Tree activeSpec="1">
+        <Spec treeVersion="0_5" classInternalId="11" ascendancyInternalId="Sorceress1"/>
+      </Tree>
+      <Skills activeSkillSet="1">
+        <SkillSet id="1">
+          <Skill enabled="true" mainActiveSkill="1">
+            <Gem nameSpec="Spark" level="18" quality="0" enabled="true"/>
+          </Skill>
+        </SkillSet>
+      </Skills>
+      <Items activeItemSet="1">
+        <Item id="1">Rarity: RARE
+Storm Wand
+Attuned Wand
+Implicits: 0
+50% increased Spell Damage
+</Item>
+        <Item id="2">Rarity: RARE
+Command Sceptre
+Rattling Sceptre
+Implicits: 0
++40 to Spirit
+</Item>
+        <ItemSet id="1">
+          <Slot name="Weapon 1" itemId="1"/>
+          <Slot name="Weapon 1 Swap" itemId="2"/>
+        </ItemSet>
+      </Items>
+    </PathOfBuilding2>"""
+    shared_pob_service.load_build(ws2_xml, slot="spirit_ws2_real")
+    real_rep = optimize_spirit_reservations(
+        shared_pob_service, slot="spirit_ws2_real", weapon_set=2
+    )
+    assert real_rep.weapon_set_pools[1].spirit_total > real_rep.weapon_set_pools[0].spirit_total
+    assert db_enters == db_exits >= 1
+
+    # 4. CLI `poe2 pob spirit --objective balanced|dps|ehp` works without crashing!
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(cache_dir))
+    monkeypatch.setenv("POE2BRAIN_POB2_DIR", str(get_pob2_paths().root_dir))
+    monkeypatch.setenv("POE2BRAIN_NO_UPDATE_CHECK", "1")
+    monkeypatch.setenv(POB_SOCKET_ENV_VAR, str(pob_daemon_socket))
+    mcp_mod.close_services()
+
+    xml_file = tmp_path / "spirit_cli.xml"
+    xml_file.write_text(ws2_xml, encoding="utf-8")
+    runner = CliRunner()
+    load_res = runner.invoke(app, ["pob", "load", str(xml_file), "--slot", "cli_sp", "--json"])
+    assert load_res.exit_code == 0, load_res.output
+
+    for obj_flag in ("balanced", "dps", "ehp"):
+        res_cli = runner.invoke(
+            app, ["pob", "spirit", "--slot", "cli_sp", "--objective", obj_flag, "--json"]
+        )
+        assert res_cli.exit_code == 0, f"--objective {obj_flag} failed: {res_cli.output}"
+        parsed = _json.loads(res_cli.stdout)
+        assert parsed["objective"] == obj_flag
+
+    bad_cli = runner.invoke(
+        app, ["pob", "spirit", "--slot", "cli_sp", "--objective", "invalid_obj", "--json"]
+    )
+    assert bad_cli.exit_code != 0

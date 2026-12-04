@@ -698,19 +698,69 @@ return function(ctx)
 	-- RPC Methods: Summary, Classes, Character/Config Editing & Dewatering Audit
 	-- ============================================================================
 
+	local function computeWeaponSwapInfo(curStats)
+		local curBuild = ctx.build
+		local activeItemSet = curBuild and curBuild.itemsTab and curBuild.itemsTab.activeItemSet
+		if not activeItemSet or not curStats or not curStats.CalculatedWeaponSet then
+			return nil
+		end
+		local swap1 = curBuild.itemsTab.slots["Weapon 1 Swap"]
+		local swap2 = curBuild.itemsTab.slots["Weapon 2 Swap"]
+		local hasSwapItem = ((swap1 and (swap1.selItemId or 0) ~= 0) or (swap2 and (swap2.selItemId or 0) ~= 0))
+		local ws1Used, ws2Used = 0, 0
+		if curBuild.spec and curBuild.spec.CountAllocNodes then
+			local okCnt, _, _, _, _, c1, c2 = pcall(function() return curBuild.spec:CountAllocNodes() end)
+			if okCnt then
+				ws1Used = tonumber(c1) or 0
+				ws2Used = tonumber(c2) or 0
+			end
+		end
+		if not (hasSwapItem or ws1Used > 0 or ws2Used > 0) then
+			return nil
+		end
+		local origUseSecond = activeItemSet.useSecondWeaponSet == true
+		local okSwap, altStats = pcall(function()
+			activeItemSet.useSecondWeaponSet = curStats.CalculatedWeaponSet == 1
+			if curBuild.itemsTab.BuildModList then
+				curBuild.itemsTab:BuildModList()
+			end
+			return evalCalculatorBuildStats()
+		end)
+		activeItemSet.useSecondWeaponSet = origUseSecond
+		if curBuild.itemsTab.BuildModList then
+			pcall(function() curBuild.itemsTab:BuildModList() end)
+		end
+		if okSwap and type(altStats) == "table" then
+			return {
+				hasWeaponSwap = true,
+				activeSet = curStats.CalculatedWeaponSet,
+				alternateSet = curStats.CalculatedWeaponSet == 1 and 2 or 1,
+				weaponSet1Passives = ws1Used,
+				weaponSet2Passives = ws2Used,
+				alternateStats = altStats.CalculatedWeaponSet ~= curStats.CalculatedWeaponSet and altStats or nil,
+			}
+		end
+		return nil
+	end
+
 	methods.get_build_summary = function(params)
 		local slotName = ctx.normalizeSlotName(params, "slot")
 		local entry = ctx.ensureSlot(slotName, false)
-		return {
+		local statsOut = extractStatsTable(nil, params and params.fields)
+		local out = {
 			slot = slotName,
 			rev = entry.rev,
 			character = extractCharacterInfo(),
-			stats = extractStatsTable(nil, params and params.fields),
+			stats = statsOut,
 			skills = ctx.extractSkillsInfo(),
 			tree = extractTreeInfo(),
 			items = extractItemsInfo(params and params.includeItemRaw == true),
 			config = extractConfigInfo(),
 		}
+		if params and params.includeWeaponSwap == true then
+			out.weaponSwap = computeWeaponSwapInfo(statsOut)
+		end
+		return out
 	end
 
 	methods.list_classes = function()
@@ -999,45 +1049,7 @@ return function(ctx)
 
 			-- Evaluate alternate Weapon Set (Weapon Swap safety check) when swap weapons or passives exist
 			local curBuild = ctx.build
-			local weaponSwap = nil
-			local activeItemSet = curBuild.itemsTab and curBuild.itemsTab.activeItemSet
-			if activeItemSet and sustainableStats.CalculatedWeaponSet then
-				local swap1 = curBuild.itemsTab.slots["Weapon 1 Swap"]
-				local swap2 = curBuild.itemsTab.slots["Weapon 2 Swap"]
-				local hasSwapItem = ((swap1 and (swap1.selItemId or 0) ~= 0) or (swap2 and (swap2.selItemId or 0) ~= 0))
-				local ws1Used, ws2Used = 0, 0
-				if curBuild.spec and curBuild.spec.CountAllocNodes then
-					local okCnt, _, _, _, _, c1, c2 = pcall(function() return curBuild.spec:CountAllocNodes() end)
-					if okCnt then
-						ws1Used = tonumber(c1) or 0
-						ws2Used = tonumber(c2) or 0
-					end
-				end
-				if hasSwapItem or ws1Used > 0 or ws2Used > 0 then
-					local origUseSecond = activeItemSet.useSecondWeaponSet == true
-					local okSwap, altStats = pcall(function()
-						activeItemSet.useSecondWeaponSet = sustainableStats.CalculatedWeaponSet == 1
-						if curBuild.itemsTab.BuildModList then
-							curBuild.itemsTab:BuildModList()
-						end
-						return evalCalculatorBuildStats()
-					end)
-					activeItemSet.useSecondWeaponSet = origUseSecond
-					if curBuild.itemsTab.BuildModList then
-						pcall(function() curBuild.itemsTab:BuildModList() end)
-					end
-					if okSwap and type(altStats) == "table" then
-						weaponSwap = {
-							hasWeaponSwap = true,
-							activeSet = sustainableStats.CalculatedWeaponSet,
-							alternateSet = sustainableStats.CalculatedWeaponSet == 1 and 2 or 1,
-							weaponSet1Passives = ws1Used,
-							weaponSet2Passives = ws2Used,
-							alternateStats = altStats.CalculatedWeaponSet ~= sustainableStats.CalculatedWeaponSet and altStats or nil,
-						}
-					end
-				end
-			end
+			local weaponSwap = computeWeaponSwapInfo(sustainableStats)
 
 			-- Inspect combo / multi-skill interactions under dewatered Pinnacle config
 			local comboDiagnostics = {

@@ -737,20 +737,34 @@ def render_web_studio_html(
       }}
       panel.hidden = false;
       const zh = currentLang === "zh";
-      box.innerHTML = report.slot_weaknesses.slice(0, 6).map((w) => {{
-        const lbl = zh ? w.slot_zh : w.slot;
-        const score = Math.max(0, Math.min(100, Number(w.headroom_score || 0)));
-        const tip = (zh ? w.summary_zh : w.summary_en).replace(/"/g, "&quot;");
-        const st = "color:var(--ash);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
-        const rScore = Math.round(score);
-        return `<div class="weakness-item" title="${{tip}}">
-          <span style="${{st}}">${{lbl}}</span>
-          <div class="weakness-bar">
-            <div class="weakness-fill" style="width:${{score}}%"></div>
-          </div>
-          <span class="num" style="text-align:right;color:var(--bone);">${{rScore}}</span>
-        </div>`;
-      }}).join("");
+      box.textContent = "";
+      report.slot_weaknesses.slice(0, 6).forEach((w) => {{
+        const lbl = String((zh ? w.slot_zh : w.slot) || "");
+        const rawScore = Number(w.headroom_score || 0);
+        const score = Number.isFinite(rawScore) ? Math.max(0, Math.min(100, rawScore)) : 0;
+        const tip = String((zh ? w.summary_zh : w.summary_en) || "");
+        const row = document.createElement("div");
+        row.className = "weakness-item";
+        row.setAttribute("title", tip);
+        const lblSpan = document.createElement("span");
+        lblSpan.style.cssText =
+          "color:var(--ash);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+        lblSpan.textContent = lbl;
+        const bar = document.createElement("div");
+        bar.className = "weakness-bar";
+        const fill = document.createElement("div");
+        fill.className = "weakness-fill";
+        fill.style.width = `${{score}}%`;
+        bar.appendChild(fill);
+        const numSpan = document.createElement("span");
+        numSpan.className = "num";
+        numSpan.style.cssText = "text-align:right;color:var(--bone);";
+        numSpan.textContent = String(Math.round(score));
+        row.appendChild(lblSpan);
+        row.appendChild(bar);
+        row.appendChild(numSpan);
+        box.appendChild(row);
+      }});
     }}
 
     function applyStudioLang(nextLang) {{
@@ -1131,18 +1145,20 @@ class AuditWebEngine:
         try:
             with self._lock:
                 svc = self._get_service()
-                report = self._audit_fn(
-                    req.pob_code,
-                    budget_divine=req.budget_divine,
-                    league=req.league,
-                    priority=req.priority,
-                    character_name=req.character_name,
-                    dewater=req.dewater,
-                    live_trade=eff_live,
-                    allow_file_paths=False,
-                    allow_remote_urls=False,
-                    service=svc,
-                )
+            audit_kwargs: dict[str, Any] = {
+                "budget_divine": req.budget_divine,
+                "league": req.league,
+                "priority": req.priority,
+                "character_name": req.character_name,
+                "dewater": req.dewater,
+                "live_trade": eff_live,
+                "allow_file_paths": False,
+                "allow_remote_urls": False,
+                "service": svc,
+            }
+            if self._audit_fn is audit_build_upgrades:
+                audit_kwargs["pob_lock"] = self._lock
+            report = self._audit_fn(req.pob_code, **audit_kwargs)
         except (ValueError, binascii.Error, zlib.error, ET.ParseError, Pob2BridgeError) as exc:
             hint = (
                 "请粘贴有效的流放之路 2 PoB 分享码（eN...）或 <PathOfBuilding2> XML。"

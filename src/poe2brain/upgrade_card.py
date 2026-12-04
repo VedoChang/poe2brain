@@ -825,14 +825,17 @@ def render_upgrade_card_fragment(
             "Connect full poe2brain"
         )
     )
+    from poe2brain.mcp import _MCP_TOOL_REGISTRY
+
+    tool_count = len(_MCP_TOOL_REGISTRY)
     cta_desc = (
         (
-            "开源免费（零 POESESSID）· 48 个 MCP 工具直连 "
+            f"开源免费（零 POESESSID）· {tool_count} 个 MCP 工具直连 "
             "Claude Code / Cursor / Antigravity / Cherry Studio"
         )
         if zh
         else (
-            "Free GPL-3.0 · Zero POESESSID · 48 MCP tools for Claude Code, Cursor, "
+            f"Free GPL-3.0 · Zero POESESSID · {tool_count} MCP tools for Claude Code, Cursor, "
             "Antigravity, Codex & Cherry Studio"
         )
     )

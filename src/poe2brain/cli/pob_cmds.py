@@ -1419,11 +1419,8 @@ def pob_spirit_cmd(
     """Audit Weapon Set 1/2 Spirit pools and solve exact 0/1 knapsack Spirit reservations."""
 
     def _compute() -> dict[str, Any]:
-        obj = normalize_pob_objective(objective)
-        if obj not in ("balanced", "dps", "ehp"):
-            raise ValueError(
-                f"Unsupported --objective {objective!r}; expected balanced, dps, or ehp."
-            )
+        norm = normalize_pob_objective(objective)
+        obj = "dps" if norm == "FullDPS" else ("ehp" if norm == "TotalEHP" else "balanced")
         return execute_pob_spirit(
             slot=slot,
             weapon_set=weapon_set,

@@ -18,6 +18,7 @@ from poe2brain.knowledge import (
     meta,
     meta_catalog,
     service,
+    tablet,
     waystone_presets,
     waystone_regex,
 )
@@ -37,6 +38,14 @@ KNOWLEDGE_DIR = REPO_ROOT / "src" / "poe2brain" / "knowledge"
         "poe2brain.knowledge.meta",
         "poe2brain.knowledge.waystone_presets",
         "poe2brain.knowledge.waystone_regex",
+        "poe2brain.knowledge.tablet",
+        "poe2brain.knowledge.tablet.models",
+        "poe2brain.knowledge.tablet.data",
+        "poe2brain.knowledge.tablet.blueprints",
+        "poe2brain.knowledge.tablet.catalog",
+        "poe2brain.knowledge.tablet.inspect",
+        "poe2brain.knowledge.tablet.regex",
+        "poe2brain.knowledge.tablet.planner",
         "poe2brain.i18n",
         "poe2brain.pob.bridge",
     ],
@@ -74,6 +83,14 @@ def test_leaf_data_modules_have_no_internal_imports(filename: str) -> None:
         "mechanics.py",
         "meta_catalog.py",
         "waystone_presets.py",
+        "tablet/__init__.py",
+        "tablet/models.py",
+        "tablet/data.py",
+        "tablet/blueprints.py",
+        "tablet/catalog.py",
+        "tablet/inspect.py",
+        "tablet/regex.py",
+        "tablet/planner.py",
     ],
 )
 def test_new_submodules_carry_spdx_header(filename: str) -> None:
@@ -105,7 +122,8 @@ def test_waystone_presets_reexport_parity() -> None:
     for name in expected_symbols:
         assert getattr(waystone_regex, name) is getattr(waystone_presets, name), name
 
-    assert len(waystone_presets.TABLET_REGEX_PRESETS) == 5
+    assert len(waystone_presets.TABLET_REGEX_PRESETS) == 7
+    assert set(waystone_presets.TABLET_REGEX_PRESETS) == set(tablet.TABLET_REGEX_PRESET_SPECS)
     assert len(waystone_presets.RELIC_REGEX_PRESETS) == 3
     assert len(waystone_presets.VENDOR_REGEX_PRESETS) == 5
     assert len(waystone_presets._KNOWN_HAZARDS) == 20

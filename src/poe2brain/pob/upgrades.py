@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field
@@ -966,6 +967,7 @@ def find_live_slot_upgrades(
     candidate_limit: int = 10,
     sort_by_value: bool = False,
     normalize_craft_topoff: bool = True,
+    pob_lock: Any | None = None,
 ) -> LiveSlotUpgradeReport:
     from poe2brain.trade.trade2_client import TRADE2_MAX_FETCH_BATCH
     from poe2brain.trade.upgrade_queries import (
@@ -973,22 +975,23 @@ def find_live_slot_upgrades(
         targeted_upgrade_queries,
     )
 
-    slot_weights = service.compute_slot_trade_weights(
-        slot_name,
-        build_slot=build_slot,
-        metric=metric,
-        league=league,
-        max_price_exalted=max_price_exalted,
-        securable_only=securable_only,
-        min_rune_sockets=min_rune_sockets,
-    )
-    payload = slot_weights.trade2_weighted_filter
-    if not payload or not payload.get("query"):
-        raise Pob2BridgeError(
-            f"PoB2 could not generate a weighted trade2 query for slot {slot_name!r}"
+    lock_ctx = pob_lock if pob_lock is not None else nullcontext()
+    with lock_ctx:
+        slot_weights = service.compute_slot_trade_weights(
+            slot_name,
+            build_slot=build_slot,
+            metric=metric,
+            league=league,
+            max_price_exalted=max_price_exalted,
+            securable_only=securable_only,
+            min_rune_sockets=min_rune_sockets,
         )
-
-    level = service.get_stats(build_slot).level
+        payload = slot_weights.trade2_weighted_filter
+        if not payload or not payload.get("query"):
+            raise Pob2BridgeError(
+                f"PoB2 could not generate a weighted trade2 query for slot {slot_name!r}"
+            )
+        level = service.get_stats(build_slot).level
     filters = payload["query"]["filters"]
     filters.setdefault("req_filters", {"filters": {}})["filters"]["lvl"] = {"max": level}
     required_stats = []
@@ -1104,10 +1107,11 @@ def find_live_slot_upgrades(
                 }
             )
 
-    raw_batch = service.bridge.call(
-        "diff_items_batch",
-        {"slot": build_slot, "items": batch_inputs},
-    )
+    with lock_ctx:
+        raw_batch = service.bridge.call(
+            "diff_items_batch",
+            {"slot": build_slot, "items": batch_inputs},
+        )
     results_by_id: dict[str, Mapping[str, Any]] = {}
     for raw_res in raw_batch.get("results") or []:
         if isinstance(raw_res, Mapping) and raw_res.get("ok") and raw_res.get("id"):

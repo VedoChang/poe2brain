@@ -515,3 +515,146 @@ def test_cli_audit_card_and_web_validation(
 
     bad_port = runner.invoke(app, ["web", "--port", "70000"])
     assert bad_port.exit_code != 0
+
+
+def test_web_and_auditor_regressions_xss_lock_corrupted_blood_rejection_and_mcp_count(
+    shared_pob_service: BuildService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from poe2brain.mcp import _MCP_TOOL_REGISTRY
+    from poe2brain.web_app import render_web_studio_html
+
+    # 1. renderWeaknesses uses DOM textContent/setAttribute instead of raw innerHTML
+    studio_html = render_web_studio_html()
+    assert "box.innerHTML" not in studio_html
+    assert 'row.setAttribute("title", tip)' in studio_html
+    assert "lblSpan.textContent = lbl" in studio_html
+
+    # 2. Dynamic MCP tool count in EN & ZH shareable upgrade cards (not hardcoded 48)
+    rep = audit_build_upgrades(
+        "example:amazon", budget_divine=10.0, live_trade=False, service=shared_pob_service
+    )
+    expected_cnt = len(_MCP_TOOL_REGISTRY)
+    card_en = render_upgrade_card_html(rep, lang="en")
+    card_zh = render_upgrade_card_html(rep, lang="zh")
+    assert f"{expected_cnt} MCP tools" in card_en
+    assert f"{expected_cnt} 个 MCP 工具" in card_zh
+    assert "48 MCP tools" not in card_en
+
+    # 3. AuditWebEngine releases self._lock around Trade2 network HTTP calls
+    engine = AuditWebEngine(service=shared_pob_service, default_live_trade=True)
+    lock_states_during_http: list[bool] = []
+    entered_http = threading.Event()
+    release_http = threading.Event()
+
+    def _blocking_rates(_league: str) -> object:
+        lock_states_during_http.append(engine._lock.locked())
+        entered_http.set()
+        release_http.wait(timeout=30.0)
+        return SimpleNamespace(divine_exalted=200.0, chaos_exalted=3.0)
+
+    def _fast_empty_live(slot_name: str, **_kwargs: object) -> LiveSlotUpgradeReport:
+        lock_states_during_http.append(engine._lock.locked())
+        return LiveSlotUpgradeReport(
+            equipment_slot=slot_name,
+            slot_weights=SlotStatWeights(
+                equipment_slot=slot_name,
+                objective="balanced",
+                weights=[],
+                trade2_weighted_filter={},
+            ),
+            candidates=[],
+        )
+
+    monkeypatch.setattr(
+        shared_pob_service._economy_service, "get_reference_rates", _blocking_rates
+    )
+    monkeypatch.setattr(shared_pob_service, "find_live_slot_upgrades", _fast_empty_live)
+
+    live_res_holder: list[int] = []
+
+    def _run_live_req() -> None:
+        r = engine.handle_request(
+            "POST",
+            "/api/audit",
+            {"Content-Type": "application/json"},
+            json.dumps({"pob_code": "example:amazon", "live_trade": True}).encode("utf-8"),
+        )
+        live_res_holder.append(r.status)
+
+    t_live = threading.Thread(target=_run_live_req, daemon=True)
+    t_live.start()
+    assert entered_http.wait(timeout=15.0)
+    assert engine._lock.locked() is False
+
+    # Concurrent offline request succeeds while live_trade request is blocked in network I/O!
+    offline_resp = engine.handle_request(
+        "POST",
+        "/api/audit",
+        {"Content-Type": "application/json"},
+        json.dumps({"pob_code": "example:spark", "live_trade": False}).encode("utf-8"),
+    )
+    assert offline_resp.status == 200 and offline_resp.json()["ok"] is True
+
+    release_http.set()
+    t_live.join(timeout=15.0)
+    assert live_res_holder == [200]
+    assert all(locked is False for locked in lock_states_during_http)
+
+    # 4. Standalone 'Corrupted' line check: 'Corrupted Blood cannot be inflicted on you'
+    #    on an uncorrupted Helmet must NOT suppress missing_quality_or_runes top-off!
+    cb_xml = """<PathOfBuilding2>
+      <Build level="85" targetVersion="0_1" mainSocketGroup="1"/>
+      <Tree activeSpec="1">
+        <Spec treeVersion="0_5" classInternalId="11" ascendancyInternalId="Sorceress1"/>
+      </Tree>
+      <Skills activeSkillSet="1">
+        <SkillSet id="1">
+          <Skill enabled="true" mainActiveSkill="1">
+            <Gem nameSpec="Spark" level="18" quality="0" enabled="true"/>
+          </Skill>
+        </SkillSet>
+      </Skills>
+      <Items activeItemSet="1">
+        <Item id="1">Rarity: RARE
+Pure Crown
+Kamasan Tiara
+Implicits: 1
+Corrupted Blood cannot be inflicted on you
++120 to maximum Energy Shield
+</Item>
+        <ItemSet id="1">
+          <Slot name="Helmet" itemId="1"/>
+        </ItemSet>
+      </Items>
+    </PathOfBuilding2>"""
+    rep_cb = audit_build_upgrades(cb_xml, live_trade=False, service=shared_pob_service)
+    helm_weak = next(w for w in rep_cb.slot_weaknesses if w.slot == "Helmet")
+    assert "missing_quality_or_runes" in helm_weak.weakness_tags
+
+    # 5. measure_budget_combination rejections are surfaced instead of force-equipping combos
+    orig_call = shared_pob_service.bridge.call
+    equip_called = False
+
+    def _reject_combo_call(
+        method: str, params: dict[str, object] | None = None, **kw: object
+    ) -> dict[str, object]:
+        if method == "measure_budget_combination":
+            return {"rejection": "level_requirement"}
+        return orig_call(method, params, **kw)  # type: ignore[arg-type]
+
+    def _forbid_equip(*_args: object, **_kwargs: object) -> None:
+        nonlocal equip_called
+        equip_called = True
+        raise AssertionError("svc.equip_item must not be called on rejected combinations")
+
+    monkeypatch.setattr(shared_pob_service.bridge, "call", _reject_combo_call)
+    monkeypatch.setattr(shared_pob_service, "equip_item", _forbid_equip)
+
+    rep_rej = audit_build_upgrades(
+        "example:amazon", budget_divine=10.0, live_trade=False, service=shared_pob_service
+    )
+    assert equip_called is False
+    assert rep_rej.projected_dps == rep_rej.baseline_dps
+    assert rep_rej.projected_ehp == rep_rej.baseline_ehp
+    assert any("level_requirement" in w for w in rep_rej.warnings)

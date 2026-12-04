@@ -449,6 +449,117 @@ def test_run_tablet_tool_unified_entrypoint_modes() -> None:
     assert inspect_res.item_evaluation is not None
     assert inspect_res.item_evaluation.verdict == "sell_high_value"
 
+    regex_res = run_tablet_tool("regex", tablets="breach,ritual", want="Pack Size")
+    assert isinstance(regex_res, TabletRegexReport)
+    assert regex_res.within_client_limit is True
+
+
+def test_tablet_audit_regressions_currencies_boss_suffix_presets_and_combined_len(
+    tmp_path,
+) -> None:
+    import shutil
+
+    from poe2brain.config import get_gamedata_db_path
+    from poe2brain.knowledge.tablet import _CATALOG_CACHE, get_tablet_catalog
+
+    # 1. Magic & Rare reroll hints must never hallucinate PoE1 Alteration or full Chaos reroll
+    magic_junk = inspect_tablet(item_text=BREACH_MAGIC_JUNK_CLIPBOARD)
+    assert magic_junk.item_evaluation is not None
+    magic_hints = " ".join(magic_junk.item_evaluation.action_hints)
+    assert "Alteration" not in magic_hints
+    assert "Orb of Alchemy" in magic_hints
+
+    rare_junk_clipboard = """Item Class: Tablet
+Rarity: Rare
+Dull Stone
+Breach Precursor Tablet
+--------
+Item Level: 80
+--------
+Adds an Otherworldy Breach to a Map
+10 uses remaining
+--------
+28% increased Gold found in Map
+Map is inhabited by 1 additional Rogue Exiles
+Map has 80% increased chance to contain Rogue Exiles
+Map has 75% increased chance to contain Shrines
+"""
+    rare_junk = inspect_tablet(item_text=rare_junk_clipboard)
+    assert rare_junk.item_evaluation is not None
+    assert rare_junk.item_evaluation.verdict == "reroll"
+    rare_hints = " ".join(rare_junk.item_evaluation.action_hints)
+    assert "Chaos-reroll" not in rare_hints
+    assert "swap 1 random mod with a Chaos Orb" in rare_hints
+
+    # 2. 'Precursor Tablet of the Boss' & magic suffix variants resolve to Irradiated, NOT Overseer
+    for irrad_name in (
+        "Precursor Tablet of the Boss",
+        "Breeding Precursor Tablet of the Boss",
+        "Precursor Tablet of the Simulacrum",
+    ):
+        assert resolve_tablet_slug(irrad_name) == "Irradiated_Tablet"
+
+    boss_suffix_clipboard = """Item Class: Tablet
+Rarity: Magic
+Precursor Tablet of the Boss
+--------
+Item Level: 79
+--------
+10 uses remaining
+"""
+    insp_irrad = inspect_tablet(item_text=boss_suffix_clipboard)
+    assert insp_irrad.base_group_slug == "Irradiated_Tablet"
+    assert resolve_tablet_slug("Overseer Precursor Tablet of the Exile") == "Overseer_Tablet"
+
+    # 3. Incompatible (tablets, preset) combos raise ValueError cleanly
+    with pytest.raises(ValueError, match="incompatible"):
+        compile_tablet_regex(tablets=["breach"], preset="ritual_nameless")
+    with pytest.raises(ValueError, match="incompatible"):
+        compile_tablet_regex(tablets=["ritual"], preset="breach_juice")
+
+    compat = compile_tablet_regex(tablets=["breach", "irradiated"], preset="breach_juice")
+    assert compat.preset == "breach_juice"
+
+    # 4. report.char_length and within_client_limit reflect combined_regex accurately
+    rep_fit = compile_tablet_regex(
+        tablets=["breach"],
+        want=["Wombgifts", "Hiveblood", "Pack Size"],
+        avoid=["Gold", "Rogue Exiles"],
+        max_chars=50,
+    )
+    assert rep_fit.combined_regex is not None
+    assert rep_fit.char_length == len(rep_fit.combined_regex)
+    assert rep_fit.char_length > rep_fit.want_regex.char_length
+    assert rep_fit.within_client_limit is True
+
+    rep_over = compile_tablet_regex(
+        tablets=["breach"],
+        want=["Wombgifts", "Hiveblood", "Pack Size"],
+        avoid=["Gold", "Rogue Exiles"],
+        max_chars=30,
+    )
+    assert rep_over.want_regex.within_client_limit is True
+    assert rep_over.avoid_regex is not None and rep_over.avoid_regex.within_client_limit is True
+    assert rep_over.combined_regex is None
+    assert rep_over.char_length > 30
+    assert rep_over.within_client_limit is False
+
+    # 5. Mtime-keyed catalog cache hits on same file and invalidates when mtime changes
+    db_copy = tmp_path / "copy_gamedata.sqlite"
+    shutil.copy2(get_gamedata_db_path(), db_copy)
+    _CATALOG_CACHE.clear()
+    cat1 = get_tablet_catalog(db_copy)
+    cat2 = get_tablet_catalog(db_copy)
+    assert cat1 is cat2
+    assert len(_CATALOG_CACHE) == 1
+    st = db_copy.stat()
+    import os
+
+    os.utime(db_copy, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    cat3 = get_tablet_catalog(db_copy)
+    assert cat3 is not cat1
+    assert len(_CATALOG_CACHE) == 2
+
     regex_res = run_tablet_tool(
         "regex",
         tablets="breach,irradiated",

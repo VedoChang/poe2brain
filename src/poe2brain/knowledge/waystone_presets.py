@@ -91,6 +91,19 @@ TABLET_REGEX_PRESETS: dict[str, tuple[str, ...]] = {
         "Rare Monsters",
         "Boss",
     ),
+    "abyss_farm": (
+        "Desecrated Currency",
+        "four additional Abysses",
+        "Abyss Pits",
+        "Abyssal Depths",
+        "Pack Size",
+    ),
+    "temple_farm": (
+        "Crystal from Vaal Beacons",
+        "Vaal Beacon Unique",
+        "Vaal Beacon Chests",
+        "Pack Size",
+    ),
 }
 
 DEFAULT_TABLET_KEYWORDS: tuple[str, ...] = (

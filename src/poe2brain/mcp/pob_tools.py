@@ -776,8 +776,12 @@ def execute_pob_spirit(
     include_skills: list[str] | str | None = None,
     exclude_skills: list[str] | str | None = None,
     candidate_skills: list[str] | str | None = None,
-    objective: Literal["balanced", "dps", "ehp"] = "balanced",
+    objective: str = "balanced",
 ) -> dict[str, Any]:
+    norm = common.normalize_pob_objective(objective)
+    obj: Literal["balanced", "dps", "ehp"] = (
+        "dps" if norm == "FullDPS" else ("ehp" if norm == "TotalEHP" else "balanced")
+    )
     svc = common.get_build_service()
     common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
     return svc.optimize_spirit(
@@ -787,7 +791,7 @@ def execute_pob_spirit(
         include_skills=common._coerce_csv_or_list(include_skills) or None,
         exclude_skills=common._coerce_csv_or_list(exclude_skills) or None,
         candidate_skills=common._coerce_csv_or_list(candidate_skills) or None,
-        objective=objective,
+        objective=obj,
     ).model_dump(mode="json")
 
 

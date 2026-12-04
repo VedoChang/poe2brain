@@ -144,3 +144,119 @@ def test_cli_universal_output_flags_before_and_after_subcommand(
     assert "\n" not in res_mech.stdout.strip()
     mech_data = json.loads(res_mech.stdout)
     assert len(mech_data["facts"]) > 0
+
+    # Leading value-bearing flag before subcommand preserves wiki mechanic --compact
+    res_leading_val = runner.invoke(
+        app,
+        ["--max-bytes", "4000", "wiki", "mechanic", "spark", "--compact", "--json"],
+    )
+    assert res_leading_val.exit_code == 0, res_leading_val.output
+    assert "\n" not in res_leading_val.stdout.strip()
+    lead_data = json.loads(res_leading_val.stdout)
+    assert lead_data.get("keywords") == []
+
+    # Leading --compact before subcommand also routes cleanly into wiki mechanic
+    res_lead_compact = runner.invoke(
+        app,
+        ["--compact", "--max-bytes", "4000", "wiki", "mechanic", "block", "--json"],
+    )
+    assert res_lead_compact.exit_code == 0, res_lead_compact.output
+    assert "\n" not in res_lead_compact.stdout.strip()
+
+    # Non-positive --max-bytes rejected cleanly
+    for bad_limit in ("0", "-10"):
+        res_bad = runner.invoke(app, ["--max-bytes", bad_limit, "version", "--json"])
+        assert res_bad.exit_code != 0
+        assert "--max-bytes" in res_bad.output
+
+
+def test_project_fields_preserves_empty_lists_and_deep_nested_list_shapes() -> None:
+    assert project_fields({"a": {"tags": []}}, ["a.tags"]) == {"a": {"tags": []}}
+    assert project_fields({"a": {"items": []}}, ["a.items.name"]) == {"a": {"items": []}}
+
+    nested = {
+        "a": {
+            "items": [
+                {"x": 1, "y": 2, "noise": "drop"},
+                {"x": 3, "y": 4, "noise": "drop"},
+            ]
+        },
+        "groups": [
+            {
+                "label": "Main",
+                "gems": [
+                    {"name": "Spark", "level": 20, "extra": True},
+                    {"name": "Arcane Tempo", "level": 1, "extra": False},
+                ],
+            }
+        ],
+    }
+    projected = project_fields(
+        nested,
+        ["a.items.x", "a.items.y", "groups.label", "groups.gems.name"],
+    )
+    assert projected == {
+        "a": {"items": [{"x": 1, "y": 2}, {"x": 3, "y": 4}]},
+        "groups": [
+            {
+                "label": "Main",
+                "gems": [{"name": "Spark"}, {"name": "Arcane Tempo"}],
+            }
+        ],
+    }
+
+
+def test_spill_preview_handles_int_dict_keys_and_mcp_guard_skips_json_roundtrip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from poe2brain.mcp.common import _wrap_mcp_output_guard
+
+    monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path / "cache"))
+
+    # Int dict keys inside nested dicts / lists must not raise KeyError in _trim_scalar
+    int_key_payload = {
+        "revives": {0: 5, 1: 5, 2: 4, 3: 3},
+        "rows": [{0: "zero", 1: "one", "nested": [1, 2]}],
+        "blob": "z" * 1000,
+    }
+    spilled_str = serialize_json_payload(int_key_payload, OutputControls(max_bytes=180))
+    spilled = json.loads(spilled_str)
+    assert spilled["truncated"] is True
+    assert spilled["preview"]["revives"] == {"0": 5, "1": 5, "2": 4, "3": 3}
+    assert spilled["preview"]["rows"]["head"][0] == {"0": "zero", "1": "one"}
+
+    # _wrap_mcp_output_guard under budget must NOT call json.dumps or json.loads
+    monkeypatch.setenv("POE2BRAIN_MCP_MAX_BYTES", "65536")
+    dumps_calls = 0
+    loads_calls = 0
+    real_dumps = json.dumps
+    real_loads = json.loads
+
+    def _spy_dumps(*args: object, **kwargs: object) -> str:
+        nonlocal dumps_calls
+        dumps_calls += 1
+        return real_dumps(*args, **kwargs)  # type: ignore[arg-type]
+
+    def _spy_loads(*args: object, **kwargs: object) -> object:
+        nonlocal loads_calls
+        loads_calls += 1
+        return real_loads(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(json, "dumps", _spy_dumps)
+    monkeypatch.setattr(json, "loads", _spy_loads)
+
+    small_payload = {"ok": True, "items": [{"name": "Spark", "dps": 12000.0}]}
+    guarded = _wrap_mcp_output_guard(lambda: small_payload)
+    assert guarded() is small_payload
+    assert dumps_calls == 0
+    assert loads_calls == 0
+
+    # Over-budget MCP tool output spills cleanly with zero json.loads calls
+    monkeypatch.setenv("POE2BRAIN_MCP_MAX_BYTES", "120")
+    huge_guarded = _wrap_mcp_output_guard(
+        lambda: {"items": [{"idx": i, "text": "a" * 80} for i in range(10)]}
+    )
+    trunc_out = huge_guarded()
+    assert trunc_out["truncated"] is True
+    assert loads_calls == 0
+    assert Path(trunc_out["full_output_path"]).is_file()

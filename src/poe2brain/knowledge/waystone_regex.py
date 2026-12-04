@@ -849,9 +849,15 @@ class WaystoneRegexEngine:
         max_chars: int = POE2_STASH_REGEX_MAX_CHARS,
     ) -> CompiledStashRegex:
         """Compile a `<= 50` char PoE2 Stash Regex for rolling Precursor Tablets against SQLite."""
-        preset_kws = (
-            TABLET_REGEX_PRESETS.get(tablet_preset.strip().lower(), ()) if tablet_preset else ()
-        )
+        preset_kws: tuple[str, ...] = ()
+        if tablet_preset is not None and tablet_preset.strip():
+            pkey = tablet_preset.strip().lower()
+            if pkey not in TABLET_REGEX_PRESETS:
+                valid = ", ".join(sorted(TABLET_REGEX_PRESETS))
+                raise ValueError(
+                    f"Unknown tablet_preset {tablet_preset!r}. Valid presets: {valid}."
+                )
+            preset_kws = TABLET_REGEX_PRESETS[pkey]
         effective_kws = list(want_keywords or preset_kws or DEFAULT_TABLET_KEYWORDS)
         hit_mtypes: set[str] = set()
         target_groups: list[tuple[str, list[str]]] = []
@@ -904,12 +910,16 @@ class WaystoneRegexEngine:
         max_chars: int = POE2_STASH_REGEX_MAX_CHARS,
     ) -> CompiledStashRegex:
         """Compile a `<= 50` char Stash/Trade Regex for Trial of the Sekhemas Relics from SQLite."""
-        preset_key = (relic_preset or "sekhema_quant_farm").strip().lower()
-        effective_kws = list(
-            want_keywords
-            or RELIC_REGEX_PRESETS.get(preset_key)
-            or RELIC_REGEX_PRESETS["sekhema_quant_farm"]
-        )
+        if relic_preset is not None and relic_preset.strip():
+            preset_key = relic_preset.strip().lower()
+            if preset_key not in RELIC_REGEX_PRESETS:
+                valid = ", ".join(sorted(RELIC_REGEX_PRESETS))
+                raise ValueError(
+                    f"Unknown relic_preset {relic_preset!r}. Valid presets: {valid}."
+                )
+        else:
+            preset_key = "sekhema_quant_farm"
+        effective_kws = list(want_keywords or RELIC_REGEX_PRESETS[preset_key])
         hit_mtypes: set[str] = set()
         target_groups: list[tuple[str, list[str]]] = []
 
@@ -966,7 +976,14 @@ class WaystoneRegexEngine:
     ) -> CompiledStashRegex:
         """Compile a <=50-char NPC Vendor Shopping Regex (MS boots, +skills, salvage)."""
         clauses: list[str] = []
-        chosen_preset = (vendor_preset or "").strip().lower()
+        chosen_preset = ""
+        if vendor_preset is not None and vendor_preset.strip():
+            chosen_preset = vendor_preset.strip().lower()
+            if chosen_preset not in VENDOR_REGEX_PRESETS:
+                valid = ", ".join(sorted(VENDOR_REGEX_PRESETS))
+                raise ValueError(
+                    f"Unknown vendor_preset {vendor_preset!r}. Valid presets: {valid}."
+                )
 
         if want_keywords:
             for kw in want_keywords:
@@ -992,9 +1009,7 @@ class WaystoneRegexEngine:
                     chosen_preset = "campaign_attack"
                 else:
                     chosen_preset = "campaign_caster"
-            preset_pairs = VENDOR_REGEX_PRESETS.get(
-                chosen_preset or "campaign_caster", VENDOR_REGEX_PRESETS["campaign_caster"]
-            )
+            preset_pairs = VENDOR_REGEX_PRESETS[chosen_preset or "campaign_caster"]
             clauses = [pat for _, pat in preset_pairs]
 
             # Auto-append uncapped elemental resistance token when hydrating from PoB2 build

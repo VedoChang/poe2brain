@@ -5,10 +5,8 @@ from __future__ import annotations
 import atexit
 import functools
 import hashlib
-import json
 import logging
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -57,7 +55,13 @@ from poe2brain.knowledge.zh_aliases import (
     SocketedItemTextRequired,
     chinese_build_report,
 )
-from poe2brain.models.common import EngineStatus
+from poe2brain.models.common import (
+    EngineStatus,
+    coerce_str_list,
+)
+from poe2brain.models.common import (
+    parse_unified_budget as parse_unified_budget,
+)
 from poe2brain.ninja import NinjaBuildsService
 from poe2brain.pob import (
     BuildService,
@@ -99,13 +103,9 @@ def _wrap_mcp_output_guard(fn: Callable[..., Any]) -> Callable[..., Any]:
             return result
         if limit <= 0:
             return result
-        from poe2brain.output_guard import OutputControls, serialize_json_payload
+        from poe2brain.output_guard import guard_mcp_payload
 
-        rendered = serialize_json_payload(result, OutputControls(max_bytes=limit))
-        parsed = json.loads(rendered)
-        if isinstance(parsed, dict) and parsed.get("truncated") is True:
-            return parsed
-        return result
+        return guard_mcp_payload(result, limit)
 
     return _guarded
 
@@ -418,25 +418,11 @@ def normalize_item_text_for_pob2(raw_text: str) -> str:
 
 
 def _coerce_str_list(val: Sequence[str] | str | None) -> list[str]:
-    if val is None:
-        return []
-    if isinstance(val, str):
-        s = val.strip()
-        return [s] if s else []
-    return [str(x).strip() for x in val if str(x).strip()]
+    return coerce_str_list(val, split_delimiters=False, dedupe=False)
 
 
 def _coerce_csv_or_list(val: Sequence[str] | str | None) -> list[str]:
-    if val is None:
-        return []
-    raw_items = [val] if isinstance(val, str) else [str(x) for x in val]
-    out: list[str] = []
-    for item in raw_items:
-        for part in item.split(","):
-            cleaned = part.strip()
-            if cleaned and cleaned not in out:
-                out.append(cleaned)
-    return out
+    return coerce_str_list(val, split_delimiters=True, dedupe=True)
 
 
 def _parse_callouts_arg(
@@ -491,39 +477,6 @@ def parse_config_kv_pairs(
             except ValueError:
                 out[k.strip()] = raw_v.strip()
     return out
-
-
-_BUDGET_AMOUNT_RE = re.compile(
-    r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(d|div|divine|divines|ex|exalt|exalted|exalteds)?\s*$",
-    re.IGNORECASE,
-)
-
-
-def parse_unified_budget(
-    raw: str | float | int | None,
-) -> tuple[float, Literal["ex", "div"]] | None:
-    """Parse a unified budget (`'500'`, `'500ex'`, `'5d'`, `'5div'`) into `(amount, unit)`."""
-    if raw is None:
-        return None
-    if isinstance(raw, (int, float)):
-        val = float(raw)
-        if val <= 0:
-            raise ValueError(f"Budget must be positive, got {raw!r}.")
-        return val, "ex"
-    cleaned = str(raw).strip()
-    if not cleaned:
-        return None
-    m = _BUDGET_AMOUNT_RE.match(cleaned)
-    if not m:
-        raise ValueError(
-            f"Unsupported budget format {raw!r} (expected e.g. '500', '500ex', '5d', or '5div')."
-        )
-    val = float(m.group(1))
-    if val <= 0:
-        raise ValueError(f"Budget must be positive, got {raw!r}.")
-    unit_raw = (m.group(2) or "ex").lower()
-    unit: Literal["ex", "div"] = "div" if unit_raw.startswith("d") else "ex"
-    return val, unit
 
 
 def resolve_live_crafting_prices(
