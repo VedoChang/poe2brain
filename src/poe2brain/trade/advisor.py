@@ -27,7 +27,6 @@ from poe2brain.trade.item_parser import (
 )
 from poe2brain.trade.stat_matcher import (
     DISCRETE_EXACT_MIN_RE,
-    build_item_trade_query,
     build_natural_trade_query,
 )
 
@@ -224,21 +223,57 @@ class TradeAdvisor:
             lookup_name = item.name or item.base_type
             quote_obj = econ.get_price(lookup_name, league=league)
             if quote_obj is not None:
-                return _quote_to_price_check(quote_obj, league=league)
+                res = _quote_to_price_check(quote_obj, league=league)
+                res.query_strategy = "economy"
+                res.matched_filters = [lookup_name]
+                return res
+
+        from poe2brain.trade.price_plan import build_price_check_plan
 
         status = "securable" if securable_only else "available"
-        payload = build_item_trade_query(
+        plan = build_price_check_plan(
             item,
             status=status,
             roll_tolerance=roll_tolerance,
             bundle=self._bundle,
         )
-        if item.rarity == ItemRarity.CURRENCY and not payload["query"].get("type"):
-            payload["query"]["type"] = item.base_type
-            payload["query"].pop("filters", None)
-        return self._execute_trade2_query(
-            payload, league=league, securable_only=securable_only, limit=15
-        )
+
+        best_res: PriceCheckResult | None = None
+        best_step_idx = 0
+        best_rank: tuple[int, int, int] = (-1, -1, 0)
+        min_comparables = 3
+
+        for idx, step in enumerate(plan.steps):
+            res = self._execute_trade2_query(
+                step.payload, league=league, securable_only=securable_only, limit=15
+            )
+            usable = (
+                res.distribution.count_securable
+                if securable_only
+                else max(res.distribution.count_deduplicated, res.distribution.count_securable)
+            )
+            rank = (usable, res.total_matches, -idx)
+            if best_res is None or rank > best_rank:
+                best_res = res
+                best_step_idx = idx
+                best_rank = rank
+            if (
+                usable >= min_comparables
+                or (usable >= 1 and res.total_matches >= min_comparables)
+                or (not securable_only and res.distribution.count_total >= min_comparables)
+            ):
+                break
+
+        assert best_res is not None
+        winning_step = plan.steps[best_step_idx]
+        best_res.query_strategy = winning_step.strategy
+        best_res.matched_filters = list(winning_step.matched_filters)
+        best_res.dropped_filters = list(winning_step.dropped_filters)
+        best_res.relaxation_steps = best_step_idx
+        for warn in plan.extra_warnings:
+            if warn not in best_res.fixer_warnings:
+                best_res.fixer_warnings.append(warn)
+        return best_res
 
     def find_trade_candidates(
         self,

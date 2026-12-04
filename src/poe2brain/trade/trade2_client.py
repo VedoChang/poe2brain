@@ -476,10 +476,14 @@ def summarize_price_check(
     elif med_ex is not None and len(deduped_prices) >= 5:
         extreme_lows = [p for p in deduped_prices if p < 0.25 * med_ex]
         if extreme_lows and len(extreme_lows) <= len(deduped_prices) // 3:
+            tail = (
+                "verify buyout availability before underpricing."
+                if whisper_prices
+                else "likely sniped or mispriced; anchor to median before underpricing."
+            )
             warnings.append(
                 f"{len(extreme_lows)} extreme low outlier listing(s) "
-                f"(<25% of median {med_ex:.2f} ex) detected — "
-                f"verify Instant Buyout availability before underpricing."
+                f"(<25% of median {med_ex:.2f} ex) detected — {tail}"
             )
             trimmed = [p for p in deduped_prices if p >= 0.25 * med_ex]
             if trimmed:
@@ -669,11 +673,19 @@ class Trade2Client:
         self,
         query: Mapping[str, Any] | None,
         *,
-        status_option: str,
-        securable_only: bool,
+        status_option: str | None,
+        securable_only: bool | None,
         sort: Mapping[str, str] | None,
     ) -> dict[str, Any]:
-        resolved_status = "securable" if securable_only else status_option
+        if securable_only is True:
+            resolved_status = "securable"
+        elif status_option is not None:
+            resolved_status = status_option
+        elif securable_only is False:
+            resolved_status = "available"
+        else:
+            resolved_status = "securable"
+
         if resolved_status not in VALID_STATUS_OPTIONS:
             raise ValueError(
                 f"Invalid trade2 status.option {resolved_status!r}; "
@@ -690,8 +702,13 @@ class Trade2Client:
             inner_query = raw
             resolved_sort = dict(sort) if sort is not None else {"price": "asc"}
 
-        if securable_only or status_option != "available" or "status" not in inner_query:
+        if securable_only is True or status_option is not None or "status" not in inner_query:
             inner_query["status"] = {"option": resolved_status}
+        elif securable_only is False and inner_query.get("status") in (
+            "securable",
+            {"option": "securable"},
+        ):
+            inner_query["status"] = {"option": "available"}
         elif isinstance(inner_query.get("status"), str):
             inner_query["status"] = {"option": inner_query["status"]}
 
@@ -705,8 +722,8 @@ class Trade2Client:
         query: Mapping[str, Any] | None = None,
         *,
         league: str = DEFAULT_LEAGUE,
-        status_option: str = "available",
-        securable_only: bool = False,
+        status_option: str | None = None,
+        securable_only: bool | None = None,
         sort: Mapping[str, str] | None = None,
     ) -> TradeSearchResponse:
         body = self._prepare_search_body(
@@ -734,8 +751,8 @@ class Trade2Client:
         query: Mapping[str, Any] | None = None,
         *,
         league: str = DEFAULT_LEAGUE,
-        status_option: str = "available",
-        securable_only: bool = False,
+        status_option: str | None = None,
+        securable_only: bool | None = None,
         sort: Mapping[str, str] | None = None,
     ) -> TradeSearchResponse:
         body = self._prepare_search_body(
@@ -969,8 +986,8 @@ class Trade2Client:
         league: str,
         rates: Mapping[str, float],
         query: Mapping[str, Any] | None,
-        status_option: str,
-        securable_only: bool,
+        status_option: str | None,
+        securable_only: bool | None,
     ) -> list[TradeListing]:
         submitted = self._prepare_search_body(
             query, status_option=status_option, securable_only=securable_only, sort=None
@@ -996,8 +1013,8 @@ class Trade2Client:
         query: Mapping[str, Any] | None = None,
         *,
         league: str = DEFAULT_LEAGUE,
-        status_option: str = "available",
-        securable_only: bool = False,
+        status_option: str | None = None,
+        securable_only: bool | None = None,
         max_fetch: int = 20,
         limit: int | None = None,
         sort: Mapping[str, str] | None = None,
@@ -1048,8 +1065,8 @@ class Trade2Client:
         query: Mapping[str, Any] | None = None,
         *,
         league: str = DEFAULT_LEAGUE,
-        status_option: str = "available",
-        securable_only: bool = False,
+        status_option: str | None = None,
+        securable_only: bool | None = None,
         max_fetch: int = 20,
         limit: int | None = None,
         sort: Mapping[str, str] | None = None,

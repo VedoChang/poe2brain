@@ -1057,7 +1057,7 @@ return function(ctx)
 		local okRun, runErr = pcall(function()
 			qg = new("TradeQueryGenerator"):TradeQueryGenerator({ itemsTab = build.itemsTab })
 			local statusMap = { securable = 1, available = 2, onlineleague = 3, online = 4, any = 5 }
-			qg.tradeTypeIndex = statusMap[tostring(params.statusOption or "available")] or 2
+			qg.tradeTypeIndex = statusMap[tostring(params.statusOption or "securable")] or 1
 			qg.requesterCallback = function(_, qTable, errMsg)
 				capturedQuery = qTable
 				capturedErr = errMsg

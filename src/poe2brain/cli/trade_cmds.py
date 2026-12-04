@@ -542,6 +542,18 @@ def trade_check_cmd(
         med_ex = dist.get("securable_median_exalted") or dist.get("median_exalted")
         n_list = dist["count_securable"] or dist["count_total"]
         console.print(f"  Market range: min={min_ex} Ex | median={med_ex} Ex ({n_list} listings)")
+        if data.get("query_strategy"):
+            relax = int(data.get("relaxation_steps") or 0)
+            relax_note = f" (relaxed {relax}x)" if relax > 0 else ""
+            console.print(f"  Query strategy: {data['query_strategy']}{relax_note}")
+        if data.get("matched_filters"):
+            console.print(
+                f"  Matched filters: {', '.join(data['matched_filters'])}", markup=False
+            )
+        if data.get("dropped_filters"):
+            console.print(
+                f"  Relaxed/pruned: {', '.join(data['dropped_filters'])}", markup=False
+            )
         console.print(f"  Valued: {data['valued_at']}")
         for listing in data["listings"]:
             if listing["indexed_at"]:

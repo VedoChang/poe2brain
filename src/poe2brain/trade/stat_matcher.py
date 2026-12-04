@@ -755,27 +755,23 @@ def _normalize_trade2_base_type(base_type: str, trade_category: str | None) -> s
     return clean
 
 
-def build_item_trade_query(
+def _build_item_query_skeleton(
     item: ParsedItem,
     *,
-    status: str = "available",
+    status: str = "securable",
     roll_tolerance: float = 0.9,
     collapse_to_explicit: bool = True,
     max_price_exalted: float | None = None,
+    drop_rune_sockets: bool = False,
     bundle: EE2Bundle | None = None,
-) -> dict[str, Any]:
-    """
-    Build a verified official `POST /api/trade2/search/poe2/<League>` JSON payload
-    for price-checking a `ParsedItem`. `roll_tolerance=0.9` searches >=90% of each roll.
-    """
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any], str | None, int]:
+    """Build shared Trade2 query skeleton (base/category/rarity/misc/map filters) without mods."""
     if bundle is None:
         bundle = get_default_bundle()
 
-    fuzzy_pct = max(0.0, (1.0 - roll_tolerance) * 100.0)
     trade_category = resolve_trade_category(item, bundle)
 
     and_filters: list[dict[str, Any]] = []
-    extra_stat_groups: list[dict[str, Any]] = []
     filters_block: dict[str, Any] = {}
 
     def _set_filter(group: str, key: str, val: Any) -> None:
@@ -904,6 +900,29 @@ def build_item_trade_query(
     if max_price_exalted is not None:
         _set_filter("trade_filters", "price", {"max": max_price_exalted})
 
+    if item.rune_sockets and not drop_rune_sockets:
+        _set_filter(
+            "equipment_filters",
+            "total_augment_sockets",
+            {"min": item.rune_sockets, "max": item.rune_sockets},
+        )
+
+    return query, and_filters, filters_block, trade_category, explicit_like_count
+
+
+def match_item_trade_mods(
+    item: ParsedItem,
+    *,
+    trade_category: str | None,
+    explicit_like_count: int,
+    collapse_to_explicit: bool = True,
+    bundle: EE2Bundle | None = None,
+) -> list[tuple[Any, MatchedStat]]:
+    """Match all price-check-eligible mods on `item` to Trade2 `MatchedStat` descriptors."""
+    if bundle is None:
+        bundle = get_default_bundle()
+
+    matched_pairs: list[tuple[Any, MatchedStat]] = []
     for mod in item.mods:
         if mod.domain == ModDomain.RUNE and item.rarity != ItemRarity.UNIQUE:
             continue
@@ -944,19 +963,53 @@ def build_item_trade_query(
                 and not preserve_fractured_stat
             ),
         )
-        if not matched:
-            continue
+        if matched is not None:
+            matched_pairs.append((mod, matched))
+    return matched_pairs
+
+
+def build_item_trade_query(
+    item: ParsedItem,
+    *,
+    status: str = "securable",
+    roll_tolerance: float = 0.9,
+    collapse_to_explicit: bool = True,
+    max_price_exalted: float | None = None,
+    bundle: EE2Bundle | None = None,
+) -> dict[str, Any]:
+    """
+    Build a verified official `POST /api/trade2/search/poe2/<League>` JSON payload
+    for price-checking a `ParsedItem`. Defaults to Instant Buyout (`status="securable"`).
+    `roll_tolerance=0.9` searches >=90% of each roll.
+    """
+    if bundle is None:
+        bundle = get_default_bundle()
+
+    fuzzy_pct = max(0.0, (1.0 - roll_tolerance) * 100.0)
+    query, and_filters, filters_block, trade_category, explicit_like_count = (
+        _build_item_query_skeleton(
+            item,
+            status=status,
+            roll_tolerance=roll_tolerance,
+            collapse_to_explicit=collapse_to_explicit,
+            max_price_exalted=max_price_exalted,
+            bundle=bundle,
+        )
+    )
+    extra_stat_groups: list[dict[str, Any]] = []
+    for _mod, matched in match_item_trade_mods(
+        item,
+        trade_category=trade_category,
+        explicit_like_count=explicit_like_count,
+        collapse_to_explicit=collapse_to_explicit,
+        bundle=bundle,
+    ):
         built = matched.to_trade_stat_group(fuzzy_pct=fuzzy_pct)
         if built["kind"] == "single":
             and_filters.append(built["filter"])
         else:
             extra_stat_groups.append(built["group"])
 
-    if item.rune_sockets:
-        _set_filter(
-            "equipment_filters", "total_augment_sockets",
-            {"min": item.rune_sockets, "max": item.rune_sockets},
-        )
     cap_unauth_stat_groups(and_filters, extra_stat_groups)
     query["stats"].extend(extra_stat_groups)
     if filters_block:
@@ -1075,7 +1128,7 @@ def build_natural_trade_query(
     min_ar: int | None = None,
     max_price_exalted: float | None = None,
     corrupted: bool | None = False,
-    status: str = "available",
+    status: str = "securable",
     bundle: EE2Bundle | None = None,
 ) -> dict[str, Any]:
     """

@@ -84,3 +84,7 @@ class PriceCheckResult(Poe2Model):
     distribution: PriceDistribution = Field(default_factory=PriceDistribution)
     listings: list[TradeListing] = Field(default_factory=list)
     fixer_warnings: list[str] = Field(default_factory=list)
+    query_strategy: str | None = None
+    matched_filters: list[str] = Field(default_factory=list)
+    dropped_filters: list[str] = Field(default_factory=list)
+    relaxation_steps: int = 0

@@ -465,17 +465,18 @@ def test_trade2_rate_limiter_respect_batch_fetch_and_4h_static_cache(tmp_path: P
         _ = tclient.get_data_leagues()
         assert static_hits == 2
 
-        # 2. Default search uses status.option="available"; 23 IDs fetched in 10+10+3 chunks
+        # 2. Default search uses status.option="securable"; 23 IDs fetched in 10+10+3 chunks
         s1 = tclient.search({"type": "Solar Amulet"}, league="Forbidden Rites")
-        assert seen_search_statuses == ["available"]
+        assert seen_search_statuses == ["securable"]
         assert s1.trade_url == build_trade_url("Forbidden Rites", "search_xyz")
         fetched = tclient.fetch(s1.result, query_id=s1.id, max_items=23)
         assert len(fetched) == 23
         assert [len(b) for b in fetch_batches] == [10, 10, 3]
 
-        # 3. Prior search returned 5:10:0 on 5:10:60 -> next search sleeps 10s + 1s buffer!
-        _ = tclient.search({"type": "Solar Amulet"}, league="Forbidden Rites", securable_only=True)
-        assert seen_search_statuses == ["available", "securable"]
+        # 3. Prior search returned 5:10:0 on 5:10:60 -> next search sleeps 10s + 1s buffer;
+        # explicit securable_only=False falls back to "available"
+        _ = tclient.search({"type": "Solar Amulet"}, league="Forbidden Rites", securable_only=False)
+        assert seen_search_statuses == ["securable", "available"]
         assert slept == [pytest.approx(11.0)]
     finally:
         http_client.close()
