@@ -118,6 +118,18 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "苦痛灵曲": "Pain Attunement",
     "苦痛靈曲": "Pain Attunement",
     "巨人之血": "Giant's Blood",
+    "荣耀": "Glory",
+    "榮耀": "Glory",
+    "远古增幅": "ancient augment",
+    "遠古增幅": "ancient augment",
+    "远古增幅器": "ancient augment",
+    "遠古增幅器": "ancient augment",
+    "石拳": "Fists of Stone",
+    "雕琢威严": "Carved Majesty",
+    "雕琢威严雕像": "Carved Majesty",
+    "雕琢诡诈": "Carved Cunning",
+    "雕琢顽强": "Carved Tenacity",
+    "雕琢恶作剧": "Carved Mischief",
     "能量护盾": "Energy Shield",
     "能量護盾": "Energy Shield",
     "护盾": "Energy Shield",
@@ -336,6 +348,7 @@ SORTED_ZH_TERMS: tuple[tuple[str, str], ...] = tuple(
 
 # Mainland CN client Unique names that diverge from Taiwan/PoE2DB translations.
 MAINLAND_UNIQUE_NAMES: dict[str, str] = {
+    "流丝之沙": "Sands of Silk",
     "法师之血": "Mageblood",
     "新生希望": "Nascent Hope",
     "为了乌托邦": "For Utopia",

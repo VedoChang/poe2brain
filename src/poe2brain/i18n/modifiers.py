@@ -113,6 +113,40 @@ _CN_CLIENT_MOD_PATTERNS: tuple[tuple[re.Pattern[str], Any], ...] = (
         re.compile(r"^召唤生物获得相当于物理伤害 (\d+)% 的额外(火焰|冰霜|闪电|混沌)伤害$"),
         lambda m: f"Minions Gain {m[1]}% of Physical Damage as Extra {_ZH_DMG_TYPES[m[2]]} Damage",
     ),
+    # Martial Artist — Way of the Stonefist (`石拳`) transformed glove modifiers
+    (
+        re.compile(r"^每有一级玩家等级，\+(\d+) 闪避值$"),
+        lambda m: f"Has +{m[1]} to Evasion Rating per player level",
+    ),
+    (
+        re.compile(r"^每有一级玩家等级，\+(\d+) (?:能量护盾上限|最大能量护盾)$"),
+        lambda m: f"Has +{m[1]} to maximum Energy Shield per player level",
+    ),
+    (
+        re.compile(r"^每有一级玩家等级，\+(\d+) 护甲值?$"),
+        lambda m: f"Has +{m[1]} to Armour per player level",
+    ),
+    (
+        re.compile(r"^全局闪避值[与和]能量护盾总增 (\d+)%$"),
+        lambda m: f"{m[1]}% more Global Evasion Rating and Energy Shield",
+    ),
+    (
+        re.compile(r"^全局护甲[与和]能量护盾总增 (\d+)%$"),
+        lambda m: f"{m[1]}% more Global Armour and Energy Shield",
+    ),
+    (
+        re.compile(r"^全局护甲[与和]闪避值?总增 (\d+)%$"),
+        lambda m: f"{m[1]}% more Global Armour and Evasion Rating",
+    ),
+    (
+        re.compile(r"^全局护甲[、，,]闪避值?[与和]能量护盾总增 (\d+)%$"),
+        lambda m: f"{m[1]}% more Global Armour, Evasion and Energy Shield",
+    ),
+)
+
+_ZH_INVERSE_POLARITY_SWAPS: tuple[tuple[str, str, str, str], ...] = (
+    ("降低", "提高", "increased", "reduced"),
+    ("总降", "总增", "more", "less"),
 )
 
 
@@ -243,6 +277,22 @@ def canonical_item_modifier(line: str) -> str:
         m_pat = pattern.match(text)
         if m_pat:
             return tags + str(builder(m_pat))
+
+    # Generalized inverse-polarity fallback: when official `zh_item_modifiers` only
+    # indexes the positive template (`提高`/`总增`), translate negative rolls (`降低`/`总降`).
+    for zh_neg, zh_pos, en_pos, en_neg in _ZH_INVERSE_POLARITY_SWAPS:
+        if zh_neg in stripped_body:
+            flipped_zh = stripped_body.replace(zh_neg, zh_pos, 1)
+            pos_en = canonical_item_modifier(flipped_zh)
+            if not contains_cjk(pos_en) and re.search(rf"\b{en_pos}\b", pos_en, re.I):
+                neg_en = re.sub(
+                    rf"\b{en_pos}\b",
+                    lambda m, _rep=en_neg: _rep.capitalize() if m.group(0)[0].isupper() else _rep,
+                    pos_en,
+                    count=1,
+                    flags=re.I,
+                )
+                return tags + neg_en
 
     return line
 

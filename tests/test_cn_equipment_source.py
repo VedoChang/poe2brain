@@ -333,11 +333,7 @@ def test_wegame_item_granted_spirit_skills_and_fox_idol_bonded_mods(
                     "grantedSkills": [{"name": "获得技能", "values": [["等级 20 闪现", 25]]}],
                     "sockets": [{"type": "rune"}] * 4,
                     "runeMods": [
-                        {
-                            "description": (
-                                "护甲: +10% 的[Armour|护甲]同样作用于[Chaos|混沌伤害]"
-                            )
-                        },
+                        {"description": ("护甲: +10% 的[Armour|护甲]同样作用于[Chaos|混沌伤害]")},
                         {
                             "description": (
                                 "护甲: 你的[Equipment|装备]中每镶嵌一个[Idol|雕像]，"
@@ -493,3 +489,110 @@ def test_wegame_item_granted_spirit_skills_and_fox_idol_bonded_mods(
     item_granted = [sr for sr in audit.spirit_reservations if sr.source_item_name]
     assert len(item_granted) == 2
     assert all(sr.reserved == 0 for sr in item_granted)
+
+
+def test_wegame_cross_slot_idols_inverse_polarity_fists_of_stone_and_chakra(
+    shared_pob_service: BuildService,
+) -> None:
+    """Verify cross-slot Carved Majesty Idols, CN inverse-polarity mods, Fists of Stone,
+    WeGame Chakra runes, and poe2db non-standard resistance wording."""
+    from poe2brain.i18n.modifiers import canonical_item_modifier
+
+    assert (
+        canonical_item_modifier("[Presence|在场]范围降低 40%")
+        == "40% reduced Presence Area of Effect"
+    )
+    assert (
+        canonical_item_modifier("[ShamanOnlyMods|羁绊]： 生命再生率降低 25%")
+        == "Bonded: 25% reduced Life Regeneration rate"
+    )
+    assert (
+        canonical_item_modifier("每有一级玩家等级，+3 闪避值")
+        == "Has +3 to Evasion Rating per player level"
+    )
+    assert (
+        canonical_item_modifier("每有一级玩家等级，+1 能量护盾上限")
+        == "Has +1 to maximum Energy Shield per player level"
+    )
+    assert (
+        canonical_item_modifier("全局闪避值与能量护盾总增 19%")
+        == "19% more Global Evasion Rating and Energy Shield"
+    )
+
+    bundle = {
+        "role_info": {
+            "role": {"name": "石拳武圣", "class_name": "武圣", "level": 90},
+        },
+        "talent_tree": {"nodes": []},
+        "equipments": {
+            "equipments": [
+                {
+                    "inventoryId": "Gloves",
+                    "frameType": 2,
+                    "name": "腐肉 之触",
+                    "baseType": "石拳",
+                    "ilvl": 81,
+                    "implicitMods": [
+                        {"description": "每有一级玩家等级，+3 闪避值"},
+                        {"description": "每有一级玩家等级，+1 能量护盾上限"},
+                    ],
+                    "explicitMods": [
+                        {"description": "全局闪避值与能量护盾总增 19%"},
+                    ],
+                },
+                {
+                    "inventoryId": "Helm",
+                    "frameType": 2,
+                    "name": "远古 冠冕",
+                    "baseType": "翠玉冠冕",
+                    "ilvl": 80,
+                    "sockets": [{"type": "rune"}],
+                    "socketedItems": [
+                        {
+                            "baseType": "埃什塔之雕像",
+                            "icon": (
+                                "https://poecdn.game.qq.com/gen/image/"
+                                "WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0F6bWVyaVNvY2tldGFibGVPd2xTcGVjaWFsIiwidyI6MSwiaCI6MSwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/"
+                                "abc/AzmeriSocketableOwlSpecial.png"
+                            ),
+                        }
+                    ],
+                },
+                {
+                    "inventoryId": "BodyArmour",
+                    "frameType": 3,
+                    "name": "流丝之沙",
+                    "baseType": "符文师匠蔽影背心",
+                    "ilvl": 80,
+                    "sockets": [{"type": "rune"}, {"type": "rune"}],
+                    "socketedItems": [
+                        {"baseType": "狐狸雕像"},
+                        {"baseType": "雕琢威严"},
+                    ],
+                    "runeMods": [
+                        "你的[Equipment|装备]中每镶嵌一个[Idol|雕像]，+3 点[Spirit|精魂]",
+                        "镶嵌在该物品上的[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果",
+                        "[ShamanOnlyMods|羁绊]： [Spirit|精魂]提高 5%",
+                    ],
+                },
+                {
+                    "inventoryId": "Chakra",
+                    "frameType": 1,
+                    "baseType": "法瑞尔的追逐符文",
+                },
+            ]
+        },
+        "skills": {"skills": []},
+        "jewels": {"jewel_data": "[]"},
+    }
+    xml_str, _ = wegame_bundle_to_pob2_xml(bundle)
+    assert "Fists of Stone" in xml_str
+    assert "Has +1 to maximum Energy Shield per player level" in xml_str
+    assert "19% more Global Evasion Rating and Energy Shield" in xml_str
+    assert 'name="Chakra"' in xml_str
+    assert "Farrul's Rune of the Chase" in xml_str
+
+    # 3 Idols across Body Armour + Helm (Idol of Eeshta) = +9 * 1.05 = 9 Spirit
+    stats = shared_pob_service.load_build(xml_str, slot="cn_wegame_cross_slot_idols")
+    assert stats.spirit_total >= 9
+    assert stats.energy_shield >= 105  # 90 base ES from Fists of Stone * 1.19 more

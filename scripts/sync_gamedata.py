@@ -84,6 +84,9 @@ from gamedata.ee2_parsers import (  # noqa: E402
     map_base_to_poe2db_slug as map_base_to_poe2db_slug,
 )
 from gamedata.pob_parsers import (  # noqa: E402
+    parse_pob_augment_meta as parse_pob_augment_meta,
+)
+from gamedata.pob_parsers import (  # noqa: E402
     parse_pob_essences as parse_pob_essences,
 )
 from gamedata.pob_parsers import (  # noqa: E402
@@ -161,9 +164,7 @@ def build_database(
         pob_gems, pob_skills, skill_gems_raw, live_names, ee2_by_name
     )
     fts_rows.extend(gem_fts)
-    cur.executemany(
-        "INSERT INTO gems VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", gem_rows
-    )
+    cur.executemany("INSERT INTO gems VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", gem_rows)
 
     unique_rows = parse_pob_uniques(pob_data_dir / "Uniques", live_names)
     cur.executemany("INSERT INTO uniques VALUES (?, ?, ?, ?, ?, ?, ?, ?)", unique_rows)
@@ -180,9 +181,12 @@ def build_database(
     fts_rows.extend(base_fts)
     cur.executemany("INSERT INTO base_items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", base_rows)
 
-    aug_rows, aug_fts = build_augment_rows(augments_raw, base_items_raw, live_names)
+    pob_aug_meta = parse_pob_augment_meta(pob_data_dir / "ModRunes.lua")
+    aug_rows, aug_fts = build_augment_rows(
+        augments_raw, base_items_raw, live_names, pob_augment_meta=pob_aug_meta
+    )
     fts_rows.extend(aug_fts)
-    cur.executemany("INSERT INTO augments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", aug_rows)
+    cur.executemany("INSERT INTO augments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", aug_rows)
 
     mod_tier_rows, essence_forced_by_currency, alloy_forced_by_currency = build_mod_tier_rows(
         modsview, mods_raw, overrides

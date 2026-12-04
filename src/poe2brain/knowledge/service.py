@@ -769,9 +769,13 @@ class KnowledgeService:
             row = self.db.query_one("SELECT * FROM augments WHERE id = ?", (doc_id,))
             if row is None:
                 return None
+            cols = set(row.keys())
             slots: dict[str, list[str]] = json.loads(row["slot_effects_json"])
             bonded: dict[str, list[str]] = json.loads(row["bonded_effects_json"])
             slot_preview = "; ".join(f"{k}: {', '.join(v)}" for k, v in list(slots.items())[:3])
+            is_ancient = bool(row["is_ancient_augment"]) if "is_ancient_augment" in cols else False
+            limit_id = str(row["limit_id"]) if ("limit_id" in cols and row["limit_id"]) else None
+            ancient_note = " [Ancient Augment: Limit 1 global]" if is_ancient else ""
             bonded_note = " [+Shaman Bonded]" if bonded else ""
             bound_note = " [Socket-bound]" if row["is_socket_bound"] else ""
             return KnowledgeRecord(
@@ -780,7 +784,7 @@ class KnowledgeService:
                 title=str(row["name"]),
                 summary=_truncate_text(
                     f"{row['augment_type']} (lvl {row['required_level']})"
-                    f"{bound_note}{bonded_note}: {slot_preview}",
+                    f"{ancient_note}{bound_note}{bonded_note}: {slot_preview}",
                     280,
                 ),
                 category=str(row["augment_type"]),
@@ -788,6 +792,8 @@ class KnowledgeService:
                 metadata={
                     "is_socket_bound": bool(row["is_socket_bound"]),
                     "limit_count": row["limit_count"],
+                    "limit_id": limit_id,
+                    "is_ancient_augment": is_ancient,
                 },
             )
 

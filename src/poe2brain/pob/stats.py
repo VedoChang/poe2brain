@@ -201,6 +201,8 @@ def _to_build_stats(
 
     unresolved_eq = [str(x) for x in ((skills or {}).get("unresolvedEquipment") or [])]
     unplaced_chakra = [str(x) for x in ((skills or {}).get("unplacedChakraRunes") or [])]
+    filled_chakra = int((skills or {}).get("filledChakraSlots") or 0)
+    empty_chakra = int((skills or {}).get("emptyChakraSlots") or 0)
     ambiguous_grants = [str(x) for x in ((skills or {}).get("ambiguousGrantedSkills") or [])]
     import_warnings: list[str] = []
     if unresolved_eq:
@@ -212,6 +214,12 @@ def _to_build_stats(
         import_warnings.append(
             f"Chakra runes without slot coordinates ({', '.join(unplaced_chakra)}) have "
             "slot-dependent effects or exceed open Chakra slots and were omitted from stats."
+        )
+    elif empty_chakra > 0 and filled_chakra == 0 and "Runic Meridians" in ascendancy_notables:
+        import_warnings.append(
+            f"Runic Meridians unlocks {empty_chakra} body-tattoo Rune sockets, all currently "
+            "empty (external/WeGame share APIs often omit tattooed body runes, causing lower "
+            "ES/Evasion/Recharge/Move Speed than in-game)."
         )
     if ambiguous_grants:
         import_warnings.append(

@@ -98,6 +98,27 @@ def _deduplicate_traps(traps: Sequence[ArbitrageTrapWarning]) -> list[ArbitrageT
     return out
 
 
+def _sell_proceeds_gold(
+    out_ex: float,
+    div_ex: float,
+    chaos_ex: float,
+    preferred_denom: str | None = None,
+) -> int:
+    """Alva Gold fee for selling an output (charged strictly on RECEIVED currency)."""
+    if out_ex <= 0:
+        return 0
+    pref = (preferred_denom or "").strip().lower()
+    if pref == "divine" or (
+        pref not in ("chaos", "exalted") and _positive_rate(div_ex) and out_ex >= div_ex
+    ):
+        return estimate_leg_gold("divine", out_ex / div_ex, div_ex)
+    if pref == "chaos" or (
+        pref != "exalted" and _positive_rate(chaos_ex) and out_ex >= chaos_ex * 2.0
+    ):
+        return estimate_leg_gold("chaos", out_ex / chaos_ex, chaos_ex)
+    return estimate_leg_gold("exalted", out_ex, 1.0)
+
+
 # ------------------------------------------------------------------
 # Numeraire-Adjusted Cross-Denomination Arbitrage & Index-Lag Filter
 # ------------------------------------------------------------------
@@ -261,20 +282,31 @@ def scan_cross_denomination_spreads(
         cheaper_leg = "Exalted/Chaos book" if scout_div < ninja_div else f"{mvc.title()} book"
         richer_leg = f"{mvc.title()} book" if scout_div < ninja_div else "Exalted/Chaos book"
 
-        # Estimate Gold on buying in Exalted/Chaos and selling in Divine (or vice-versa)
+        # Alva charges Gold strictly on the RECEIVED item on each leg:
+        # Leg 1 (buy 1x item): receive 1x entry.id -> gold_per_unit(entry.id)
+        # Leg 2 (sell 1x item on richer book): receive sell proceeds in Divine / Chaos / Exalted
         alt_denom = (
-            "chaos"
-            if _positive_rate(chaos_ex) and executable_low_ex >= chaos_ex * 2
-            else "exalted"
+            "chaos" if _positive_rate(chaos_ex) and executable_low_ex >= chaos_ex * 2 else "exalted"
         )
         alt_unit_ex = chaos_ex if alt_denom == "chaos" else 1.0
-        alt_units = executable_low_ex / alt_unit_ex
-        gold_est = (
-            estimate_leg_gold(alt_denom, alt_units, alt_unit_ex)
-            + estimate_leg_gold(entry.id, 1.0, executable_low_ex)
-            + estimate_leg_gold("divine", high_div, div_ex)
-        )
-        units = int(math.ceil(alt_units)) + 1 + max(1, int(math.ceil(high_div)))
+        if scout_div < ninja_div:
+            sell_denom = mvc if mvc in ("divine", "chaos", "exalted") else "divine"
+            sell_unit_ex = (
+                div_ex
+                if sell_denom == "divine"
+                else (chaos_ex if sell_denom == "chaos" and _positive_rate(chaos_ex) else 1.0)
+            )
+            sell_qty = executable_high_ex / sell_unit_ex
+            gold_est = estimate_leg_gold(entry.id, 1.0, executable_low_ex) + estimate_leg_gold(
+                sell_denom, sell_qty, sell_unit_ex
+            )
+            units = 1 + max(1, int(math.ceil(sell_qty)))
+        else:
+            sell_qty = executable_high_ex / alt_unit_ex
+            gold_est = estimate_leg_gold(entry.id, 1.0, executable_low_ex) + estimate_leg_gold(
+                alt_denom, sell_qty, alt_unit_ex
+            )
+            units = 1 + max(1, int(math.ceil(sell_qty)))
 
         notes = [
             (
@@ -433,8 +465,8 @@ def scan_kalguuran_remnant_recipes(
         if out_ex < div_ex * 1.5 or prof_ex <= div_ex:
             continue
 
-        gold_est = estimate_leg_gold("liquid-verisium", 2, liq_ver_ex) + estimate_leg_gold(
-            slug, count, out_e.quote.exalted
+        gold_est = estimate_leg_gold("liquid-verisium", 2, liq_ver_ex) + _sell_proceeds_gold(
+            out_ex, div_ex, snap.rates.chaos_exalted, "divine"
         )
         opp = ArbitrageOpportunity(
             id=f"kalguuran_remnant:{slug}:{slots}slot",
@@ -578,7 +610,7 @@ def scan_deterministic_conversions(
                 + estimate_leg_gold("masterwork-rune", batch_sockets, mw_ex)
                 + estimate_leg_gold("orb-of-extraction", 1, ext_ex)
                 + estimate_leg_gold("artificers", batch_sockets, art_ex)
-                + estimate_leg_gold(p_entry.id, batch_sockets, p_entry.quote.exalted)
+                + _sell_proceeds_gold(out_ex, div_ex, resolved_snap.rates.chaos_exalted, "divine")
             )
             raw_min_vol = min(
                 g_vol,
@@ -671,8 +703,10 @@ def scan_deterministic_conversions(
             prof_ex = out_ex - cost_ex
             roi_pct = ((out_ex / cost_ex) - 1.0) * 100.0 if cost_ex > 0 else 0.0
             if roi_pct >= min_roi_pct and prof_ex > 1.0:
-                gold_est = estimate_leg_gold(src_slug, 3, src_e.quote.exalted) + estimate_leg_gold(
-                    dst_slug, 1, out_ex
+                gold_est = estimate_leg_gold(
+                    src_slug, 3, src_e.quote.exalted
+                ) + _sell_proceeds_gold(
+                    out_ex, div_ex, resolved_snap.rates.chaos_exalted, dst_e.max_volume_currency
                 )
                 opportunities.append(
                     ArbitrageOpportunity(
@@ -741,8 +775,10 @@ def scan_deterministic_conversions(
             prof_ex = out_ex - cost_ex
             roi_pct = ((out_ex / cost_ex) - 1.0) * 100.0 if cost_ex > 0 else 0.0
             if roi_pct >= min_roi_pct and prof_ex > 5.0:
-                gold_est = estimate_leg_gold(src_slug, 3, src_e.quote.exalted) + estimate_leg_gold(
-                    dst_slug, 1, out_ex
+                gold_est = estimate_leg_gold(
+                    src_slug, 3, src_e.quote.exalted
+                ) + _sell_proceeds_gold(
+                    out_ex, div_ex, resolved_snap.rates.chaos_exalted, dst_e.max_volume_currency
                 )
                 opportunities.append(
                     ArbitrageOpportunity(
@@ -801,8 +837,8 @@ def scan_deterministic_conversions(
                 prof_9 = out_10 - cost_9
                 roi_9 = ((out_10 / cost_9) - 1.0) * 100.0 if cost_9 > 0 else 0.0
                 if roi_9 >= min_roi_pct * 2 and prof_9 > 25.0:
-                    gold_9 = estimate_leg_gold(s8, 9, e8.quote.exalted) + estimate_leg_gold(
-                        s10, 1, out_10
+                    gold_9 = estimate_leg_gold(s8, 9, e8.quote.exalted) + _sell_proceeds_gold(
+                        out_10, div_ex, resolved_snap.rates.chaos_exalted, e10.max_volume_currency
                     )
                     e9_name = (
                         resolved_snap.entries_by_id[s9].name
@@ -890,7 +926,12 @@ def scan_deterministic_conversions(
             if roi_pct >= max(25.0, min_roi_pct) and prof_ex > 15.0:
                 gold_est = estimate_leg_gold(
                     entry_in.id, 3, entry_in.quote.exalted
-                ) + estimate_leg_gold(entry_in.id, 1, ev_out_ex)
+                ) + _sell_proceeds_gold(
+                    ev_out_ex,
+                    div_ex,
+                    resolved_snap.rates.chaos_exalted,
+                    entry_in.max_volume_currency,
+                )
                 cat_label = prefix.title().rstrip("-")
                 cat_suffix = f"{cat_label} Catalyst" if cat_label else "Catalyst"
                 opportunities.append(
@@ -995,8 +1036,7 @@ def scan_fragment_and_splinter_sets(
             gold_est = (
                 estimate_leg_gold("origin-spark", 1, spark.quote.exalted)
                 + estimate_leg_gold("origin-cradle", 1, cradle.quote.exalted)
-                + estimate_leg_gold("origin-core", 1, out_ex)
-                + estimate_leg_gold("divine", cost_ex / div_ex, div_ex)
+                + _sell_proceeds_gold(out_ex, div_ex, resolved_snap.rates.chaos_exalted, "divine")
             )
             min_vol = min(
                 spark.volume_divine or 0.0,
@@ -1141,7 +1181,9 @@ def scan_fragment_and_splinter_sets(
         if roi_pct >= min_roi_pct and prof_ex > 5.0:
             gold_est = estimate_leg_gold(
                 src_e.id, stack_size, src_e.quote.exalted
-            ) + estimate_leg_gold(dst_e.id, 1, out_ex)
+            ) + _sell_proceeds_gold(
+                out_ex, div_ex, resolved_snap.rates.chaos_exalted, dst_e.max_volume_currency
+            )
             opportunities.append(
                 ArbitrageOpportunity(
                     id=f"stack_combine:{src_e.id}",

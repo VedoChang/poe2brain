@@ -155,9 +155,7 @@ def _parse_remote_version_payload(text: str) -> dict[str, str | None] | None:
                 latest_patch = (
                     str(data.get("latest_poe2_patch") or data.get("patch") or "").strip() or None
                 )
-                live_patch = (
-                    str(data.get("live_poe2_patch") or "").strip() or latest_patch
-                )
+                live_patch = str(data.get("live_poe2_patch") or "").strip() or latest_patch
                 return {
                     "latest_version": latest_ver,
                     "latest_poe2_patch": latest_patch,
@@ -271,7 +269,18 @@ def get_update_status(
 
     checked_ts = float(cached.get("checked_ts") or 0.0)
     failed_ts = float(cached.get("failed_ts") or 0.0)
-    cache_fresh = checked_ts > 0 and (now_ts - checked_ts) < UPDATE_CHECK_TTL_SECONDS
+    cached_latest = str(cached.get("latest_version") or "").strip()
+    cached_for_ver = str(cached.get("checked_for_version") or "").strip()
+    cache_stale_for_upgrade = bool(
+        cached_latest
+        and parse_version_tuple(cached_latest) < parse_version_tuple(__version__)
+        and cached_for_ver != __version__
+    )
+    cache_fresh = (
+        checked_ts > 0
+        and (now_ts - checked_ts) < UPDATE_CHECK_TTL_SECONDS
+        and not cache_stale_for_upgrade
+    )
     in_backoff = failed_ts > 0 and (now_ts - failed_ts) < UPDATE_FAILURE_BACKOFF_SECONDS
 
     if not force_refresh and (
@@ -285,6 +294,7 @@ def get_update_status(
         )
 
     fetched: dict[str, str | None] | None = None
+    local_tuple = parse_version_tuple(__version__)
     with httpx.Client(
         headers={"User-Agent": USER_AGENT, "Accept": "application/json, text/plain;q=0.9"},
         follow_redirects=True,
@@ -297,8 +307,15 @@ def get_update_status(
                 if resp.status_code >= 400:
                     continue
                 parsed = _parse_remote_version_payload(resp.text)
-                if parsed is not None:
+                if parsed is None:
+                    continue
+                if fetched is None or parse_version_tuple(
+                    parsed.get("latest_version") or ""
+                ) > parse_version_tuple(fetched.get("latest_version") or ""):
                     fetched = parsed
+                # Stop immediately once a source is at least as fresh as our local install;
+                # otherwise keep probing fallback URLs in case an edge manifest lags behind.
+                if parse_version_tuple(fetched.get("latest_version") or "") >= local_tuple:
                     break
             except httpx.HTTPError:
                 continue
@@ -309,6 +326,7 @@ def get_update_status(
             **cached,
             "checked_ts": now_ts,
             "checked_at": iso_now,
+            "checked_for_version": __version__,
             "failed_ts": 0.0,
             "latest_version": fetched["latest_version"],
             "latest_poe2_patch": fetched["latest_poe2_patch"],

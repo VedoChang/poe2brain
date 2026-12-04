@@ -72,6 +72,8 @@ poe2brain 免费，PoB2 在本机计算。聊天调用的模型 API 按服务商
 
 如果界面出现了 **工具调用卡片 / `poe2_status` 返回结果**，说明已 100% 接通；如果 AI 直接纯文字瞎答（比如声称“没有古灵”），说明聊天框里的 MCP 开关还没勾选。
 
+> **提示“系统中没有名为 `poe2brain` 的 MCP 工具”？** `poe2brain` 是 **MCP 服务器名称**，真正注册给 AI 调用的工具名都以 `poe2_` 开头（如 `poe2_status`、`poe2_pob_load`、`poe2_explain_mechanic`）。如果客户端里已显示「已连接」却报这个错，直接让 AI 调用 `poe2_status`（不要让它按 `poe2brain` 这个名字找单个工具），并在聊天框下方的 MCP 列表里确认 `poe2brain` 已勾选。
+
 > **桌面版 PoB2 装在 D/E 盘自定义目录？** 运行 `uv run poe2 bootstrap pob2 --pob2-app-dir "D:\你的路径\Path of Building Community (PoE2)"` 即可记住路径，供初始化与 `import-local` 自动复用（也支持环境变量 `POE2BRAIN_POB2_APP_DIR` / `POE2BRAIN_POB2_BUILDS_DIR`）。
 
 ### 其他客户端一键写入（Cursor / Claude Code / Codex）

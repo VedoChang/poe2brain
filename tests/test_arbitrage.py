@@ -195,28 +195,36 @@ def _ninja_payload(
 
 
 def test_gold_tax_brackets_and_exalted_churn_penalty() -> None:
-    assert estimate_alva_gold_per_unit("simulacrum-splinter", 4.6) == 30
-    assert estimate_alva_gold_per_unit("exalted", 1.0) == 100
-    assert estimate_alva_gold_per_unit("chaos", 36.0) == 280
-    assert estimate_alva_gold_per_unit("divine", 450.0) == 1000
-    assert estimate_alva_gold_per_unit("omen-of-whittling", 6400.0) == 1100
-    assert estimate_alva_gold_per_unit("uul-netols-embrace", 500_000.0) == 2500
+    # Exact PoE2 CurrencyExchange per-unit Gold fees (charged strictly on RECEIVED item)
+    assert estimate_alva_gold_per_unit("simulacrum-splinter", 4.6) == 3
+    assert estimate_alva_gold_per_unit("exalted", 1.0) == 120
+    assert estimate_alva_gold_per_unit("chaos", 36.0) == 160
+    assert estimate_alva_gold_per_unit("vaal-cultivation-orb", 1800.0) == 250
+    assert estimate_alva_gold_per_unit("divine", 450.0) == 800
+    assert estimate_alva_gold_per_unit("omen-of-whittling", 6400.0) == 800
+    assert estimate_alva_gold_per_unit("mirror", 500_000.0) == 25_000
 
-    # Flipping 450 Exalted <-> 1 Divine burns ~46,000 Gold (< 2.0 Ex / 10k Gold on a 2% spread)
+    # @blacatfish exact in-game case: buy 1 Vaal Cultivation Orb (250g) + sell for 4 Divine (4*800g)
+    vco_roundtrip = estimate_leg_gold("vaal-cultivation-orb", 1, 1800.0) + estimate_leg_gold(
+        "divine", 4, 450.0
+    )
+    assert vco_roundtrip == 3_450
+
+    # Flipping 450 Exalted <-> 1 Divine burns 450*120 + 1*800 = 54,800 Gold
     div_ex_gold = estimate_leg_gold("exalted", 450, 1.0) + estimate_leg_gold("divine", 1, 450.0)
-    assert div_ex_gold == 46_000
-    assert compute_profit_per_10k_gold(9.0, div_ex_gold) == pytest.approx(1.96, abs=0.05)
+    assert div_ex_gold == 54_800
+    assert compute_profit_per_10k_gold(9.0, div_ex_gold) == pytest.approx(1.64, abs=0.05)
 
-    # 2-socket Perfect Rune extraction moves 9 units (~4,590 Gold) for > 1,500 Ex profit
+    # 2-socket Perfect Rune extraction: buy inputs + receive Divine proceeds on sell
     rune_gold = (
         estimate_leg_gold("greater-iron-rune", 2, 15.1)
         + estimate_leg_gold("masterwork-rune", 2, 1050.0)
         + estimate_leg_gold("orb-of-extraction", 1, 710.0)
         + estimate_leg_gold("artificers", 2, 10.7)
-        + estimate_leg_gold("perfect-iron-rune", 2, 2375.0)
+        + estimate_leg_gold("divine", 10.5, 450.0)
     )
-    assert rune_gold < 6_500
-    assert compute_profit_per_10k_gold(1800.0, rune_gold) > 2500.0
+    assert rune_gold > 10_000
+    assert compute_profit_per_10k_gold(1800.0, rune_gold) > 1000.0
 
 
 def test_numeraire_lag_stripped_while_real_cross_denomination_detected(tmp_path: Path) -> None:
@@ -946,7 +954,8 @@ def test_conversions_and_set_assembly_against_bundled_sqlite(tmp_path: Path) -> 
             o for o in report_all.opportunities if o.id == "stack_combine:simulacrum-splinter"
         )
         assert sim_opp.units_traded_per_cycle == 301
-        assert sim_opp.gold_per_cycle_est >= 9000
+        # 300x Simulacrum Splinter (3g each = 900g) + sell proceeds in Divine/Chaos
+        assert sim_opp.gold_per_cycle_est >= 900
 
         # 5. Kalguuran Remnant recipes included when encounter-gated enabled, omitted when False
         assert any(oid.startswith("kalguuran_remnant:") for oid in ids_all)

@@ -230,12 +230,28 @@ return function(ctx)
 			}
 		end
 		local meta = build.savers.Poe2Brain or {}
+		local filledChakra, emptyChakra = 0, 0
+		if build.itemsTab and build.itemsTab.runeSlots and build.itemsTab.runeSlotOrder then
+			for _, slotName in ipairs(build.itemsTab.runeSlotOrder) do
+				local rslot = build.itemsTab.runeSlots[slotName]
+				if rslot and rslot.shown and rslot.shown() then
+					local rn = rslot.selRuneName
+					if rn and rn ~= "None" and rn ~= "" then
+						filledChakra = filledChakra + 1
+					else
+						emptyChakra = emptyChakra + 1
+					end
+				end
+			end
+		end
 		return {
 			mainSocketGroup = build.mainSocketGroup or 1,
 			skillGroupConfirmed = meta.confirmed or false,
 			sourceSocketGroup = meta.sourceSocketGroup or build.mainSocketGroup,
 			unresolvedEquipment = meta.unresolvedEquipment or {},
 			unplacedChakraRunes = meta.unplacedChakraRunes or {},
+			filledChakraSlots = filledChakra,
+			emptyChakraSlots = emptyChakra,
 			ambiguousGrantedSkills = meta.ambiguousGrantedSkills or {},
 			itemTabWeaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1,
 			socketGroups = groups,

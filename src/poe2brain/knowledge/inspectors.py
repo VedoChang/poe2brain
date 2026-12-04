@@ -94,8 +94,11 @@ class AugmentSummary(Poe2Model):
     augment_type: str
     required_level: int = 1
     limit_count: int | None = None
+    limit_id: str | None = None
+    is_ancient_augment: bool = False
     is_socket_bound: bool = False
     can_overwrite_in_socket: bool = True
+    socket_rules: dict[str, bool] = Field(default_factory=dict)
     slot_effects: dict[str, list[str]] = Field(default_factory=dict)
     shaman_bonded_effects: dict[str, list[str]] = Field(default_factory=dict)
     description: str = ""
@@ -127,9 +130,7 @@ def merge_gem_rows(
     resolved_from: str | None = None,
 ) -> GemInspection:
     non_unique = [
-        r
-        for r in rows
-        if "Unique" not in str(r["id"]) and not str(r["id"]).endswith("SandPlayer")
+        r for r in rows if "Unique" not in str(r["id"]) and not str(r["id"]).endswith("SandPlayer")
     ]
     candidates = non_unique if non_unique else rows
 
@@ -211,9 +212,7 @@ def merge_gem_rows(
     recommended_names: list[str] = []
     for sid in rec_support_ids:
         alt_sid = (
-            sid.replace("/Gems/", "/Gem/")
-            if "/Gems/" in sid
-            else sid.replace("/Gem/", "/Gems/")
+            sid.replace("/Gems/", "/Gem/") if "/Gems/" in sid else sid.replace("/Gem/", "/Gems/")
         )
         srow = db.query_one(
             "SELECT name FROM gems WHERE id = ? OR id = ? LIMIT 1",
@@ -350,8 +349,7 @@ def merge_gem_rows(
         stat_lines.append(warning)
 
     mech_row = db.query_one(
-        "SELECT * FROM skill_mechanics WHERE lower(name) = lower(?) "
-        "ORDER BY skill_id ASC LIMIT 1",
+        "SELECT * FROM skill_mechanics WHERE lower(name) = lower(?) ORDER BY skill_id ASC LIMIT 1",
         (name,),
     )
 
@@ -442,11 +440,7 @@ def inspect_gem(db: GamedataDB, name_or_id: str) -> GemInspection:
             (candidate,),
         )
         if by_name:
-            resolved = (
-                orig_raw
-                if orig_raw.lower() != str(by_name[0]["name"]).lower()
-                else None
-            )
+            resolved = orig_raw if orig_raw.lower() != str(by_name[0]["name"]).lower() else None
             return merge_gem_rows(db, by_name, resolved_from=resolved)
 
     # 3. Tiered support base name without Roman numeral (e.g. "Pierce" -> "Pierce I")
@@ -799,9 +793,7 @@ def inspect_base_item(db: GamedataDB, name_or_slug: str, ilvl: int = 82) -> Base
         found=False,
         ilvl=ilvl,
         is_poe1_base_trap=slug is not None,
-        warning=(
-            f"'{q}' is not a valid Path of Exile 2 Patch {POE2_PATCH} base item.{sug_clause}"
-        ),
+        warning=(f"'{q}' is not a valid Path of Exile 2 Patch {POE2_PATCH} base item.{sug_clause}"),
         suggested_bases=suggestions,
         top_prefixes=top_affixes_for_slug(db, slug, ilvl, "prefix"),
         top_suffixes=top_affixes_for_slug(db, slug, ilvl, "suffix"),
@@ -868,9 +860,7 @@ def inspect_unique(db: GamedataDB, name: str) -> UniqueInspection:
         "SELECT item_class, is_live_poe2 FROM base_items WHERE lower(name) = lower(?) LIMIT 1",
         (base_type,),
     )
-    item_class = (
-        str(base_row["item_class"]) if base_row is not None else str(row["slot_category"])
-    )
+    item_class = str(base_row["item_class"]) if base_row is not None else str(row["slot_category"])
     explicits, has_variants = _clean_unique_lines(json.loads(row["explicits_json"]))
     implicits = json.loads(row["implicits_json"])
 
@@ -889,15 +879,30 @@ def inspect_unique(db: GamedataDB, name: str) -> UniqueInspection:
 
 
 def row_to_augment(row: sqlite3.Row) -> AugmentSummary:
+    cols = set(row.keys())
     bound = bool(row["is_socket_bound"])
+    limit_id = str(row["limit_id"]) if ("limit_id" in cols and row["limit_id"]) else None
+    is_ancient = (
+        bool(row["is_ancient_augment"])
+        if "is_ancient_augment" in cols
+        else (limit_id == "AncientAugment")
+    )
+    socket_rules = (
+        json.loads(row["socket_rules_json"])
+        if ("socket_rules_json" in cols and row["socket_rules_json"])
+        else {}
+    )
     return AugmentSummary(
         id=str(row["id"]),
         name=str(row["name"]),
         augment_type=str(row["augment_type"]),
         required_level=int(row["required_level"]),
         limit_count=int(row["limit_count"]) if row["limit_count"] is not None else None,
+        limit_id=limit_id,
+        is_ancient_augment=is_ancient,
         is_socket_bound=bound,
         can_overwrite_in_socket=not bound,
+        socket_rules=socket_rules,
         slot_effects=json.loads(row["slot_effects_json"]),
         shaman_bonded_effects=json.loads(row["bonded_effects_json"]),
         description=str(row["description"]),
@@ -906,14 +911,33 @@ def row_to_augment(row: sqlite3.Row) -> AugmentSummary:
 
 
 def inspect_augment(db: GamedataDB, query: str, limit: int = 8) -> list[AugmentSummary]:
-    q = translate_zh_query(query.strip())
+    raw_q = query.strip()
+    q = translate_zh_query(raw_q)
     if not q or limit <= 0:
         return []
 
     q_norm = q.replace("\u2019", "'")
     q_low = q_norm.lower()
 
-    # Direct exact/substring name or Shaman Bonded / type query
+    # Direct exact/substring name or Ancient Augment / Shaman Bonded / type query
+    if q_low in (
+        "ancient",
+        "ancient augment",
+        "ancient augments",
+        "ancientaugment",
+        "limit: 1 ancient",
+    ) or raw_q in ("远古增幅", "遠古增幅", "远古增幅器", "遠古增幅器"):
+        rows = db.query_all(
+            """
+            SELECT * FROM augments
+            WHERE is_ancient_augment = 1 AND is_live_poe2 = 1
+            ORDER BY augment_type ASC, name ASC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        return [row_to_augment(r) for r in rows]
+
     if q_low in ("shaman", "bonded", "shaman bonded"):
         rows = db.query_all(
             """
@@ -984,8 +1008,7 @@ def inspect_augment(db: GamedataDB, query: str, limit: int = 8) -> list[AugmentS
     results: list[AugmentSummary] = []
     for aid in ordered_ids:
         row = db.query_one(
-            "SELECT * FROM augments WHERE id = ? AND is_live_poe2 = 1 "
-            "AND name NOT LIKE '[DNT%'",
+            "SELECT * FROM augments WHERE id = ? AND is_live_poe2 = 1 AND name NOT LIKE '[DNT%'",
             (aid,),
         )
         if row is not None:

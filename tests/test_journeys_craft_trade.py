@@ -968,15 +968,16 @@ def test_journey7_budget_arbitrage_filter_and_compounding_ladder_mocked(tmp_path
             assert opp.gold_per_cycle_est <= 5_000
             assert "whittling" not in opp.id
 
-        # 2. Compounding ladder grows 250 Ex (~0.54 Div) -> >= 50 Div inside 80,000 Gold!
+        # 2. Compounding ladder grows 250 Ex (~0.54 Div) -> >= 50 Div under real Alva Gold fees
+        # (received-item fees charge 800 Gold per Divine received across compounding turnovers)
         ladder = scanner.build_compounding_ladder(
             starting_exalted=250.0,
-            gold_budget=80_000,
+            gold_budget=600_000,
             target_divine=50.0,
         )
         assert ladder.target_reached is True
         assert ladder.final_bankroll_divine >= 50.0
-        assert ladder.total_gold_spent <= 80_000
+        assert ladder.total_gold_spent <= 600_000
         assert ladder.remaining_gold >= 0
         assert len(ladder.rungs) >= 3
         for r in ladder.rungs:

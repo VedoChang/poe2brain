@@ -561,3 +561,37 @@ def parse_pob_quest_rewards(quests_lua: Path) -> list[tuple]:
             )
         )
     return rows
+
+
+def parse_pob_augment_meta(mod_runes_lua: Path) -> dict[str, dict[str, object]]:
+    """Extract authoritative `limitId` (e.g. `AncientAugment`) and socket capability flags from
+    PathOfBuilding-PoE2's `Data/ModRunes.lua`."""
+    meta: dict[str, dict[str, object]] = {}
+    if not mod_runes_lua.is_file():
+        return meta
+    text = mod_runes_lua.read_text(encoding="utf-8", errors="replace")
+    blocks = re.split(r'\n\t\["([^"]+)"\]\s*=\s*\{', text)
+    for idx in range(1, len(blocks) - 1, 2):
+        name = blocks[idx].strip()
+        body = blocks[idx + 1]
+        type_m = re.search(r'type\s*=\s*"([^"]+)"', body)
+        limit_m = re.search(r"\blimit\s*=\s*(\d+)", body)
+        limit_id_m = re.search(r'limitId\s*=\s*"([^"]+)"', body)
+        rules: dict[str, bool] = {}
+        for lua_key, py_key in (
+            ("canSocketInUniqueItems", "can_socket_in_unique_items"),
+            ("canSocketInJewellery", "can_socket_in_jewellery"),
+            ("canSocketInCorruptedSanctified", "can_socket_in_corrupted_sanctified"),
+            ("canSocketInChakraSlots", "can_socket_in_chakra_slots"),
+        ):
+            if f"{lua_key} = true" in body:
+                rules[py_key] = True
+            elif f"{lua_key} = false" in body:
+                rules[py_key] = False
+        meta[name] = {
+            "type": type_m.group(1) if type_m else None,
+            "limit": int(limit_m.group(1)) if limit_m else None,
+            "limit_id": limit_id_m.group(1) if limit_id_m else None,
+            "socket_rules": rules,
+        }
+    return meta

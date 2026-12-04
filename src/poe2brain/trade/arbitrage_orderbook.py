@@ -2,14 +2,16 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Sequence
 from enum import StrEnum
+from functools import lru_cache
 from typing import TypeGuard
 
 from pydantic import Field
 
-from poe2brain.config import DEFAULT_LEAGUE
+from poe2brain.config import BUNDLED_DATA_DIR, DEFAULT_LEAGUE
 from poe2brain.models.common import Poe2Model
 from poe2brain.trade.economy import (
     EconomyService,
@@ -177,41 +179,63 @@ def _meets_volume_floor(floor: float, *volumes: float | None) -> bool:
     return all(v is not None and math.isfinite(v) and v >= floor for v in volumes)
 
 
-def estimate_alva_gold_per_unit(slug: str, unit_exalted: float) -> int:
-    """Estimate Alva's Currency Exchange Gold tax per unit traded in PoE2 0.5.5.
+@lru_cache(maxsize=1)
+def _load_alva_gold_fees() -> dict[str, int]:
+    """Load exact per-unit PoE2 Currency Exchange Gold fees keyed by normalized slug."""
+    path = BUNDLED_DATA_DIR / "alva_gold_fees.json"
+    if not path.is_file():
+        return {}
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    fees = raw.get("fees_by_slug") if isinstance(raw, dict) else None
+    if not isinstance(fees, dict):
+        return {}
+    return {normalize_market_slug(str(k)): int(v) for k, v in fees.items() if int(v) > 0}
 
-    Grounded in empirical PoE2DB / in-game Currency Exchange tax brackets:
-    - Splinters / Shards / raw Verisium: ~30 Gold/unit (massive stacks burn Gold fast!)
-    - Basic common orbs (< 15 Ex, e.g. Exalted, Regal, Alch, Vaal, Catalysts): ~110 Gold/unit
-    - Mid-tier currencies (15–150 Ex, e.g. Chaos, Annul, Greater Orbs): ~320 Gold/unit
-    - Upper-mid items (150–1,000 Ex, e.g. Refined Catalysts, Masterwork/Extraction): ~650 Gold/unit
-    - High-tier items (1,000–25,000 Ex, e.g. Divine, Omens, Keys, Perfect Runes): ~1,100 Gold/unit
-    - Apex chase items (> 25,000 Ex, e.g. Lineage Supports, Lock, Mirror): ~2,500 Gold/unit
+
+def estimate_alva_gold_per_unit(slug: str, unit_exalted: float = 1.0) -> int:
+    """Return Alva's Currency Exchange Gold fee per RECEIVED unit in PoE2 0.5.5.
+
+    In PoE2, Alva charges Gold strictly on the item you RECEIVE (left-side / bought item),
+    multiplied by the received quantity (`received_qty * gold_per_unit(received_slug)`).
+    Uses exact per-currency game fees from `data/alva_gold_fees.json` (e.g. Exalted=120,
+    Chaos=160, Vaal Cultivation Orb=250, Divine=800, Annul/Fracturing=1000, Lock=6000,
+    Mirror=25000, Splinters=3), falling back to calibrated brackets only for unlisted slugs.
     """
     norm = normalize_market_slug(slug)
+    fees = _load_alva_gold_fees()
+    exact = fees.get(norm)
+    if exact is not None:
+        return exact
     if norm in SPLINTER_OR_SHARD_SLUGS or norm.endswith("-splinter") or norm.endswith("-shard"):
-        return 30
-    if norm in ("divine", "divine-orb"):
-        return 1000
-    if norm in ("chaos", "chaos-orb"):
-        return 280
-    if norm in ("exalted", "ex", "exalted-orb"):
-        return 100
+        return 3
     if unit_exalted >= 25_000.0:
         return 2500
     if unit_exalted >= 1_000.0:
-        return 1100
+        return 1000
     if unit_exalted >= 150.0:
-        return 650
+        return 500
     if unit_exalted >= 15.0:
-        return 320
-    return 110
+        return 250
+    return 120
 
 
-def estimate_leg_gold(slug: str, quantity: float, unit_exalted: float) -> int:
-    if quantity <= 0:
+def estimate_leg_gold(
+    received_slug: str,
+    received_quantity: float,
+    received_unit_exalted: float = 1.0,
+) -> int:
+    """Compute Alva Gold fee for a swap leg based strictly on the RECEIVED item and quantity."""
+    if received_quantity <= 0:
         return 0
-    return max(25, int(math.ceil(quantity * estimate_alva_gold_per_unit(slug, unit_exalted))))
+    return max(
+        1,
+        int(
+            math.ceil(
+                received_quantity
+                * estimate_alva_gold_per_unit(received_slug, received_unit_exalted)
+            )
+        ),
+    )
 
 
 def compute_profit_per_10k_gold(profit_exalted: float, gold_cost: int) -> float:
@@ -412,8 +436,8 @@ def scan_live_order_books_and_triangles(
                 cost_ex = best_ask * quote_unit_ex
                 out_ex = best_bid * quote_unit_ex
                 prof_ex = out_ex - cost_ex
-                gold_est = estimate_leg_gold(quote_c, best_ask, quote_unit_ex) + estimate_leg_gold(
-                    base_c, 1.0, base_unit_ex
+                gold_est = estimate_leg_gold(base_c, 1.0, base_unit_ex) + estimate_leg_gold(
+                    quote_c, best_bid, quote_unit_ex
                 )
                 units = int(math.ceil(best_ask)) + 1
                 min_liq_div = min(bid_stock * quote_unit_ex, ask_stock * base_unit_ex) / div_ex
@@ -469,7 +493,7 @@ def scan_live_order_books_and_triangles(
             cost_ex = best_ask * quote_unit_ex
             out_ex = base_unit_ex
             prof_ex = out_ex - cost_ex
-            gold_est = estimate_leg_gold(base_c, 1.0, base_unit_ex)
+            gold_est = estimate_leg_gold(quote_c, alva_ref, quote_unit_ex)
             min_liq_div = (ask_stock * base_unit_ex) / div_ex
             if (
                 _positive_rate(cost_ex)
@@ -557,9 +581,9 @@ def scan_live_order_books_and_triangles(
             amt_c = amt_b * leg2[0]
             amt_a_out = amt_c * leg3[0]
             gold_est = (
-                estimate_leg_gold(a, 1.0, a_unit_ex)
-                + estimate_leg_gold(b, amt_b, b_unit_ex)
+                estimate_leg_gold(b, amt_b, b_unit_ex)
                 + estimate_leg_gold(c, amt_c, c_unit_ex)
+                + estimate_leg_gold(a, amt_a_out, a_unit_ex)
             )
             units = 1 + int(math.ceil(amt_b)) + int(math.ceil(amt_c))
             prof_ex = (amt_a_out - 1.0) * a_unit_ex
@@ -689,8 +713,9 @@ def scan_alva_spread_making(
         buy_ex = val_ex * (1.0 - assumed_maker_capture_pct / 200.0)
         sell_ex = val_ex * (1.0 + assumed_maker_capture_pct / 200.0)
         prof_ex = sell_ex - buy_ex
-        gold_est = estimate_leg_gold(denom, denom_qty, denom_unit_ex) + estimate_leg_gold(
-            entry.id, 1.0, val_ex
+        sell_qty = sell_ex / denom_unit_ex
+        gold_est = estimate_leg_gold(entry.id, 1.0, val_ex) + estimate_leg_gold(
+            denom, sell_qty, denom_unit_ex
         )
         units = int(math.ceil(denom_qty)) + 1
         opportunities.append(

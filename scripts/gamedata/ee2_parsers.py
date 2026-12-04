@@ -544,9 +544,11 @@ def build_augment_rows(
     augments_raw: dict[str, Any],
     base_items_raw: dict[str, Any],
     live_names: set[str],
+    pob_augment_meta: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[tuple], list[tuple[str, str, str, str, str]]]:
     aug_rows: list[tuple] = []
     fts_rows: list[tuple[str, str, str, str, str]] = []
+    pob_meta = pob_augment_meta or {}
     for aid, aval in sorted(augments_raw.items()):
         binfo = base_items_raw.get(aid) or {}
         name = (binfo.get("name") or aval.get("name") or aid.split("/")[-1]).strip()
@@ -562,9 +564,19 @@ def build_augment_rows(
             )
             else 0
         )
-        limit_val = int(aval["limit"]) if str(aval.get("limit") or "").isdigit() else None
+        pmeta = pob_meta.get(name) or {}
+        limit_val = (
+            int(aval["limit"]) if str(aval.get("limit") or "").isdigit() else pmeta.get("limit")
+        )
+        limit_id = str(pmeta["limit_id"]) if pmeta.get("limit_id") else None
+        is_ancient_augment = 1 if limit_id == "AncientAugment" else 0
+        socket_rules = (
+            pmeta.get("socket_rules") if isinstance(pmeta.get("socket_rules"), dict) else {}
+        )
         req_lvl = int(aval.get("required_level") or binfo.get("drop_level") or 1)
-        aug_type = clean_ggg_markup(aval.get("type_name") or aval.get("type_id") or "Augment")
+        aug_type = clean_ggg_markup(
+            str(aval.get("type_name") or aval.get("type_id") or pmeta.get("type") or "Augment")
+        )
 
         slot_effects: dict[str, list[str]] = {}
         bonded_effects: dict[str, list[str]] = {}
@@ -584,7 +596,10 @@ def build_augment_rows(
                 aug_type,
                 req_lvl,
                 limit_val,
+                limit_id,
+                is_ancient_augment,
                 is_socket_bound,
+                json.dumps(socket_rules, ensure_ascii=False),
                 json.dumps(slot_effects, ensure_ascii=False),
                 json.dumps(bonded_effects, ensure_ascii=False),
                 desc,
@@ -595,13 +610,19 @@ def build_augment_rows(
         bonded_summary = " | ".join(
             f"Bonded {k}: {', '.join(v)}" for k, v in bonded_effects.items()
         )
+        limit_label = (
+            "Ancient Augment (limitId=AncientAugment, Limit: 1 Ancient across all gear)"
+            if is_ancient_augment
+            else (f"limitId={limit_id}" if limit_id else f"limit={limit_val}" if limit_val else "")
+        )
         fts_rows.append(
             (
                 "augment",
                 aid,
                 name,
                 aug_type,
-                f"{name} ({aug_type}, req_lvl={req_lvl}): {eff_summary} {bonded_summary}",
+                f"{name} ({aug_type}, req_lvl={req_lvl}"
+                f"{(', ' + limit_label) if limit_label else ''}): {eff_summary} {bonded_summary}",
             )
         )
     return aug_rows, fts_rows
@@ -967,9 +988,7 @@ def build_remnant_recipe_rows(remnants_path: Path) -> list[tuple]:
         ]
         slot_prefix = f"{total_slots}Slot" if total_slots is not None else ""
         top_meta = [
-            m
-            for m in items_meta
-            if slot_prefix and str(m.get("id") or "").startswith(slot_prefix)
+            m for m in items_meta if slot_prefix and str(m.get("id") or "").startswith(slot_prefix)
         ] or items_meta[:1]
         reward_labels: list[str] = []
         for m in top_meta:

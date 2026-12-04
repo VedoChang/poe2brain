@@ -434,3 +434,33 @@ def test_cli_json_stdout_remains_pure_when_update_cached(
     assert res.exit_code == 0
     payload = json.loads(res.stdout)
     assert isinstance(payload["facts"], list) and len(payload["facts"]) > 0
+
+
+def test_update_check_skips_stale_mirror_older_than_local_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("POE2BRAIN_REALM", "cn")
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if "cn.poe2brain.clifan.com" in str(request.url):
+            return httpx.Response(
+                200,
+                json={
+                    "latest_version": "0.2.2",
+                    "latest_poe2_patch": "0.5.5",
+                    "live_poe2_patch": "0.5.5",
+                },
+            )
+        return httpx.Response(
+            200,
+            text='[project]\nname = "poe2brain"\nversion = "9.9.9"\ndescription = "Patch 0.5.5"\n',
+        )
+
+    st = get_update_status(
+        force_refresh=True,
+        allow_in_tests=True,
+        transport=httpx.MockTransport(_handler),
+    )
+    assert st.latest_version == "9.9.9"
+    assert st.update_available is True

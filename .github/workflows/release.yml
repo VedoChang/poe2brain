@@ -127,7 +127,7 @@ jobs:
           PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         run: |
           if [ -n "${PYPI_API_TOKEN}" ]; then
-            uv publish --token "${PYPI_API_TOKEN}"
+            uv publish --check-url https://pypi.org/simple/ --token "${PYPI_API_TOKEN}"
           else
-            uv publish --trusted-publishing always
+            uv publish --check-url https://pypi.org/simple/ --trusted-publishing always
           fi

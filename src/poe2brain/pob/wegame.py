@@ -319,8 +319,19 @@ def _resolve_equipment_identity(
             base_en = _apply_runic_variant(catalog.uniques_by_name[en_unique])
             return "UNIQUE", en_unique, base_en
 
-    base_en: str | None = catalog.zh_to_base.get(raw_base_zh) or catalog.zh_to_base.get(
-        stripped_zh_base
+    base_en: str | None = (
+        catalog.zh_to_base.get(raw_base_zh)
+        or catalog.zh_to_base.get(stripped_zh_base)
+        or (
+            alias_base
+            if (
+                alias_base := (
+                    ZH_TO_EN_ALIASES.get(raw_base_zh) or ZH_TO_EN_ALIASES.get(stripped_zh_base)
+                )
+            )
+            and (alias_base in catalog.all_bases or alias_base == "Fists of Stone")
+            else None
+        )
     )
     if base_en:
         base_en = _apply_runic_variant(base_en)
@@ -402,13 +413,25 @@ def _is_socketed_jewel(si: Mapping[str, Any]) -> bool:
     return "珠宝" in base or "Jewel" in base or "珠宝" in props or "Jewel" in props
 
 
-def _is_granted_skill_socket(si: Mapping[str, Any]) -> bool:
+def _is_granted_skill_socket(si: Mapping[str, Any], catalog: LocaleCatalog | None = None) -> bool:
     if si.get("explicitMods") or si.get("implicitMods"):
         return False
     base = strip_inline_markup(
         str(si.get("baseType") or si.get("typeLine") or si.get("name") or "")
-    )
-    if re.search(r"Rune|Idol|Soul Core|符文|神像|雕像|魔像|灵魂核心|灵魂之核", base, re.IGNORECASE):
+    ).strip()
+    if catalog is not None:
+        if (
+            base in catalog.zh_to_augment
+            or base in catalog.augment_names
+            or ZH_TO_EN_ALIASES.get(base) in catalog.augment_names
+        ):
+            return False
+        aug_f_path, _ = decode_icon_asset_path(str(si.get("icon") or ""))
+        if aug_f_path and aug_f_path in catalog.dds_to_augment:
+            return False
+    if re.search(
+        r"Rune|Idol|Soul Core|符文|神像|雕像|魔像|灵核|灵魂核心|灵魂之核", base, re.IGNORECASE
+    ):
         return False
     return not _is_socketed_jewel(si)
 
@@ -745,6 +768,24 @@ def wegame_bundle_to_pob2_xml(
         if not isinstance(raw_eq, Mapping):
             continue
         inv_id = str(raw_eq.get("inventoryId") or "")
+        if inv_id == "Chakra":
+            raw_aug = strip_inline_markup(
+                str(raw_eq.get("baseType") or raw_eq.get("typeLine") or raw_eq.get("name") or "")
+            ).strip()
+            aug_f_path, _ = decode_icon_asset_path(str(raw_eq.get("icon") or ""))
+            aug_en = (
+                catalog.zh_to_augment.get(raw_aug)
+                or ZH_TO_EN_ALIASES.get(raw_aug)
+                or (catalog.dds_to_augment.get(aug_f_path) if aug_f_path else None)
+                or raw_aug
+            )
+            if aug_en:
+                cid = next_item_id
+                next_item_id += 1
+                item_records.append((cid, f"Rarity: MAGIC\n{aug_en}\nImplicits: 0"))
+                slot_bindings.append(("Chakra", cid))
+            continue
+
         rarity, title, base_en = _resolve_equipment_identity(raw_eq, catalog)
 
         slot_name: str | None = None
@@ -814,7 +855,7 @@ def wegame_bundle_to_pob2_xml(
         rune_names: list[str] = []
         eq_jewel_idx = 0
         for si in raw_eq.get("socketedItems") or []:
-            if not isinstance(si, Mapping) or _is_granted_skill_socket(si):
+            if not isinstance(si, Mapping) or _is_granted_skill_socket(si, catalog):
                 continue
             if _is_socketed_jewel(si):
                 eq_jewel_idx += 1

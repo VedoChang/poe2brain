@@ -310,7 +310,25 @@ def test_inspect_unique_and_augment_and_runeforge(service: KnowledgeService) -> 
 
     idols = service.inspect_augment("Carved Cunning")
     assert idols and idols[0].augment_type == "Idol"
+    assert idols[0].limit_id == "AncientAugment"
+    assert idols[0].is_ancient_augment is True
     assert len(idols[0].shaman_bonded_effects) > 0
+
+    # Ancient Augments (`远古增幅`) vs non-Ancient `Ancient Rune of ...`
+    ancient_augs = service.inspect_augment("远古增幅", limit=20)
+    assert len(ancient_augs) == 16
+    assert all(a.is_ancient_augment and a.limit_id == "AncientAugment" for a in ancient_augs)
+    assert {a.augment_type for a in ancient_augs} == {"Abyssal Eye", "Idol", "Rune", "Soul Core"}
+    splinters = service.inspect_augment("Ancient Rune of Splinters", limit=3)
+    assert splinters and splinters[0].name == "Ancient Rune of Splinters"
+    assert splinters[0].is_ancient_augment is False
+    assert splinters[0].limit_id is None
+
+    # Glory (`荣耀`) & Blood Mage free Sanguimancy facts
+    glory = service.explain_mechanic("荣耀")
+    assert any(f.slug == "glory_mechanic_and_pob2_limits" for f in glory.facts)
+    bm = service.explain_mechanic("血法 Sanguimancy")
+    assert any(f.slug == "blood_mage_free_sanguimancy_node" for f in bm.facts)
 
     # Runeforging: Verisium Anvil base transforms + Kalguuran Remnant recipes
     fork_recipes = service.search_runeforge("Runic Fork")

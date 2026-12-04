@@ -730,10 +730,10 @@
       "bonded",
       "shaman"
     ],
-    "poe1_or_stale_trap": "Warning players that 'once you socket a Rune into armour/weapons in PoE2, it is permanent forever and bricks the socket' (stale 0.1.0 launch behavior).",
-    "poe2_live_rule": "In PoE2 0.5.5, standard Augments (Runes, Soul Cores, Azmeri Idols, Ancient Augments — max 1 Ancient Augment equipped at once) placed into Artificer's Orb sockets CANNOT be retrieved, but CAN be overwritten/replaced by socketing a new Augment! The ONLY exception is 'Socket-bound' Augments (such as Atziri's Soul Cores), which explicitly state they cannot be removed or replaced. Additionally, Runes and Idols carry secondary 'Bonded' modifiers active only when the Druid Shaman's 'Wisdom of the Maji' notable is allocated.",
-    "formula_expr": "StandardAugmentOverwrite = Allowed; SocketBoundOverwrite = Forbidden",
-    "source_ref": "RePoE keywords.min.json[Augment, SocketBound, Ancient, ShamanOnlyMods] & augments.min.json",
+    "poe1_or_stale_trap": "Warning players that 'once you socket a Rune into armour/weapons in PoE2, it is permanent forever and bricks the socket' (stale 0.1.0 launch behavior), or confusing `Ancient Rune of ...` (`RuneOfTheAncients*`) with the 16 true Ancient Augments (`limitId=AncientAugment`).",
+    "poe2_live_rule": "In PoE2 0.5.5, standard Augments (Runes, Soul Cores, Azmeri Idols, Abyssal Eyes, Ancient Augments) placed into Artificer's Orb sockets CANNOT be retrieved, but CAN be overwritten/replaced by socketing a new Augment! The ONLY exception is 'Socket-bound' Augments (such as Atziri's Soul Cores), which cannot be removed or replaced. Exactly 16 items carry the global `limitId=AncientAugment` ('Limit: 1 Ancient' across all equipped gear): 4 Vaal Theses (Soul Cores: Guatelitzi's/Citaqualotl's/Jiquani's/Quipolatl's Thesis), 4 Abyssal Gazes (Abyssal Eyes: Amanamu's/Kurgal's/Tecrod's/Ulaman's Gaze), 4 Emergent Runes (Runes: Emergent Vigour/Possibility/Protection/Instinct), and 4 Carved Idols (Idols: Carved Cunning/Majesty/Mischief/Tenacity). Items named `Ancient Rune of ...` (e.g. Ancient Rune of Splinters) are regular `Limit: 1` Runes, NOT Ancient Augments. Bonded modifiers on Runes/Idols activate globally via Shaman's 'Wisdom of the Maji' or locally on Idols in the same item via Fox Idol.",
+    "formula_expr": "StandardAugmentOverwrite = Allowed; SocketBoundOverwrite = Forbidden; MaxEquipped(limitId='AncientAugment') = 1",
+    "source_ref": "PoB2 Data/ModRunes.lua[limitId=AncientAugment] & RePoE keywords.min.json[Augment, SocketBound, Ancient, ShamanOnlyMods]",
     "patch_verified": "0.5.5"
   },
   {
@@ -981,6 +981,61 @@
     "poe2_live_rule": "Since Patch 0.5, Orbs of Alchemy can be applied directly to Magic items as well as Normal items, wiping the existing Magic modifiers and reforging the item as a fresh Rare — smoothing early Waystone rolling and league-start rare crafting without Orbs of Scouring.",
     "formula_expr": "OrbOfAlchemy(Normal | Magic) -> Fresh Rare",
     "source_ref": "PoE2 Patch 0.5 Crafting & Waystone Notes",
+    "patch_verified": "0.5.5"
+  },
+  {
+    "slug": "glory_mechanic_and_pob2_limits",
+    "title": "Glory Resource Mechanics (荣耀), Banner/Skill Generation & PoB2 Modeling Limits",
+    "category": "combat",
+    "tags": [
+      "glory",
+      "荣耀",
+      "banner",
+      "战旗",
+      "bonded",
+      "augment",
+      "pob2"
+    ],
+    "poe1_or_stale_trap": "Treating Glory as a shared global charge pool or expecting Path of Building 2 to simulate full Glory generation-to-consumption uptime loops across multiple Glory skills.",
+    "poe2_live_rule": "In PoE2 0.5.5, Glory is a per-skill buildup resource consumed to activate high-impact skills (such as Banners, Hammer of the Gods, Ancestral Cry, and Glory-gated pay-off skills). Each Glory skill has its own trigger condition and maximum Glory threshold, scaled by `% increased Glory generation`, `Skills which require Glory generate # Glory every 2 seconds`, `Skills have a #% chance to not consume Glory`, and Bonded/Rune Glory modifiers. Path of Building 2 tracks static Glory modifiers and Banner aura effects, but does NOT simulate dynamic multi-skill Glory generation-vs-consumption cadence; verify actual Glory uptime in combat rather than assuming 100% activation.",
+    "formula_expr": "EffectiveGloryGain = BaseGloryGain * (1 + IncreasedGloryGenerationPct / 100)",
+    "source_ref": "RePoE2 keywords.min.json[Glory] & PoE2 0.5.5 stat_translations",
+    "patch_verified": "0.5.5"
+  },
+  {
+    "slug": "alva_currency_exchange_gold_fee_rule",
+    "title": "Alva Currency Exchange Gold Fee Is Charged Strictly on the Received (Left-Side) Item",
+    "category": "economy",
+    "tags": [
+      "alva",
+      "currency exchange",
+      "gold",
+      "gold fee",
+      "arbitrage",
+      "艾瓦",
+      "金币"
+    ],
+    "poe1_or_stale_trap": "Estimating Alva Currency Exchange Gold fees from the Exalted market price of the traded item or charging the item's fee on both buy and sell legs.",
+    "poe2_live_rule": "On Alva's Currency Exchange in PoE2, each trade leg's Gold fee is determined strictly by the RECEIVED (bought / left-side) currency's fixed per-unit game fee multiplied by the received quantity (`received_qty * gold_per_unit(received_item)`). Examples: Exalted Orb = 120 Gold/unit, Chaos Orb = 160, Vaal Cultivation Orb = 250, Divine Orb = 800, Annulment/Fracturing/Omen of Light = 1,000, Hinekora's Lock = 6,000, Mirror = 25,000, Breach/Simulacrum Splinters = 3. Buying 1 Vaal Cultivation Orb with Exalted costs 250 Gold (1 * 250), and selling it for 4 Divine costs 3,200 Gold (4 * 800) — total 3,450 Gold.",
+    "formula_expr": "LegGold = ceil(ReceivedQuantity * GoldPerUnit[ReceivedItem])",
+    "source_ref": "PoE2 CurrencyExchange.datc64 (data/alva_gold_fees.json)",
+    "patch_verified": "0.5.5"
+  },
+  {
+    "slug": "blood_mage_free_sanguimancy_node",
+    "title": "Blood Mage Entry Node Sanguimancy Costs 0 Ascendancy Points (9 Total Nodes)",
+    "category": "ascendancy",
+    "tags": [
+      "blood mage",
+      "sanguimancy",
+      "ascendancy",
+      "血法",
+      "血法师"
+    ],
+    "poe1_or_stale_trap": "Counting Blood Mage's mandatory Sanguimancy entry node against the 8-point Ascendancy budget and claiming Blood Mage only has 6 points left for downstream notables.",
+    "poe2_live_rule": "In PoE2 0.5.5, Blood Mage's starting ascendancy node Sanguimancy is free (0 ascendancy points), granting 9 effective allocated ascendancy nodes at 8 ascendancy points (4 full major branches or 3 branches + extra utility).",
+    "formula_expr": "BloodMageAllocatedNodes = 1 (Free Sanguimancy) + 8 Ascendancy Points = 9",
+    "source_ref": "PoB2 TreeData/0_5/tree.lua[Blood Mage / Sanguimancy]",
     "patch_verified": "0.5.5"
   }
 ]

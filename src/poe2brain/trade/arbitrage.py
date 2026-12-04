@@ -303,7 +303,8 @@ class ArbitrageScanner:
                 f"Price and execute high-value flips in Divine or Chaos (1 Div = {div_ex:.1f} Ex = "
                 f"{rates.chaos_per_divine:.2f} Chaos), NOT Exalted stacks: flipping 1 Div <-> "
                 f"{int(round(div_ex))} Ex burns "
-                f"~{estimate_leg_gold('exalted', div_ex, 1.0) + 1000:,} Gold per round-trip, "
+                f"~{estimate_leg_gold('exalted', div_ex, 1.0) + estimate_leg_gold('divine', 1.0, div_ex):,} "  # noqa: E501
+                "Gold per round-trip, "
                 f"whereas 1-to-3 unit Omen/Key/Perfect-Rune trades cost ~2,000–5,000 Gold total."
             ),
             (
