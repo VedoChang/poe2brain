@@ -40,15 +40,21 @@ def poe2_pob_load(
 
 
 @common._mcp_tool
-def poe2_pob_stats(slot: str = "main", lang: BuildLanguage | None = None) -> dict[str, Any]:
+def poe2_pob_stats(
+    slot: str = "main",
+    lang: BuildLanguage | None = None,
+    full: bool = False,
+) -> dict[str, Any]:
     """Extract FullDPS, TotalEHP, Life/ES/Mana, Spirit, resists, Block, Deflection, and Armour."""
 
     def _run() -> dict[str, Any]:
+        from poe2brain.pob.slim import project_pob_stats
+
         svc = common.get_build_service()
         common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
         out = svc.get_stats(slot=slot).model_dump(mode="json")
         out["slot"] = slot
-        return out
+        return project_pob_stats(out, full=full)
 
     return common._safe_tool_call(_run, lang=lang)
 
@@ -61,10 +67,13 @@ def poe2_pob_audit(
     lang: BuildLanguage | None = None,
     open_browser: bool = False,
     skill_group: int | None = None,
+    full: bool = False,
 ) -> dict[str, Any]:
     """Dewatering audit: strip PoB-warrior config inflation vs sustainable Pinnacle stats."""
 
     def _run() -> dict[str, Any]:
+        from poe2brain.pob.slim import project_pob_audit
+
         svc = common.get_build_service()
         if source:
             svc.load_build(source, slot=slot, skill_group=skill_group)
@@ -78,7 +87,7 @@ def poe2_pob_audit(
         )
         if apply_dewater:
             common.save_pob_slot_snapshot(svc, slot)
-        return audit.model_dump(mode="json")
+        return project_pob_audit(audit.model_dump(mode="json"), full=full)
 
     return common._safe_tool_call(_run, lang=lang, open_browser=open_browser or None)
 
@@ -869,6 +878,43 @@ def poe2_pob_tree(
             max_path_dist=max_path_dist,
             top_n=top_n,
             max_evals=max_evals,
+        ),
+        lang=lang,
+    )
+
+
+def execute_pob_ablate(
+    *,
+    slot: str = "main",
+    kind: Literal["all", "node", "gem", "item", "config"] = "all",
+    top_k: int = 12,
+    max_candidates_per_kind: int = 10,
+) -> dict[str, Any]:
+    svc = common.get_build_service()
+    common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
+    return svc.ablate_build(
+        slot=slot,
+        kind=kind,
+        top_k=top_k,
+        max_candidates_per_kind=max_candidates_per_kind,
+    ).model_dump(mode="json")
+
+
+@common._mcp_tool
+def poe2_pob_ablate(
+    slot: str = "main",
+    kind: Literal["all", "node", "gem", "item", "config"] = "all",
+    top_k: int = 12,
+    max_candidates_per_kind: int = 10,
+    lang: BuildLanguage | None = None,
+) -> dict[str, Any]:
+    """Ablate nodes, supports, items, or config flags non-destructively to rank build impact."""
+    return common._safe_tool_call(
+        lambda: execute_pob_ablate(
+            slot=slot,
+            kind=kind,
+            top_k=top_k,
+            max_candidates_per_kind=max_candidates_per_kind,
         ),
         lang=lang,
     )

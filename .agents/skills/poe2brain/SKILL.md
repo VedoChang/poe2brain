@@ -29,10 +29,10 @@ Use `poe2brain` (`poe2 ... --json` CLI or `poe2_*` MCP) as the sole PoE2 source 
 | :--- | :--- | :--- |
 | **Root** | `init`, `lang`, `version`/`status`, `doctor`, `setup-mcp`, `update`, `uninstall`, `translate`, `audit-card`, `web` | Realm/locale, health, update, i18n, auditor |
 | **`wiki`** | `search`, `mechanic`, `gem`, `base`, `unique`, `augment`, `runeforge`, `ascendancy`, `meta`, `regex`, `tablet`, `relic` | SQLite 0.5.5 data, 23 Ascendancies, `<=50c` regex |
-| **`pob`** | `load`, `export`, `stats`, `audit`, `compare`, `hc-audit`, `eval-item`, `weights`, `nodes`, `runes`, `calc-breakdown`, `supports`, `radius-jewels`, `what-if`, `import-local`, `import-character`, `fix-gaps`, `spirit`, `tree`, `slots`, `equip`, `daemon`, `day0-probe` | Headless PoB2 audits, swaps, solvers & tree |
+| **`pob`** | `load`, `export`, `stats`, `audit`, `ablate`, `compare`, `hc-audit`, `eval-item`, `weights`, `nodes`, `runes`, `calc-breakdown`, `supports`, `radius-jewels`, `what-if`, `import-local`, `import-character`, `fix-gaps`, `spirit`, `tree`, `slots`, `equip`, `daemon`, `day0-probe` | Headless PoB2 audits, ablations, solvers & tree |
 | **`econ`** | `price`, `rates`, `scan`, `bosses`, `farming`, `arbitrage` | Live rates, boss EV, Atlas loops, Alva arb |
 | **`trade`** | `parse`, `check`, `triage`, `upgrades`, `plan` | `Ctrl+C` parse, buyout check, triage, ROI |
-| **`craft`** | `odds`, `plan`, `profit`, `next`, `sweetspot` | Bellman MDP plans, next-step, `ilvl`, profit |
+| **`craft`** | `odds`, `plan`, `omens`, `profit`, `next`, `sweetspot` | Bellman MDP (`--auto-target-slot`), omens, `ilvl` |
 | **`ninja`** | `snapshots`, `search`, `character`, `sync` | `poe.ninja` search, timeline & BuildStore |
 | **`filter`** | `presets`, `restyle`, `generate`, `validate`, `heal` | Safe base-only restyle, themes, audio, heal |
 | **`auth`/`sync`/`bootstrap`** | `auth login\|status\|start\|complete\|logout\|exchange`, `sync gamedata`, `bootstrap pob2` | GGG OAuth, SQLite rebuild, PoB2 setup |

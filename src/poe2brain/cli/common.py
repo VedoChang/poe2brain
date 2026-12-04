@@ -29,6 +29,11 @@ JsonOpt = Annotated[
     typer.Option("--json", help="Emit structured JSON output."),
 ]
 
+FullOpt = Annotated[
+    bool,
+    typer.Option("--full", help="Return full verbose payload fields instead of slim defaults."),
+]
+
 BuildLangOpt = Annotated[
     BuildLanguage | None,
     typer.Option("--lang", help="Output language (en, zh, zh-CN, zh-TW; defaults to `poe2 lang`)."),
@@ -42,8 +47,14 @@ def set_open_browser(enabled: bool) -> None:
     _CLI_OPEN_BROWSER = enabled
 
 
-def _emit_json(data: Any) -> None:
-    typer.echo(serialize_json_payload(data))
+def _emit_json(data: Any, *, full: bool = False) -> None:
+    from poe2brain.pob.slim import large_payload_stderr_hint
+
+    serialized = serialize_json_payload(data)
+    typer.echo(serialized)
+    hint = large_payload_stderr_hint(serialized, full=full)
+    if hint:
+        typer.echo(hint, err=True)
 
 
 def _maybe_print_tty_update_notice() -> None:
@@ -74,6 +85,7 @@ def _run_cli(
     lang: BuildLanguage | None = None,
     suppress_update_notice: bool = False,
     include_runtime_notices: bool = True,
+    full_output: bool = False,
 ) -> None:
     global _CLI_OPEN_BROWSER
     eff_lang: BuildLanguage = lang if lang is not None else get_preferred_language()
@@ -123,7 +135,7 @@ def _run_cli(
             )
             if include_runtime_notices and isinstance(out_payload, dict):
                 out_payload = attach_runtime_notices(out_payload)
-            _emit_json(out_payload)
+            _emit_json(out_payload, full=full_output)
         else:
             render_fn(result)
             if not suppress_update_notice and sys.stderr.isatty():
@@ -260,8 +272,10 @@ def _render_build_stats(
             typer.echo("主动技能　" + "、".join(data["active_skills"]))
         if data["keystones"]:
             typer.echo("核心天赋　" + "、".join(data["keystones"]))
-        if data["ascendancy_notables"]:
+        if data.get("ascendancy_notables"):
             typer.echo("升华天赋　" + "、".join(data["ascendancy_notables"]))
+        if data.get("empty_slots_summary"):
+            typer.echo(f"装备槽位　{data['empty_slots_summary']}")
         return
     cls_str = f"{data.get('class_name') or 'Unknown'}/{data.get('ascendancy_name') or 'None'}"
     console.print(
@@ -306,3 +320,5 @@ def _render_build_stats(
         if atk_spd:
             parts.append(f"Speed {atk_spd:.2f}/s")
         console.print(f"  Tempo  : {' | '.join(parts)}")
+    if data.get("empty_slots_summary"):
+        console.print(f"  Slots  : {data['empty_slots_summary']}", markup=False)

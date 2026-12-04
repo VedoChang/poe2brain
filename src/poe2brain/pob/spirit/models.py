@@ -35,6 +35,21 @@ class SpiritSourceRow(Poe2Model):
     mod_type: str = "BASE"
 
 
+class SpiritBreakdownEntry(Poe2Model):
+    label: str
+    group_index: int | None = None
+    slot_name: str | None = None
+    flat_reserved: int = 0
+    percent_reserved: float = 0.0
+    support_flat_reserved: int = 0
+    total_reserved: int = 0
+    item_granted: bool = False
+    no_reservation: bool = False
+    weapon_set: Literal["Set 1", "Set 2", "Both"] = "Both"
+    source_item_name: str | None = None
+    support_adders: list[str] = Field(default_factory=list)
+
+
 class WeaponSetSpiritPool(Poe2Model):
     weapon_set: Literal[1, 2]
     spirit_calculated: bool = False
@@ -42,20 +57,30 @@ class WeaponSetSpiritPool(Poe2Model):
     spirit_reserved: int = 0
     spirit_unreserved: int = 0
     is_overflowing: bool = False
+    ws2_populated: bool = False
+    ws2_tree_configured: bool = False
+    overlap_explained: bool = False
     active_skill_names: list[str] = Field(default_factory=list)
 
 
 class SpiritSkillReservation(Poe2Model):
     skill_name: str
     group_index: int | None = None
+    slot_name: str | None = None
     cost: int = 0
     base_flat: float = 0.0
     base_percent: float = 0.0
+    flat_reserved: int = 0
+    percent_reserved: float = 0.0
+    support_flat_reserved: int = 0
     enabled: bool = True
     weapon_set: Literal["Set 1", "Set 2", "Both"] = "Both"
     active_in_weapon_set: bool = True
     support_adders: list[str] = Field(default_factory=list)
     source_item_name: str | None = None
+    item_granted: bool = False
+    no_reservation: bool = False
+    duplicate_of_item_grant: bool = False
     is_equipped: bool = True
     is_locked_include: bool = False
     value_score: float = 0.0
@@ -77,8 +102,13 @@ class SpiritOptimizationReport(Poe2Model):
     active_weapon_set: Literal[1, 2] = 1
     extra_spirit: int = 0
     capacity: int = 0
+    ws2_populated: bool = False
+    ws2_tree_configured: bool = False
+    spirit_overloaded: bool = False
     weapon_set_pools: list[WeaponSetSpiritPool] = Field(default_factory=list)
     spirit_sources: list[SpiritSourceRow] = Field(default_factory=list)
+    spirit_breakdown: list[SpiritBreakdownEntry] = Field(default_factory=list)
+    duplicate_granted_skills: list[str] = Field(default_factory=list)
     current_reservations: list[SpiritSkillReservation] = Field(default_factory=list)
     selected_skills: list[SpiritSkillReservation] = Field(default_factory=list)
     dropped_skills: list[SpiritSkillReservation] = Field(default_factory=list)

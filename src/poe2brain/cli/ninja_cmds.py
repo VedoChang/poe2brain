@@ -9,6 +9,7 @@ from rich.table import Table
 
 from poe2brain.cli.common import (
     BuildLangOpt,
+    FullOpt,
     JsonOpt,
     _render_audited_spirit,
     _render_build_stats,
@@ -271,6 +272,7 @@ def ninja_character_cmd(
     refresh: Annotated[
         bool, typer.Option("--refresh", help="Bypass 30-minute character PoB cache.")
     ] = False,
+    full: FullOpt = False,
     json_output: JsonOpt = False,
     lang: BuildLangOpt = None,
 ) -> None:
@@ -287,6 +289,7 @@ def ninja_character_cmd(
             slot=slot,
             audit=audit,
             force_refresh=refresh,
+            full=full or not json_output,
         )
 
     def _render(data: dict[str, Any]) -> None:
@@ -359,4 +362,4 @@ def ninja_character_cmd(
                 f"EHP inflation +{aud['ehp_inflation_pct']:.1f}%"
             )
 
-    _run_cli(json_output, _compute, _render, lang=lang)
+    _run_cli(json_output, _compute, _render, lang=lang, full_output=full)

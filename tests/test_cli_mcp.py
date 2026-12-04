@@ -154,9 +154,11 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
         ["pob", "fix-gaps", "--help"],
         ["pob", "spirit", "--help"],
         ["pob", "tree", "--help"],
+        ["pob", "ablate", "--help"],
         ["pob", "daemon", "--help"],
         ["craft", "next", "--help"],
         ["craft", "sweetspot", "--help"],
+        ["craft", "omens", "--help"],
         ["trade", "triage", "--help"],
         ["trade", "plan", "--help"],
         ["ninja", "snapshots", "--help"],
@@ -1493,7 +1495,7 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
             await session.initialize()
             tools_resp = await session.list_tools()
             names = {t.name for t in tools_resp.tools}
-            assert len(names) == 55
+            assert len(names) == 57
             assert {
                 "poe2_status",
                 "poe2_farming_strategy",
@@ -1511,8 +1513,10 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
                 "poe2_pob_fix_gaps",
                 "poe2_pob_spirit",
                 "poe2_pob_tree",
+                "poe2_pob_ablate",
                 "poe2_craft_next",
                 "poe2_craft_sweetspot",
+                "poe2_craft_omens",
                 "poe2_triage_dump",
                 "poe2_plan_upgrades",
                 "poe2_scan_craft_profit",

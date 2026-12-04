@@ -234,9 +234,9 @@ def execute_craft_odds(
 
 def execute_craft_plan(
     *,
-    base: str,
+    base: str | None = None,
     ilvl: int = 82,
-    target: list[str] | str,
+    target: list[str] | str | None = None,
     buy_exalted: float | None = None,
     sims: int = 3000,
     base_cost_exalted: float = 0.0,
@@ -244,11 +244,56 @@ def execute_craft_plan(
     trade_url: str | None = None,
     league: str = DEFAULT_LEAGUE,
     offline_prices: bool = False,
+    auto_target_slot: str | None = None,
+    pob_slot: str = "main",
+    max_targets: int = 2,
 ) -> dict[str, Any]:
     planner = common.get_crafting_planner()
+    prices, price_source = common.resolve_live_crafting_prices(league, offline_only=offline_prices)
+
+    if auto_target_slot:
+        from poe2brain.crafting.auto_target import derive_auto_craft_targets
+
+        svc = common.get_build_service()
+        common.ensure_pob_slot_loaded(svc, slot=pob_slot, require_existing=True)
+        auto_rep = derive_auto_craft_targets(
+            svc,
+            auto_target_slot,
+            pob_slot=pob_slot,
+            base_name=base,
+            ilvl=ilvl,
+            max_targets=max_targets,
+            league=league,
+            offline_prices=offline_prices,
+            planner=planner,
+            currency_prices_ex=prices,
+            n_sims=sims,
+        )
+        out = auto_rep.plan.model_dump(mode="json")
+        out["price_source"] = price_source
+        out["auto_target"] = {
+            "equip_slot": auto_rep.equip_slot,
+            "inferred_base": auto_rep.inferred_base,
+            "base_slug": auto_rep.base_slug,
+            "derived_targets": list(auto_rep.derived_targets),
+            "derived_target_details": [
+                d.model_dump(mode="json") for d in auto_rep.derived_target_details
+            ],
+            "weight_basis": [w.model_dump(mode="json") for w in auto_rep.weight_basis],
+            "notes": list(auto_rep.notes),
+        }
+        if get_game_realm() == GameRealm.CN:
+            out["league"] = None
+        return out
+
+    if not base:
+        raise ValueError("Provide --base / base (or pass --auto-target-slot / auto_target_slot).")
     targets = common._coerce_str_list(target)
     if not targets:
-        raise ValueError("Provide at least one target modifier via --target / target.")
+        raise ValueError(
+            "Provide at least one target modifier via --target / target "
+            "(or pass --auto-target-slot / auto_target_slot)."
+        )
 
     # Guard against passing a removed lever name as a target accidentally
     for t in targets:
@@ -257,7 +302,6 @@ def execute_craft_plan(
             planner.engine.resolve_lever(t)
 
     starting_state = parse_clipboard_item(item_text) if item_text else None
-    prices, price_source = common.resolve_live_crafting_prices(league, offline_only=offline_prices)
     plan = planner.plan_craft(
         base=base,
         ilvl=ilvl,
@@ -308,8 +352,8 @@ def poe2_craft_odds(
 
 @common._mcp_tool
 def poe2_craft_plan(
-    base: str,
-    target: list[str] | str,
+    base: str | None = None,
+    target: list[str] | str | None = None,
     ilvl: int = 82,
     buy_exalted: float | None = None,
     sims: int = 3000,
@@ -317,8 +361,11 @@ def poe2_craft_plan(
     item_text: str | None = None,
     offline_prices: bool = False,
     league: str = DEFAULT_LEAGUE,
+    auto_target_slot: str | None = None,
+    pob_slot: str = "main",
+    max_targets: int = 2,
 ) -> dict[str, Any]:
-    """Solve optimal PoE2 0.5.5 crafting policy, Monte Carlo p50/p80/p95 cost, and buy-vs-craft."""
+    """Solve optimal PoE2 0.5.5 crafting policy, percentiles, buy-vs-craft, or PoB2 auto-target."""
     return common._safe_tool_call(
         lambda: execute_craft_plan(
             base=base,
@@ -330,6 +377,9 @@ def poe2_craft_plan(
             item_text=item_text,
             offline_prices=offline_prices,
             league=league,
+            auto_target_slot=auto_target_slot,
+            pob_slot=pob_slot,
+            max_targets=max_targets,
         )
     )
 
@@ -479,5 +529,40 @@ def poe2_craft_sweetspot(
             lever=lever,
             min_ilvl=min_ilvl,
             max_ilvl=max_ilvl,
+        )
+    )
+
+
+def execute_craft_omens(
+    *,
+    league: str = DEFAULT_LEAGUE,
+    offline_prices: bool = True,
+    include_legacy: bool = True,
+) -> dict[str, Any]:
+    from poe2brain.crafting.auto_target import list_crafting_omens
+
+    report = list_crafting_omens(
+        league=league,
+        offline_prices=offline_prices,
+        include_legacy=include_legacy,
+    )
+    out = report.model_dump(mode="json")
+    if get_game_realm() == GameRealm.CN:
+        out["league"] = None
+    return out
+
+
+@common._mcp_tool
+def poe2_craft_omens(
+    league: str = DEFAULT_LEAGUE,
+    offline_prices: bool = True,
+    include_legacy: bool = True,
+) -> dict[str, Any]:
+    """List every Patch 0.5.5 crafting Omen with modeled/unmodeled status, reason, and price."""
+    return common._safe_tool_call(
+        lambda: execute_craft_omens(
+            league=league,
+            offline_prices=offline_prices,
+            include_legacy=include_legacy,
         )
     )

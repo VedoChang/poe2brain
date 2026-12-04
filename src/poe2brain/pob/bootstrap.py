@@ -17,25 +17,36 @@ On macOS / Linux:
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
+from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import httpx
 
+from poe2brain import __version__
 from poe2brain.config import (
+    CN_REPO_URL,
     LUAJIT_COMMIT,
     LUAUTF8_VERSION,
     POB2_PINNED_COMMIT,
     POE2_PATCH,
     REPO_ROOT,
+    REPO_URL,
     USER_AGENT,
+    GameRealm,
     Pob2RuntimePaths,
     get_game_realm,
     get_pob2_paths,
@@ -47,6 +58,12 @@ from poe2brain.setup_tools import CN_GITHUB_MIRRORS
 POB2_UPSTREAM_REPO = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2"
 POB2_UPSTREAM_GIT = f"{POB2_UPSTREAM_REPO}.git"
 BOOTSTRAP_SCRIPT_PATH: Path = REPO_ROOT / "scripts" / "bootstrap_pob2.sh"
+POB2_ENGINE_BUNDLE_ASSET = "pob2-engine.zip"
+POB2_ENGINE_SHA256_ASSET = "pob2-engine.sha256"
+
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({429, 503})
+_DEFAULT_MAX_RETRY_AFTER: float = 10.0
 
 
 def expected_pob2_ref() -> str:
@@ -84,7 +101,7 @@ def _expected_tree_folder(patch: str = POE2_PATCH) -> str:
     return "0_5"
 
 
-_OWN_GH_RELEASE_RE = "https://github.com/lifan-builds/poe2brain/releases/download/"
+_OWN_GH_RELEASE_RE = f"{REPO_URL}/releases/download/"
 
 
 def _gitcode_release_asset_url(raw_url: str) -> str | None:
@@ -95,7 +112,146 @@ def _gitcode_release_asset_url(raw_url: str) -> str | None:
     if len(parts) != 2 or not parts[0] or not parts[1]:
         return None
     tag, asset = parts
-    return f"https://gitcode.com/lifan-builds/poe2brain/releases/download/{tag}/{asset}"
+    return f"{CN_REPO_URL}/releases/download/{tag}/{asset}"
+
+
+def _pob2_engine_bundle_urls(
+    version: str = __version__,
+    *,
+    cn: bool | None = None,
+    mirror: str | None = None,
+    asset: str = POB2_ENGINE_BUNDLE_ASSET,
+) -> list[str]:
+    """Return ordered pre-bundled `pob2-engine.zip` release URLs.
+
+    When `cn=True` (or `GameRealm.CN` is active), puts GitCode Release first so
+    Mainland China users make zero GitHub requests when GitCode succeeds.
+    When `cn=False`, tries GitHub Release first, then GitCode Release, before
+    GitHub proxy mirrors.
+    """
+    eff_cn = (get_game_realm() == GameRealm.CN) if cn is None else bool(cn)
+    clean_ver = version.strip().lstrip("v") or __version__
+    tag = f"v{clean_ver}"
+    gh_url = f"{REPO_URL}/releases/download/{tag}/{asset}"
+    return _candidate_github_urls(gh_url, cn=eff_cn, mirror=mirror)
+
+
+def _sibling_sha256_url(url: str) -> str:
+    base, sep, query = url.partition("?")
+    if base.endswith(".zip"):
+        return f"{base[:-4]}.sha256{sep}{query}"
+    return f"{base}.sha256{sep}{query}"
+
+
+def _parse_sha256_text(text: str, *, expected_filename: str | None = None) -> str | None:
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        digest = parts[0]
+        if not _SHA256_HEX_RE.fullmatch(digest):
+            continue
+        if len(parts) == 2 and expected_filename:
+            recorded = parts[1].lstrip("*").strip()
+            if Path(recorded).name != Path(expected_filename).name:
+                continue
+        return digest.lower()
+    return None
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(131072)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _header_get(headers: object, name: str) -> str | None:
+    if headers is None:
+        return None
+    if hasattr(headers, "get"):
+        val = headers.get(name)
+        if val is not None:
+            return str(val)
+        low_target = name.lower()
+        if hasattr(headers, "items"):
+            for k, v in headers.items():
+                if str(k).lower() == low_target:
+                    return str(v)
+    return None
+
+
+def _parse_retry_after(
+    header_value: str | None,
+    *,
+    default: float,
+    cap: float = _DEFAULT_MAX_RETRY_AFTER,
+) -> float:
+    if header_value is None or not header_value.strip():
+        return max(0.0, min(default, cap))
+    raw = header_value.strip()
+    try:
+        secs = float(raw)
+        if math.isfinite(secs):
+            return max(0.0, min(secs, cap))
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        delta = (dt - datetime.now(UTC)).total_seconds()
+        return max(0.0, min(delta, cap))
+    except (TypeError, ValueError, OverflowError):
+        return max(0.0, min(default, cap))
+
+
+def _fetch_sibling_sha256(
+    client: httpx.Client,
+    zip_url: str,
+    *,
+    sleep_fn: Callable[[float], None],
+    max_retries_per_url: int,
+    max_retry_after: float,
+) -> str | None:
+    sha_url = _sibling_sha256_url(zip_url)
+    expected_name = Path(zip_url.partition("?")[0]).name or POB2_ENGINE_BUNDLE_ASSET
+    for attempt in range(max_retries_per_url + 1):
+        try:
+            with client.stream("GET", sha_url) as resp:
+                status = getattr(resp, "status_code", 200)
+                headers = getattr(resp, "headers", None)
+                if status in _RETRYABLE_HTTP_STATUSES:
+                    if attempt < max_retries_per_url:
+                        delay = _parse_retry_after(
+                            _header_get(headers, "retry-after"),
+                            default=min(1.0 * (2**attempt), max_retry_after),
+                            cap=max_retry_after,
+                        )
+                        sleep_fn(delay)
+                        continue
+                    return None
+                if status != 200:
+                    return None
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in resp.iter_bytes(chunk_size=4096):
+                    if not chunk:
+                        continue
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total >= 8192:
+                        break
+                text = b"".join(chunks)[:8192].decode("utf-8", errors="ignore")
+                return _parse_sha256_text(text, expected_filename=expected_name)
+        except Exception:
+            return None
+    return None
 
 
 def _candidate_github_urls(
@@ -140,35 +296,147 @@ def _download_with_mirror_fallback(
     cn: bool = False,
     mirror: str | None = None,
     timeout: float = 180.0,
+    expected_sha256: str | None = None,
+    verify_sibling_sha256: bool = False,
+    candidate_urls: list[str] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    max_retries_per_url: int = 2,
+    max_retry_after: float = _DEFAULT_MAX_RETRY_AFTER,
+    transport: httpx.BaseTransport | None = None,
 ) -> str:
-    """Download a GitHub archive with automatic mirror fallback on network errors."""
-    candidates = _candidate_github_urls(raw_url, cn=cn, mirror=mirror)
+    """Download an archive with mirror fallback, Range resume, 429/503 backoff, and SHA-256."""
+    candidates = (
+        list(dict.fromkeys(candidate_urls))
+        if candidate_urls is not None
+        else _candidate_github_urls(raw_url, cn=cn, mirror=mirror)
+    )
+    pinned_sha = expected_sha256.strip().lower() if expected_sha256 else None
     errors: list[str] = []
-    # Fail fast on blocked/blackholed hosts (e.g. github.com in mainland CN) so
-    # mirror fallback kicks in quickly instead of hanging an AI shell for 180s.
+    # Fail fast on blocked/blackholed hosts (e.g. github.com in mainland CN) while
+    # allowing slow continuous streams via per-chunk idle read timeout.
     http_timeout = httpx.Timeout(
         connect=min(12.0, timeout),
-        read=min(30.0, timeout),
+        read=min(25.0, timeout),
         write=min(15.0, timeout),
         pool=min(15.0, timeout),
     )
-    with httpx.Client(
-        headers={"User-Agent": USER_AGENT},
-        follow_redirects=True,
-        timeout=http_timeout,
-    ) as client:
-        for url in candidates:
-            try:
-                with client.stream("GET", url) as resp:
-                    resp.raise_for_status()
-                    with dest_path.open("wb") as fh:
-                        for chunk in resp.iter_bytes(chunk_size=131072):
-                            fh.write(chunk)
-                return url
-            except Exception as exc:
-                errors.append(f"{url} -> {exc}")
-                if dest_path.exists():
-                    dest_path.unlink(missing_ok=True)
+    client_kwargs: dict[str, object] = {
+        "headers": {"User-Agent": USER_AGENT},
+        "follow_redirects": True,
+        "timeout": http_timeout,
+    }
+    if transport is not None:
+        client_kwargs["transport"] = transport
+
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    staging_path = dest_path.with_name(f".{dest_path.name}.staging")
+
+    with httpx.Client(**client_kwargs) as client:  # type: ignore[arg-type]
+        for url_idx, url in enumerate(candidates):
+            if url_idx > 0:
+                staging_path.unlink(missing_ok=True)
+
+            url_expected_sha = pinned_sha
+            if url_expected_sha is None and verify_sibling_sha256:
+                url_expected_sha = _fetch_sibling_sha256(
+                    client,
+                    url,
+                    sleep_fn=sleep_fn,
+                    max_retries_per_url=max_retries_per_url,
+                    max_retry_after=max_retry_after,
+                )
+
+            retried_fresh_after_resume_mismatch = False
+            attempt = 0
+            while attempt <= max_retries_per_url:
+                resume_offset = staging_path.stat().st_size if staging_path.is_file() else 0
+                try:
+                    stream_cm = (
+                        client.stream("GET", url, headers={"Range": f"bytes={resume_offset}-"})
+                        if resume_offset > 0
+                        else client.stream("GET", url)
+                    )
+                    with stream_cm as resp:
+                        status = getattr(resp, "status_code", 200)
+                        headers = getattr(resp, "headers", None)
+
+                        if status in _RETRYABLE_HTTP_STATUSES:
+                            if attempt < max_retries_per_url:
+                                delay = _parse_retry_after(
+                                    _header_get(headers, "retry-after"),
+                                    default=min(1.0 * (2**attempt), max_retry_after),
+                                    cap=max_retry_after,
+                                )
+                                sleep_fn(delay)
+                                attempt += 1
+                                continue
+                            errors.append(f"{url} -> HTTP {status}")
+                            staging_path.unlink(missing_ok=True)
+                            break
+
+                        if status == 416 and resume_offset > 0:
+                            staging_path.unlink(missing_ok=True)
+                            attempt += 1
+                            continue
+
+                        resp.raise_for_status()
+
+                        write_mode = "wb"
+                        used_resume = False
+                        if resume_offset > 0 and status == 206:
+                            content_range = _header_get(headers, "content-range")
+                            if content_range and not content_range.lower().startswith(
+                                f"bytes {resume_offset}-"
+                            ):
+                                staging_path.unlink(missing_ok=True)
+                                if attempt < max_retries_per_url:
+                                    attempt += 1
+                                    continue
+                                errors.append(
+                                    f"{url} -> unexpected Content-Range {content_range!r}"
+                                )
+                                break
+                            write_mode = "ab"
+                            used_resume = True
+
+                        with staging_path.open(write_mode) as fh:
+                            for chunk in resp.iter_bytes(chunk_size=131072):
+                                if chunk:
+                                    fh.write(chunk)
+
+                    if url_expected_sha is not None:
+                        actual_sha = _sha256_file(staging_path)
+                        if actual_sha != url_expected_sha:
+                            staging_path.unlink(missing_ok=True)
+                            if used_resume and not retried_fresh_after_resume_mismatch:
+                                retried_fresh_after_resume_mismatch = True
+                                continue
+                            errors.append(
+                                f"{url} -> SHA-256 mismatch "
+                                f"(expected {url_expected_sha}, got {actual_sha})"
+                            )
+                            break
+
+                    os.replace(staging_path, dest_path)
+                    return url
+                except httpx.TransportError as exc:
+                    has_partial = staging_path.is_file() and staging_path.stat().st_size > 0
+                    # Fail fast on connect errors to blocked hosts; retry mid-stream drops
+                    # so slow weak-network transfers can resume via HTTP Range.
+                    if has_partial and attempt < max_retries_per_url:
+                        delay = min(1.0 * (2**attempt), max_retry_after)
+                        sleep_fn(delay)
+                        attempt += 1
+                        continue
+                    errors.append(f"{url} -> {exc}")
+                    staging_path.unlink(missing_ok=True)
+                    break
+                except Exception as exc:
+                    errors.append(f"{url} -> {exc}")
+                    staging_path.unlink(missing_ok=True)
+                    break
+
+    staging_path.unlink(missing_ok=True)
     joined = "; ".join(errors)
     raise RuntimeError(
         f"Failed to download {raw_url} from all sources ({joined}). "
@@ -331,35 +599,135 @@ def _swap_dir_atomically(staged_dir: Path, dest_dir: Path) -> None:
         shutil.rmtree(backup_holder, ignore_errors=True)
 
 
+def _ref_matches_pinned(ref: str) -> bool:
+    clean = ref.strip().lower()
+    pinned = POB2_PINNED_COMMIT.lower()
+    return bool(clean) and (pinned.startswith(clean) or clean.startswith(pinned))
+
+
+def _safe_extract_zip(zip_path: Path, extract_root: Path) -> None:
+    extract_root.mkdir(parents=True, exist_ok=True)
+    root_resolved = extract_root.resolve()
+    with zipfile.ZipFile(zip_path) as zf:
+        for member in zf.infolist():
+            target = (extract_root / member.filename).resolve()
+            if target != root_resolved and root_resolved not in target.parents:
+                raise RuntimeError(f"Unsafe zip member path: {member.filename!r}")
+        zf.extractall(extract_root)
+
+
+def _extract_and_validate_pob2_zip(
+    zip_path: Path,
+    extract_root: Path,
+    used_url: str,
+    *,
+    expected_ref: str | None = None,
+) -> Path:
+    _safe_extract_zip(zip_path, extract_root)
+    top_dirs = [p for p in extract_root.iterdir() if p.is_dir()]
+    if not top_dirs:
+        raise RuntimeError(
+            f"Downloaded PoB2 archive from {used_url} contained no root directory"
+        )
+    src_root = top_dirs[0]
+    if not (src_root / "src" / "HeadlessWrapper.lua").is_file():
+        raise RuntimeError(
+            f"Downloaded PoB2 archive from {used_url} is missing src/HeadlessWrapper.lua"
+        )
+    manifest_path = src_root / "poe2brain_engine_manifest.json"
+    if manifest_path.is_file() and expected_ref:
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(
+                f"Invalid poe2brain_engine_manifest.json in {used_url}: {exc}"
+            ) from exc
+        bundled_commit = str(manifest.get("pob2_commit") or "").strip().lower()
+        exp_low = expected_ref.strip().lower()
+        if bundled_commit and not (
+            bundled_commit.startswith(exp_low) or exp_low.startswith(bundled_commit)
+        ):
+            raise RuntimeError(
+                f"Pre-bundled PoB2 archive from {used_url} is pinned to "
+                f"{bundled_commit[:10]}, expected {exp_low[:10]}"
+            )
+    return src_root
+
+
 def _download_pob2_archive(
     dest_repo_dir: Path,
     ref: str,
     *,
-    cn: bool = False,
+    cn: bool | None = None,
     mirror: str | None = None,
+    transport: httpx.BaseTransport | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
 ) -> str:
-    url = f"{POB2_UPSTREAM_REPO}/archive/{ref}.zip"
+    eff_cn = (get_game_realm() == GameRealm.CN) if cn is None else bool(cn)
+    extra_dl_kwargs: dict[str, object] = {}
+    if transport is not None:
+        extra_dl_kwargs["transport"] = transport
+    if sleep_fn is not None:
+        extra_dl_kwargs["sleep_fn"] = sleep_fn
+
     dest_repo_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix=f".{dest_repo_dir.name}.stage.",
         dir=dest_repo_dir.parent,
     ) as td:
-        zip_path = Path(td) / "pob2.zip"
-        used_url = _download_with_mirror_fallback(
-            url, zip_path, cn=cn, mirror=mirror, timeout=180.0
-        )
+        td_path = Path(td)
+        bundle_error: Exception | None = None
 
-        extract_root = Path(td) / "extracted"
-        with zipfile.ZipFile(zip_path) as zf:
-            zf.extractall(extract_root)
+        # Prefer pre-bundled stripped pob2-engine.zip (GitCode first in CN = 0 GitHub requests)
+        # when fetching the pinned commit; fall back to upstream GitHub archive on any failure.
+        if _ref_matches_pinned(ref):
+            bundle_urls = _pob2_engine_bundle_urls(__version__, cn=eff_cn, mirror=mirror)
+            bundle_zip = td_path / POB2_ENGINE_BUNDLE_ASSET
+            bundle_extract = td_path / "extracted_bundle"
+            try:
+                used_url = _download_with_mirror_fallback(
+                    bundle_urls[0],
+                    bundle_zip,
+                    cn=eff_cn,
+                    mirror=mirror,
+                    timeout=180.0,
+                    verify_sibling_sha256=True,
+                    candidate_urls=bundle_urls,
+                    **extra_dl_kwargs,  # type: ignore[arg-type]
+                )
+                src_root = _extract_and_validate_pob2_zip(
+                    bundle_zip,
+                    bundle_extract,
+                    used_url,
+                    expected_ref=ref,
+                )
+                _swap_dir_atomically(src_root, dest_repo_dir)
+                return used_url
+            except Exception as exc:
+                bundle_error = exc
+                shutil.rmtree(bundle_extract, ignore_errors=True)
+                bundle_zip.unlink(missing_ok=True)
 
-        top_dirs = [p for p in extract_root.iterdir() if p.is_dir()]
-        if not top_dirs:
-            raise RuntimeError(
-                f"Downloaded PoB2 archive from {used_url} contained no root directory"
+        url = f"{POB2_UPSTREAM_REPO}/archive/{ref}.zip"
+        zip_path = td_path / "pob2.zip"
+        try:
+            used_url = _download_with_mirror_fallback(
+                url,
+                zip_path,
+                cn=eff_cn,
+                mirror=mirror,
+                timeout=180.0,
+                **extra_dl_kwargs,  # type: ignore[arg-type]
             )
-        src_root = top_dirs[0]
+        except Exception as exc:
+            if bundle_error is not None and str(bundle_error) != str(exc):
+                raise RuntimeError(
+                    f"{exc} (pre-bundled engine fallback error: {bundle_error})"
+                ) from exc
+            raise
 
+        extract_root = td_path / "extracted"
+        src_root = _extract_and_validate_pob2_zip(zip_path, extract_root, used_url)
         _swap_dir_atomically(src_root, dest_repo_dir)
     return used_url
 
@@ -581,7 +949,7 @@ def bootstrap_pob2_runtime(
     """Provision the headless PathOfBuilding-PoE2 runtime on Windows, macOS, or Linux."""
     if pob2_app_dir is not None:
         set_saved_pob2_app_dir(pob2_app_dir)
-    eff_cn = (get_game_realm() == "cn") if cn is None else bool(cn)
+    eff_cn = (get_game_realm() == GameRealm.CN) if cn is None else bool(cn)
     paths = get_pob2_paths(pob2_dir)
     commit_match = is_pob2_commit_current(paths)
     if not force and paths.is_ready and commit_match is not False:

@@ -277,6 +277,15 @@ _CURATED_SPIRIT_PROFILES: dict[str, tuple[SpiritRole, float, float, float, float
         "life",
         "15 Spirit support adder granting +30% Life Recovery from Flasks",
     ),
+    "herbalism ii": (
+        "sustain",
+        0.0,
+        22.0,
+        28.0,
+        0.0,
+        "life",
+        "30 Spirit support adder granting +50% Life Recovery from Flasks",
+    ),
     "vitality i": (
         "sustain",
         0.0,
@@ -561,11 +570,25 @@ def _score_spirit_skill(
     include_in_full_dps: bool = False,
     source_item_name: str | None = None,
     measured: MeasuredSpiritImpact | None = None,
+    item_granted: bool = False,
+    no_reservation: bool = False,
+    duplicate_of_item_grant: bool = False,
+    support_flat_reserved: int = 0,
+    percent_reserved: float = 0.0,
 ) -> tuple[float, SpiritRole, str]:
     """Compute objective-aware value score for a Spirit reservation skill or support adder."""
     low = skill_name.strip().lower()
     st_set = {s.lower() for s in skill_types}
     profile = _CURATED_SPIRIT_PROFILES.get(low)
+
+    if duplicate_of_item_grant:
+        dup_role: SpiritRole = profile[0] if profile is not None else "utility"
+        return (
+            0.5,
+            dup_role,
+            f"Duplicate manual copy of item-granted {skill_name} — disable manual group "
+            "or move supports onto the item-granted copy to reclaim Spirit",
+        )
 
     if measured is not None and measured.is_modeled:
         dps_v = min(120.0, max(0.0, measured.dps_pct) * 2.5)
@@ -651,6 +674,13 @@ def _score_spirit_skill(
         elif hint == "chaos":
             arch_mult = 1.30 if archetype["chaos"] else 0.50
 
+        if percent_reserved > 0.0 and support_flat_reserved > 0:
+            rationale = (
+                f"{rationale} ({percent_reserved:g}% base + {support_flat_reserved} support Spirit)"
+            )
+        elif (item_granted or no_reservation) and cost == 0:
+            rationale = f"{rationale} (item-granted, 0 base Spirit)"
+
     if objective == "dps":
         raw_score = dps_v * 1.80 + ehp_v * 0.55 + sust_v * 0.80 + util_v * 0.75
     elif objective == "ehp":
@@ -668,7 +698,7 @@ def _score_spirit_skill(
             role = "core"
         if linked_supports > 0:
             score += min(18.0, linked_supports * 4.5)
-        if source_item_name and cost == 0:
+        if (source_item_name or item_granted or no_reservation) and cost == 0:
             score += 10.0
 
     return round(max(0.1, score), 2), role, rationale

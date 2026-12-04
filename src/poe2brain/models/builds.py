@@ -222,6 +222,7 @@ class BuildStats(Poe2Model):
     ascendancy_notables: list[str] = Field(default_factory=list)
     unresolved_equipment_slots: list[str] = Field(default_factory=list)
     import_warnings: list[str] = Field(default_factory=list)
+    empty_slots_summary: str | None = None
 
 
 class StrippedPobFlag(Poe2Model):

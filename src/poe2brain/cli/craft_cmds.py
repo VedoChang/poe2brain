@@ -13,6 +13,7 @@ from poe2brain.config import DEFAULT_LEAGUE
 from poe2brain.mcp_server import (
     execute_craft_next,
     execute_craft_odds,
+    execute_craft_omens,
     execute_craft_plan,
     execute_craft_sweetspot,
     execute_scan_craft_profit,
@@ -124,11 +125,30 @@ def craft_odds_cmd(
 
 @craft_app.command("plan")
 def craft_plan_cmd(
-    base: Annotated[str, typer.Option("--base", help="PoE2 base item name or class slug.")],
+    base: Annotated[
+        str | None,
+        typer.Option(
+            "--base",
+            help="PoE2 base item name or class slug (optional w/ --auto-target-slot).",
+        ),
+    ] = None,
     target: Annotated[
-        list[str],
+        list[str] | None,
         typer.Option("--target", help="Target modifier text, family, or 'T1 ...' (repeatable)."),
-    ],
+    ] = None,
+    auto_target_slot: Annotated[
+        str | None,
+        typer.Option(
+            "--auto-target-slot",
+            help="Derive crafting targets & base automatically from loaded PoB2 slot stat weights.",
+        ),
+    ] = None,
+    pob_slot: Annotated[
+        str, typer.Option("--pob-slot", help="Loaded PoB2 build slot for --auto-target-slot.")
+    ] = "main",
+    max_targets: Annotated[
+        int, typer.Option("--max-targets", help="Max auto-derived targets (1..3).")
+    ] = 2,
     ilvl: Annotated[int, typer.Option("--ilvl", help="Item level.")] = 82,
     buy_exalted: Annotated[
         float | None,
@@ -175,6 +195,9 @@ def craft_plan_cmd(
             item_text=raw_item,
             league=league,
             offline_prices=offline_prices,
+            auto_target_slot=auto_target_slot,
+            pob_slot=pob_slot,
+            max_targets=max_targets,
         )
 
     def _render(data: dict[str, Any]) -> None:
@@ -409,5 +432,52 @@ def craft_sweetspot_cmd(
                 f"  Avoids ilvl {trap['unlock_ilvl']}+ dilution: {trap['family_id']} "
                 f"(w={trap['avoided_weight']})"
             )
+
+    _run_cli(json_output, _compute, _render)
+
+
+@craft_app.command("omens")
+def craft_omens_cmd(
+    league: Annotated[
+        str, typer.Option("--league", help="PoE2 league for live currency quotes.")
+    ] = DEFAULT_LEAGUE,
+    offline_prices: Annotated[
+        bool,
+        typer.Option(
+            "--offline-prices/--live-prices",
+            help="Use offline Patch 0.5.5 reference prices (default) or fetch live quotes.",
+        ),
+    ] = True,
+    include_legacy: Annotated[
+        bool,
+        typer.Option("--include-legacy/--active-only", help="Include legacy/removed omens."),
+    ] = True,
+    json_output: JsonOpt = False,
+) -> None:
+    """List every Patch 0.5.5 crafting Omen with modeled/unmodeled status, reason, and price."""
+
+    def _compute() -> dict[str, Any]:
+        return execute_craft_omens(
+            league=league,
+            offline_prices=offline_prices,
+            include_legacy=include_legacy,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        console.print(
+            f"[bold cyan]PoE2 {data['patch']} Crafting Omens[/bold cyan] "
+            f"({data['modeled_count']} modeled / {data['unmodeled_count']} unmodeled, "
+            f"{data['price_source']})"
+        )
+        table = Table()
+        table.add_column("Omen", style="bold")
+        table.add_column("Modeled")
+        table.add_column("Price (Ex)", justify="right")
+        table.add_column("Reason / Operators")
+        for row in data.get("omens") or []:
+            px = f"{row['price_exalted']:,.2f}" if row.get("price_exalted") is not None else "-"
+            status = "[green]yes[/green]" if row["modeled"] else "[dim]no[/dim]"
+            table.add_row(row["name"], status, px, str(row.get("reason") or ""))
+        console.print(table)
 
     _run_cli(json_output, _compute, _render)

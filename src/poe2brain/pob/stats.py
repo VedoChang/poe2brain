@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from poe2brain.models.builds import BuildStats
+from poe2brain.pob.slim import _has_passive_name, compute_empty_slots_summary
 
 
 def _active_skill_names(
@@ -66,6 +67,7 @@ def _to_build_stats(
     skills: Mapping[str, Any] | None = None,
     tree: Mapping[str, Any] | None = None,
     config: Mapping[str, Any] | None = None,
+    items: Sequence[Any] | Mapping[str, Any] | None = None,
 ) -> BuildStats:
     calc_skill_group = stats_dict.get(
         "CalculatedSkillGroup", stats_dict.get("calculated_skill_group")
@@ -261,6 +263,38 @@ def _to_build_stats(
                 "run poe2_pob_audit / audit_build for sustainable Pinnacle Boss numbers."
             )
 
+    resolved_items: Sequence[Any] | Mapping[str, Any] | None = items
+    if resolved_items is None:
+        if "equipped_items" in stats_dict:
+            resolved_items = stats_dict["equipped_items"]
+        elif "items" in stats_dict:
+            resolved_items = stats_dict["items"]
+
+    asc_name = (
+        character.get("ascendancyName") or character.get("ascendancy_name")
+        if isinstance(character, Mapping)
+        else stats_dict.get("ascendancy_name")
+    )
+    empty_slots_summary: str | None = None
+    if resolved_items is not None:
+        passive_pool: list[Any] = [*keystones, *notables, *ascendancy_notables]
+        for pkey in ("keystones", "notables", "ascendancy_notables"):
+            extra = stats_dict.get(pkey)
+            if isinstance(extra, Sequence) and not isinstance(extra, (str, bytes)):
+                passive_pool.extend(extra)
+        has_giants_blood = _has_passive_name(passive_pool, "giants blood")
+        is_ritualist = (
+            str(asc_name or "").strip().lower() == "ritualist"
+            or _has_passive_name(passive_pool, "unfurled finger")
+        )
+        empty_slots_summary = compute_empty_slots_summary(
+            resolved_items,
+            has_giants_blood=has_giants_blood,
+            is_ritualist=is_ritualist,
+        ).summary
+    elif isinstance(stats_dict.get("empty_slots_summary"), str):
+        empty_slots_summary = stats_dict["empty_slots_summary"]
+
     payload: dict[str, Any] = {
         **dict(stats_dict),
         "chaos_immune": chaos_immune,
@@ -317,6 +351,7 @@ def _to_build_stats(
         "ascendancy_notables": ascendancy_notables,
         "unresolved_equipment_slots": unresolved_eq,
         "import_warnings": import_warnings,
+        "empty_slots_summary": empty_slots_summary,
     }
     return BuildStats.model_validate(payload)
 

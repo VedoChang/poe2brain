@@ -53,17 +53,98 @@ return function(ctx)
 		"EffectiveLootRarityMod",
 	}
 
+	local function computeWeaponSet2Flags(build)
+		if type(build) ~= "table" then
+			return false, false
+		end
+		local hasSwapWeapon = false
+		local itemsTab = build.itemsTab
+		if type(itemsTab) == "table" and type(itemsTab.slots) == "table" then
+			local swap1 = itemsTab.slots["Weapon 1 Swap"]
+			local swap2 = itemsTab.slots["Weapon 2 Swap"]
+			if (swap1 and (swap1.selItemId or 0) ~= 0) or (swap2 and (swap2.selItemId or 0) ~= 0) then
+				hasSwapWeapon = true
+			end
+		end
+
+		local hasWs2ExclusiveSkill = false
+		local skillsTab = build.skillsTab
+		if type(skillsTab) == "table" and type(skillsTab.socketGroupList) == "table" then
+			for _, grp in ipairs(skillsTab.socketGroupList) do
+				if type(grp) == "table" and grp.enabled ~= false then
+					local isWs2Only = false
+					if type(skillsTab.GetSocketGroupWeaponSetLabel) == "function" then
+						local okLbl, wsLbl = pcall(skillsTab.GetSocketGroupWeaponSetLabel, skillsTab, grp)
+						if okLbl and wsLbl == "Set 2" then
+							isWs2Only = true
+						end
+					end
+					if not isWs2Only and grp.set1 == false and grp.set2 ~= false then
+						isWs2Only = true
+					end
+					if not isWs2Only and (grp.slot == "Weapon 1 Swap" or grp.slot == "Weapon 2 Swap") then
+						isWs2Only = true
+					end
+					if isWs2Only then
+						local hasActive = false
+						if type(grp.displaySkillList) == "table" and #grp.displaySkillList > 0 then
+							hasActive = true
+						else
+							for _, g in ipairs(grp.gemList or {}) do
+								if type(g) == "table" and g.enabled ~= false then
+									local gd = g.gemData
+									local gr = (gd and gd.grantedEffect) or g.grantedEffect
+									if not (gr and gr.support) then
+										hasActive = true
+										break
+									end
+								end
+							end
+						end
+						if hasActive then
+							hasWs2ExclusiveSkill = true
+							break
+						end
+					end
+				end
+			end
+		end
+
+		local hasWs2TreeOverrides = false
+		local spec = build.spec
+		if type(spec) == "table" then
+			if type(spec.CountAllocNodes) == "function" then
+				local okCnt, _, _, _, _, _, c2 = pcall(function() return spec:CountAllocNodes() end)
+				if okCnt and (tonumber(c2) or 0) > 0 then
+					hasWs2TreeOverrides = true
+				end
+			end
+			if not hasWs2TreeOverrides and type(spec.allocNodes) == "table" then
+				for _, node in pairs(spec.allocNodes) do
+					if type(node) == "table" and node.allocMode == 2 then
+						hasWs2TreeOverrides = true
+						break
+					end
+				end
+			end
+		end
+
+		local ws2Populated = hasSwapWeapon or hasWs2ExclusiveSkill
+		local ws2TreeConfigured = (not ws2Populated) and hasWs2TreeOverrides
+		return ws2Populated, ws2TreeConfigured
+	end
+
 	local function extractStatsTable(out, extraFields, env)
 		local build = ctx.build
 		if not out then
-			env = build.calcsTab.mainEnv
-			out = env.player.output
+			env = build and build.calcsTab and build.calcsTab.mainEnv
+			out = (env and env.player and env.player.output) or {}
 		end
 		local res = {}
 		if env then
 			res.CalculatedSkillGroup = env.mainSocketGroup
 			res.CalculatedWeaponSet = env.weaponSet
-			if env.player.mainSkill then
+			if env.player and env.player.mainSkill and env.player.mainSkill.activeEffect and env.player.mainSkill.activeEffect.grantedEffect then
 				res.CalculatedSkillName = env.player.mainSkill.activeEffect.grantedEffect.name
 			end
 			res.SpiritCalculated = env.weaponSet ~= nil and type(out.Spirit) == "number"
@@ -82,7 +163,7 @@ return function(ctx)
 		-- Upstream PoB2 (`CalcPerform.lua:1950`) applies `GemAttributeRequirementsSatisfiedByHighestAttribute`
 		-- (Gemling `Adaptive Capability`) to `source == "Gem"` only and misses `source == "Support Gems"`.
 		-- Recompute effective per-attribute requirements when `Adaptive Capability` is active.
-		if env and env.modDB and env.requirementsTable and env.modDB:Flag(nil, "GemAttributeRequirementsSatisfiedByHighestAttribute") and not env.modDB:Flag(nil, "IgnoreAttributeRequirements") then
+		if env and env.modDB and type(env.modDB.Flag) == "function" and env.requirementsTable and env.modDB:Flag(nil, "GemAttributeRequirementsSatisfiedByHighestAttribute") and not env.modDB:Flag(nil, "IgnoreAttributeRequirements") then
 			local highestAttr = math.max(safeNum(out.Str, 0), safeNum(out.Dex, 0), safeNum(out.Int, 0))
 			local reqMultItem = safeNum(out.GlobalItemAttributeRequirements, 1)
 			local reqMultGem = safeNum(out.GlobalGemAttributeRequirements, 1)
@@ -120,6 +201,16 @@ return function(ctx)
 		-- Reconcile SpiritReserved when over-reserved (PoB2 caps SpiritReserved at Spirit while SpiritUnreserved goes negative)
 		if res.SpiritUnreserved < 0 and res.Spirit >= 0 then
 			res.SpiritReserved = math.max(res.SpiritReserved, res.Spirit - res.SpiritUnreserved)
+		end
+		-- Engine-backed per-skill Spirit breakdown & Weapon Set 2 occupancy flags
+		local ws2Pop, ws2Tree = computeWeaponSet2Flags(build)
+		res.ws2Populated = ws2Pop
+		res.ws2TreeConfigured = ws2Tree
+		if env and type(ctx.extractSpiritBreakdown) == "function" then
+			local okSb, sb = pcall(ctx.extractSpiritBreakdown, env, out)
+			res.spiritBreakdown = (okSb and type(sb) == "table") and sb or {}
+		else
+			res.spiritBreakdown = {}
 		end
 		-- Effective primary DPS convenience field (FullDPS if > 0 else CombinedDPS/TotalDPS, with Minion fallback)
 		local fullDps = safeNum(out.FullDPS, 0)
@@ -682,8 +773,10 @@ return function(ctx)
 		checkParentAlive()
 		local build = ctx.build
 		local env = build.calcsTab.calcs.buildOutput(build, "CALCULATOR")
-		local out = env.player.output
-		out.EnergyShieldProtectsMana = env.modDB:Flag(nil, "EnergyShieldProtectsMana")
+		local out = (env and env.player and env.player.output) or {}
+		out.EnergyShieldProtectsMana = (env and env.modDB and type(env.modDB.Flag) == "function")
+			and env.modDB:Flag(nil, "EnergyShieldProtectsMana")
+			or false
 		local manaCost = safeNum(out.ManaCost, 0)
 		if manaCost > 0 then
 			local pool = safeNum(out.ManaUnreserved, 0) + (out.EnergyShieldProtectsMana and safeNum(out.EnergyShield, 0) or 0)
@@ -715,7 +808,8 @@ return function(ctx)
 				ws2Used = tonumber(c2) or 0
 			end
 		end
-		if not (hasSwapItem or ws1Used > 0 or ws2Used > 0) then
+		local ws2Pop, ws2Tree = computeWeaponSet2Flags(curBuild)
+		if not (hasSwapItem or ws2Pop or ws1Used > 0 or ws2Used > 0) then
 			return nil
 		end
 		local origUseSecond = activeItemSet.useSecondWeaponSet == true
@@ -737,6 +831,8 @@ return function(ctx)
 				alternateSet = curStats.CalculatedWeaponSet == 1 and 2 or 1,
 				weaponSet1Passives = ws1Used,
 				weaponSet2Passives = ws2Used,
+				ws2Populated = ws2Pop,
+				ws2TreeConfigured = ws2Tree,
 				alternateStats = altStats.CalculatedWeaponSet ~= curStats.CalculatedWeaponSet and altStats or nil,
 			}
 		end
@@ -947,9 +1043,45 @@ return function(ctx)
 				}
 			end
 
+			-- Detect Reverie-style constant non-unique Life Flask items before evaluating flask/config culprits
+			local hasConstantNonUniqueLifeFlaskMod = false
+			local hasNonUniqueLifeFlaskEquipped = false
+			local hasActiveConstantFlask = false
+			local activeSetForFlask = (build.itemsTab and build.itemsTab.activeItemSet and build.itemsTab.activeItemSet.useSecondWeaponSet) and 2 or 1
+			for _, slotCtrl in ipairs((build.itemsTab and build.itemsTab.orderedSlots) or {}) do
+				local sName = tostring(slotCtrl.slotName or "")
+				local inactiveWep = (activeSetForFlask == 1 and sName:find("Swap")) or (activeSetForFlask == 2 and (sName == "Weapon 1" or sName == "Weapon 2"))
+				if not inactiveWep and (slotCtrl.selItemId or 0) ~= 0 then
+					local it = build.itemsTab.items[slotCtrl.selItemId]
+					if it then
+						local rawLow = tostring(it.raw or ""):lower()
+						local nameLow = tostring(it.title or it.name or ""):lower()
+						if rawLow:find("non-unique life flasks apply their effects constantly", 1, true)
+							or (tostring(it.rarity or ""):upper() == "UNIQUE" and nameLow:find("reverie", 1, true) and rawLow:find("life flask", 1, true)) then
+							hasConstantNonUniqueLifeFlaskMod = true
+						end
+						if sName:find("^Flask") ~= nil then
+							local isNonUniqueLife = tostring(it.rarity or ""):upper() ~= "UNIQUE"
+								and ((it.base and it.base.subType == "Life") or tostring(it.baseName or it.name or ""):lower():find("life flask", 1, true) ~= nil)
+							if isNonUniqueLife then
+								hasNonUniqueLifeFlaskEquipped = true
+							end
+							if slotCtrl.active and rawLow:find("applies its effect constantly", 1, true) ~= nil then
+								hasActiveConstantFlask = true
+							end
+						end
+					end
+				end
+			end
+			local hasReverieConstantLifeFlask = hasConstantNonUniqueLifeFlaskMod and hasNonUniqueLifeFlaskEquipped
+			if hasReverieConstantLifeFlask then
+				hasActiveConstantFlask = true
+			end
+
 			-- D. Suspect ConfigOptions flags / overrides (only active/shown on this build!)
 			for k, v in pairs(origInput) do
-				if k ~= "customMods" and not keepSet[k] and isSuspectConfigEntry(k, v, rawStats) then
+				local skipConstantFlaskCond = (k == "conditionUsingFlask") and hasActiveConstantFlask
+				if k ~= "customMods" and not keepSet[k] and not skipConstantFlaskCond and isSuspectConfigEntry(k, v, rawStats) then
 					local meta = ctx.configMetaByVar[k]
 					actions[#actions + 1] = {
 						id = "config:" .. tostring(k),
@@ -975,7 +1107,11 @@ return function(ctx)
 						if (isFlask and not keepSet["flasks"]) or (isCharm and not keepSet["charms"]) then
 							local it = build.itemsTab.items[slotCtrl.selItemId]
 							local rawIt = tostring((it and it.raw) or ""):lower()
-							local isConstantFlask = isFlask and rawIt:find("applies its effect constantly", 1, true) ~= nil
+							local isConstantSelfFlask = isFlask and rawIt:find("applies its effect constantly", 1, true) ~= nil
+							local isNonUniqueLifeFlask = isFlask and it ~= nil
+								and tostring(it.rarity or ""):upper() ~= "UNIQUE"
+								and ((it.base and it.base.subType == "Life") or tostring(it.baseName or it.name or ""):lower():find("life flask", 1, true) ~= nil)
+							local isConstantFlask = isConstantSelfFlask or (hasConstantNonUniqueLifeFlaskMod and isNonUniqueLifeFlask)
 							if not isConstantFlask then
 								actions[#actions + 1] = {
 									id = "slot:" .. sName,
@@ -1246,6 +1382,7 @@ return function(ctx)
 				activeSkillTelemetry = activeSkillTelemetry,
 				buffProvenance = buffProvenance,
 				hasHeadhunter = hasHeadhunter,
+				hasReverieConstantLifeFlask = hasReverieConstantLifeFlask,
 				culprits = culprits,
 				checkedLevers = #actions,
 			}
@@ -1300,6 +1437,7 @@ return function(ctx)
 			activeSkillTelemetry = auditResult.activeSkillTelemetry,
 			buffProvenance = auditResult.buffProvenance,
 			hasHeadhunter = auditResult.hasHeadhunter,
+			hasReverieConstantLifeFlask = auditResult.hasReverieConstantLifeFlask,
 			totalDpsInflationPct = totalDpsInflationPct,
 			totalEhpInflationPct = totalEhpInflationPct,
 			checkedLevers = auditResult.checkedLevers,

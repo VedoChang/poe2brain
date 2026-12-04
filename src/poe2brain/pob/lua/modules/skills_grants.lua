@@ -91,74 +91,373 @@ return function(ctx)
 		return remap
 	end
 
-	local function extractSpiritReservations()
-		local build = ctx.build
-		local entries = {}
-		local env = build and build.calcsTab and build.calcsTab.mainEnv
-		local activeByGroup = {}
-		if env and env.player and env.player.activeSkillList then
-			for _, as in ipairs(env.player.activeSkillList) do
-				local st = as.skillTypes or {}
-				local sd = as.skillData or {}
-				local gel = as.activeEffect and as.activeEffect.grantedEffectLevel or {}
-				local baseFlat = safeNum(sd.spiritReservationFlat or gel.spiritReservationFlat, 0)
-				local basePct = safeNum(sd.spiritReservationPercent or gel.spiritReservationPercent, 0)
-				local reserved = math.floor(safeNum(sd.SpiritReservedBase, 0) + 0.5)
-				local hasRes = (SkillType and (st[SkillType.HasReservation] or st[SkillType.Persistent] or st[SkillType.Aura] or st[SkillType.Herald] or st[SkillType.Companion]))
-					or sd.SupportedByAutoexertion or baseFlat > 0 or basePct > 0 or reserved > 0
-				if hasRes and as.socketGroup then
-					local activeInSet = (as.actor == env.player) or (sd.reservesInAllWeaponSets == true)
-					local skName = (as.activeEffect and as.activeEffect.grantedEffect and as.activeEffect.grantedEffect.name) or "Unknown"
-					if as.activeEffect and as.activeEffect.srcInstance and type(as.activeEffect.srcInstance.nameSpec) == "string" then
-						local ns = as.activeEffect.srcInstance.nameSpec
-						if ns:match("^Spectre:") or ns:match("^Companion:") then
-							skName = ns
+	local function collectSupportFlatAdders(as, group)
+		local rawSupportFlat = 0
+		local supportAdders = {}
+		if type(as) == "table" then
+			if type(as.effectList) == "table" then
+				for _, eff in ipairs(as.effectList) do
+					local sge = eff and eff.grantedEffect
+					if sge and sge.support then
+						local supLvl = eff.grantedEffectLevel
+							or (sge.levels and sge.levels[tonumber(eff.level) or 1])
+						local sFlat = safeNum(supLvl and supLvl.spiritReservationFlat, 0)
+						if sFlat > 0 then
+							rawSupportFlat = rawSupportFlat + sFlat
+							local sName = tostring(sge.name or "Support")
+							supportAdders[#supportAdders + 1] = string.format(
+								"%s (+%d)",
+								sName,
+								math.floor(sFlat + 0.5)
+							)
 						end
 					end
-					local bucket = activeByGroup[as.socketGroup]
-					if not bucket then
-						bucket = {}
-						activeByGroup[as.socketGroup] = bucket
+				end
+			end
+			return rawSupportFlat, supportAdders
+		end
+		if group and type(group.gemList) == "table" then
+			for _, gem in ipairs(group.gemList) do
+				if gem and gem.enabled ~= false then
+					local gd = gem.gemData
+					local sge = (gd and gd.grantedEffect) or gem.grantedEffect
+					if sge and sge.support then
+						local supLvl = sge.levels and sge.levels[tonumber(gem.level) or 1]
+						local sFlat = safeNum(supLvl and supLvl.spiritReservationFlat, 0)
+						if sFlat > 0 then
+							rawSupportFlat = rawSupportFlat + sFlat
+							local sName = tostring((gd and gd.name) or sge.name or gem.nameSpec or "Support")
+							supportAdders[#supportAdders + 1] = string.format(
+								"%s (+%d)",
+								sName,
+								math.floor(sFlat + 0.5)
+							)
+						end
 					end
-					bucket[#bucket + 1] = {
-						skillName = skName,
-						activeInWeaponSet = activeInSet,
-						baseFlat = baseFlat,
-						basePercent = basePct,
-						reserved = activeInSet and reserved or 0,
+				end
+			end
+		end
+		return rawSupportFlat, supportAdders
+	end
+
+	local function resolveActiveSkillDisplayName(as)
+		local ae = as and as.activeEffect
+		local ge = ae and ae.grantedEffect
+		local skName = (ge and ge.name) or "Unknown"
+		if ae and ae.srcInstance and type(ae.srcInstance.nameSpec) == "string" then
+			local ns = ae.srcInstance.nameSpec
+			if ns:match("^Spectre:") or ns:match("^Companion:") then
+				skName = ns
+			end
+		end
+		return skName
+	end
+
+	local function resolveWeaponSetLabel(build, group)
+		local wsLabel = "Both"
+		if build and build.skillsTab and group and type(build.skillsTab.GetSocketGroupWeaponSetLabel) == "function" then
+			local okWs, lbl = pcall(build.skillsTab.GetSocketGroupWeaponSetLabel, build.skillsTab, group)
+			if okWs and (lbl == "Set 1" or lbl == "Set 2") then
+				wsLabel = lbl
+			end
+		elseif group then
+			if group.set1 == false and group.set2 ~= false then
+				wsLabel = "Set 2"
+			elseif group.set2 == false and group.set1 ~= false then
+				wsLabel = "Set 1"
+			end
+		end
+		return wsLabel
+	end
+
+	local function inspectActiveSkillSpirit(as, env, spiritPool, groupIndexByRef, build)
+		if type(as) ~= "table" then
+			return nil
+		end
+		local st = type(as.skillTypes) == "table" and as.skillTypes or {}
+		local sd = type(as.skillData) == "table" and as.skillData or {}
+		local ae = type(as.activeEffect) == "table" and as.activeEffect or {}
+		local ge = type(ae.grantedEffect) == "table" and ae.grantedEffect or nil
+		local gel = type(ae.grantedEffectLevel) == "table" and ae.grantedEffectLevel or {}
+		local srcInst = type(ae.srcInstance) == "table" and ae.srcInstance or nil
+		local sg = as.socketGroup
+		local groupIdx = sg and groupIndexByRef[sg] or nil
+
+		local activeInSet = (env and env.player and as.actor == env.player) or (sd.reservesInAllWeaponSets == true)
+		local itemGranted = (sg ~= nil and (sg.sourceItem ~= nil or (type(sg.source) == "string" and sg.source:sub(1, 5) == "Item:")))
+			or (ge ~= nil and ge.fromItem == true)
+			or false
+
+		local rawSupportFlat, supportAdders = collectSupportFlatAdders(as, sg)
+		local totalExtraSpirit = 0
+		if as.skillModList and type(as.skillModList.Sum) == "function" then
+			local okEx, exVal = pcall(as.skillModList.Sum, as.skillModList, "BASE", as.skillCfg, "ExtraSpirit")
+			if okEx then
+				totalExtraSpirit = safeNum(exVal, 0)
+				if rawSupportFlat > totalExtraSpirit then
+					rawSupportFlat = totalExtraSpirit
+					if rawSupportFlat <= 0 then
+						supportAdders = {}
+					end
+				end
+			end
+		end
+
+		local rawBaseFlat = safeNum(sd.spiritReservationFlat or gel.spiritReservationFlat, 0)
+		if SkillType and st[SkillType.IsBlasphemy] and srcInst and srcInst.supportEffect and type(srcInst.supportEffect.isSupporting) == "table" then
+			local instances = 0
+			for _ in pairs(srcInst.supportEffect.isSupporting) do
+				instances = instances + 1
+			end
+			rawBaseFlat = rawBaseFlat + safeNum(sd.blasphemyReservationFlatSpirit, 0) * instances
+		end
+		if as.skillModList and type(as.skillModList.Flag) == "function" and type(gel.cost) == "table" then
+			local okMc, mcFlag = pcall(as.skillModList.Flag, as.skillModList, as.skillCfg, "ManaCostGainAsReservation")
+			if okMc and mcFlag then
+				local okBase, mcBase = pcall(as.skillModList.Sum, as.skillModList, "BASE", as.skillCfg, "ManaCostBase")
+				rawBaseFlat = (okBase and safeNum(mcBase, 0) or 0) + safeNum(gel.cost.Mana, 0)
+			end
+		end
+		local nonSupportExtra = math.max(0, totalExtraSpirit - rawSupportFlat)
+		rawBaseFlat = rawBaseFlat + nonSupportExtra
+
+		local rawBasePercent = safeNum(sd.spiritReservationPercent or gel.spiritReservationPercent, 0)
+		local explicitNoRes = (srcInst ~= nil and srcInst.noReservation == true)
+		if explicitNoRes then
+			rawBaseFlat = 0
+			rawBasePercent = 0
+		end
+		local noReservation = explicitNoRes or (itemGranted and rawBaseFlat == 0 and rawBasePercent == 0)
+
+		local enginePercent = safeNum(sd.SpiritReservedPercent, 0)
+		if enginePercent == 0 and rawBasePercent > 0 and not noReservation then
+			enginePercent = rawBasePercent
+		end
+		local engineTotal = safeNum(sd.SpiritReservedBase, 0)
+		local pctSpiritCost = (enginePercent > 0 and spiritPool > 0) and math.ceil(spiritPool * enginePercent / 100) or 0
+
+		local flatReserved, supportFlatReserved, totalReserved = 0, 0, 0
+		if activeInSet then
+			totalReserved = math.floor(engineTotal + 0.5)
+			local engineFlatCombined = math.max(0, math.floor(engineTotal - pctSpiritCost + 0.5))
+			if engineFlatCombined > 0 then
+				if rawSupportFlat <= 0 then
+					flatReserved = engineFlatCombined
+					supportFlatReserved = 0
+				elseif noReservation or rawBaseFlat <= 0 then
+					flatReserved = 0
+					supportFlatReserved = engineFlatCombined
+				else
+					local ratio = rawSupportFlat / (rawBaseFlat + rawSupportFlat)
+					supportFlatReserved = math.floor(engineFlatCombined * ratio + 0.5)
+					flatReserved = math.max(0, engineFlatCombined - supportFlatReserved)
+				end
+			end
+		else
+			flatReserved = noReservation and 0 or math.floor(rawBaseFlat + 0.5)
+			supportFlatReserved = math.floor(rawSupportFlat + 0.5)
+			totalReserved = 0
+		end
+
+		local hasRes = (SkillType and (st[SkillType.HasReservation] or st[SkillType.Persistent] or st[SkillType.Aura] or st[SkillType.Herald] or st[SkillType.Companion]))
+			or sd.SupportedByAutoexertion
+			or rawBaseFlat > 0
+			or rawBasePercent > 0
+			or totalReserved > 0
+			or enginePercent > 0
+			or rawSupportFlat > 0
+
+		if not hasRes then
+			return nil
+		end
+
+		local slotName = (sg and sg.slot) or nil
+		local srcItemName = (sg and sg.sourceItem and sg.sourceItem.name) or nil
+		return {
+			label = resolveActiveSkillDisplayName(as),
+			groupIndex = groupIdx,
+			socketGroup = sg,
+			slotName = slotName,
+			weaponSet = resolveWeaponSetLabel(build, sg),
+			activeInWeaponSet = activeInSet,
+			baseFlat = noReservation and 0 or rawBaseFlat,
+			basePercent = noReservation and 0 or rawBasePercent,
+			flatReserved = flatReserved,
+			percentReserved = enginePercent,
+			supportFlatReserved = supportFlatReserved,
+			totalReserved = totalReserved,
+			itemGranted = itemGranted,
+			noReservation = noReservation,
+			sourceItemName = srcItemName,
+			supportAdders = supportAdders,
+		}
+	end
+
+	local function extractSpiritBreakdown(env, out)
+		local build = ctx.build
+		if not env and build and build.calcsTab then
+			env = build.calcsTab.mainEnv
+		end
+		if type(env) ~= "table" or type(env.player) ~= "table" then
+			return {}
+		end
+		local playerOut = type(out) == "table" and out or (type(env.player.output) == "table" and env.player.output or {})
+		local spiritPool = safeNum(playerOut.Spirit, 0)
+
+		local groupIndexByRef = {}
+		if build and build.skillsTab and type(build.skillsTab.socketGroupList) == "table" then
+			for idx, grp in ipairs(build.skillsTab.socketGroupList) do
+				groupIndexByRef[grp] = idx
+			end
+		end
+
+		local entries = {}
+		local activeSkills = type(env.player.activeSkillList) == "table" and env.player.activeSkillList or {}
+		for _, as in ipairs(activeSkills) do
+			local info = inspectActiveSkillSpirit(as, env, spiritPool, groupIndexByRef, build)
+			if info and info.activeInWeaponSet then
+				local keepEntry = (info.totalReserved > 0)
+					or (info.percentReserved > 0)
+					or (info.supportFlatReserved > 0)
+					or info.itemGranted
+					or info.noReservation
+				if keepEntry then
+					entries[#entries + 1] = {
+						label = info.label,
+						groupIndex = info.groupIndex or dkjson.null,
+						slotName = info.slotName or dkjson.null,
+						flatReserved = info.flatReserved,
+						percentReserved = info.percentReserved,
+						supportFlatReserved = info.supportFlatReserved,
+						totalReserved = info.totalReserved,
+						itemGranted = info.itemGranted,
+						noReservation = info.noReservation,
+						weaponSet = info.weaponSet,
+						sourceItemName = info.sourceItemName or dkjson.null,
+						supportAdders = info.supportAdders,
 					}
 				end
 			end
 		end
-		for idx, group in ipairs(build.skillsTab.socketGroupList or {}) do
-			local wsLabel = build.skillsTab:GetSocketGroupWeaponSetLabel(group)
-			if wsLabel ~= "Set 1" and wsLabel ~= "Set 2" then
-				wsLabel = "Both"
+
+		-- Fallback to PoB2's breakdown.SpiritReserved.reservations when activeSkillList yielded no rows
+		if #entries == 0 then
+			local bd = type(env.player.breakdown) == "table" and env.player.breakdown.SpiritReserved or nil
+			if not bd and build and build.calcsTab and build.calcsTab.calcsEnv and build.calcsTab.calcsEnv.player then
+				local cEnv = build.calcsTab.calcsEnv
+				if (env.weaponSet == nil or cEnv.weaponSet == env.weaponSet) and type(cEnv.player.breakdown) == "table" then
+					bd = cEnv.player.breakdown.SpiritReserved
+				end
 			end
+			if type(bd) == "table" and type(bd.reservations) == "table" then
+				local byLabel = {}
+				for _, rr in ipairs(bd.reservations) do
+					if type(rr) == "table" then
+						local lbl = tostring(rr.skillName or "Unknown"):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", "")
+						local row = byLabel[lbl]
+						if not row then
+							row = {
+								label = lbl,
+								groupIndex = dkjson.null,
+								slotName = dkjson.null,
+								flatReserved = 0,
+								percentReserved = 0,
+								supportFlatReserved = 0,
+								totalReserved = 0,
+								itemGranted = false,
+								noReservation = false,
+								weaponSet = "Both",
+								sourceItemName = dkjson.null,
+								supportAdders = {},
+							}
+							byLabel[lbl] = row
+							entries[#entries + 1] = row
+						end
+						local totStr = tostring(rr.total or "")
+						local pctVal = totStr:match("^([%d%.]+)%%$")
+						if pctVal then
+							local p = safeNum(tonumber(pctVal), 0)
+							row.percentReserved = row.percentReserved + p
+							row.totalReserved = row.totalReserved + (spiritPool > 0 and math.ceil(spiritPool * p / 100) or 0)
+						else
+							local f = math.floor(safeNum(tonumber(rr.total), 0) + 0.5)
+							row.flatReserved = row.flatReserved + f
+							row.totalReserved = row.totalReserved + f
+						end
+					end
+				end
+			end
+		end
+
+		return entries
+	end
+
+	local function extractSpiritReservations()
+		local build = ctx.build
+		local entries = {}
+		local env = build and build.calcsTab and build.calcsTab.mainEnv
+		local playerOut = (env and env.player and type(env.player.output) == "table") and env.player.output or {}
+		local spiritPool = safeNum(playerOut.Spirit, 0)
+		local groupIndexByRef = {}
+		if build and build.skillsTab and type(build.skillsTab.socketGroupList) == "table" then
+			for idx, grp in ipairs(build.skillsTab.socketGroupList) do
+				groupIndexByRef[grp] = idx
+			end
+		end
+		local activeByGroup = {}
+		if env and env.player and type(env.player.activeSkillList) == "table" then
+			for _, as in ipairs(env.player.activeSkillList) do
+				local info = inspectActiveSkillSpirit(as, env, spiritPool, groupIndexByRef, build)
+				if info and info.socketGroup then
+					local bucket = activeByGroup[info.socketGroup]
+					if not bucket then
+						bucket = {}
+						activeByGroup[info.socketGroup] = bucket
+					end
+					bucket[#bucket + 1] = info
+				end
+			end
+		end
+		for idx, group in ipairs((build and build.skillsTab and build.skillsTab.socketGroupList) or {}) do
+			local wsLabel = resolveWeaponSetLabel(build, group)
 			local srcItem = (group.sourceItem and group.sourceItem.name) or dkjson.null
+			local slotName = group.slot or dkjson.null
 			local matched = activeByGroup[group]
 			if matched and #matched > 0 then
 				for _, m in ipairs(matched) do
 					entries[#entries + 1] = {
 						groupIndex = idx,
-						skillName = m.skillName,
+						skillName = m.label,
 						enabled = group.enabled ~= false,
 						weaponSet = wsLabel,
 						activeInWeaponSet = m.activeInWeaponSet,
 						baseFlat = m.baseFlat,
 						basePercent = m.basePercent,
-						reserved = m.reserved,
+						reserved = m.totalReserved,
 						sourceItemName = srcItem,
+						slotName = slotName,
+						flatReserved = m.flatReserved,
+						percentReserved = m.percentReserved,
+						supportFlatReserved = m.supportFlatReserved,
+						totalReserved = m.totalReserved,
+						itemGranted = m.itemGranted,
+						noReservation = m.noReservation,
+						supportAdders = m.supportAdders,
 					}
 				end
 			else
+				local rawSupFlat, supAdders = collectSupportFlatAdders(nil, group)
+				local grpItemGranted = (group.sourceItem ~= nil)
+					or (type(group.source) == "string" and group.source:sub(1, 5) == "Item:")
 				for _, gem in ipairs(group.gemList or {}) do
 					local gemData = gem.gemData
 					local granted = (gemData and gemData.grantedEffect) or gem.grantedEffect
 					if granted and not granted.support then
 						local lvl = granted.levels and granted.levels[tonumber(gem.level) or 1] or {}
-						local bf = safeNum(lvl.spiritReservationFlat, 0)
-						local bp = safeNum(lvl.spiritReservationPercent, 0)
+						local noRes = (gem.noReservation == true)
+							or (grpItemGranted and safeNum(lvl.spiritReservationFlat, 0) == 0 and safeNum(lvl.spiritReservationPercent, 0) == 0)
+						local bf = noRes and 0 or safeNum(lvl.spiritReservationFlat, 0)
+						local bp = noRes and 0 or safeNum(lvl.spiritReservationPercent, 0)
 						local st = granted.skillTypes or {}
 						local isRes = (SkillType and (st[SkillType.HasReservation] or st[SkillType.Persistent] or st[SkillType.Aura] or st[SkillType.Herald] or st[SkillType.Companion]))
 							or bf > 0 or bp > 0
@@ -173,6 +472,14 @@ return function(ctx)
 								basePercent = bp,
 								reserved = 0,
 								sourceItemName = srcItem,
+								slotName = slotName,
+								flatReserved = math.floor(bf + 0.5),
+								percentReserved = bp,
+								supportFlatReserved = math.floor(rawSupFlat + 0.5),
+								totalReserved = 0,
+								itemGranted = grpItemGranted or (granted.fromItem == true),
+								noReservation = noRes,
+								supportAdders = supAdders,
 							}
 						end
 					end
@@ -438,6 +745,7 @@ return function(ctx)
 	end
 
 	ctx.bindImportedGrantedSkills = bindImportedGrantedSkills
+	ctx.extractSpiritBreakdown = extractSpiritBreakdown
 	ctx.extractSpiritReservations = extractSpiritReservations
 	ctx.extractSkillsInfo = extractSkillsInfo
 	ctx.selectImportedSkillGroup = selectImportedSkillGroup

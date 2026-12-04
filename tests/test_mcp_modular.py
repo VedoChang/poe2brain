@@ -31,7 +31,7 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_waystone_regex",
     "poe2_tablet_plan",
     "poe2_relic_plan",
-    # Pillar 2: Headless PoB2 (19)
+    # Pillar 2: Headless PoB2 (20)
     "poe2_pob_load",
     "poe2_pob_stats",
     "poe2_pob_audit",
@@ -51,6 +51,7 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_pob_fix_gaps",
     "poe2_pob_spirit",
     "poe2_pob_tree",
+    "poe2_pob_ablate",
     # Pillar 3: Economy, Farming, Arbitrage, Trade & Triage (10)
     "poe2_currency_price",
     "poe2_market_scan",
@@ -62,12 +63,13 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_find_upgrades",
     "poe2_plan_upgrades",
     "poe2_triage_dump",
-    # Pillar 4: Crafting (5)
+    # Pillar 4: Crafting (6)
     "poe2_craft_odds",
     "poe2_craft_plan",
     "poe2_scan_craft_profit",
     "poe2_craft_next",
     "poe2_craft_sweetspot",
+    "poe2_craft_omens",
     # Pillar 5: poe.ninja (3)
     "poe2_ninja_snapshots",
     "poe2_ninja_search",
@@ -94,7 +96,7 @@ EXPECTED_SUBMODULES: tuple[str, ...] = (
 
 def test_mcp_tool_registry_exact_count_and_names() -> None:
     registered_names = [fn.__name__ for fn in mcp_server._MCP_TOOL_REGISTRY]
-    assert len(registered_names) == 55
+    assert len(registered_names) == 57
     assert registered_names == EXPECTED_MCP_TOOL_NAMES
     assert mcp_server._MCP_TOOL_REGISTRY is common._MCP_TOOL_REGISTRY
 
@@ -157,6 +159,7 @@ def test_mcp_lang_defaults_none_and_cn_auto_zh_cn(
         "poe2_pob_fix_gaps",
         "poe2_pob_spirit",
         "poe2_pob_tree",
+        "poe2_pob_ablate",
         "poe2_ninja_character",
     )
     for name in lang_tools:

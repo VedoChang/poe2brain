@@ -10,6 +10,7 @@ from rich.table import Table
 
 from poe2brain.cli.common import (
     BuildLangOpt,
+    FullOpt,
     JsonOpt,
     _display_effective_dps,
     _display_pob_selection,
@@ -25,6 +26,7 @@ from poe2brain.knowledge.zh_aliases import format_audit_zh
 from poe2brain.mcp_server import (
     delete_pob_slot_snapshot,
     ensure_pob_slot_loaded,
+    execute_pob_ablate,
     execute_pob_calc_breakdown,
     execute_pob_compare,
     execute_pob_fix_gaps,
@@ -92,19 +94,28 @@ def pob_load_cmd(
 @pob_app.command("stats")
 def pob_stats_cmd(
     slot: Annotated[str, typer.Option("--slot", help="Named PoB2 build slot.")] = "main",
+    full: FullOpt = False,
     json_output: JsonOpt = False,
     lang: BuildLangOpt = None,
 ) -> None:
     """Extract FullDPS, TotalEHP, Life/ES/Mana, Spirit, resistances, Block, and Deflection."""
 
     def _compute() -> dict[str, Any]:
+        from poe2brain.pob.slim import project_pob_stats
+
         svc = get_build_service()
         ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
         out = svc.get_stats(slot=slot).model_dump(mode="json")
         out["slot"] = slot
-        return out
+        return project_pob_stats(out, full=full) if json_output else out
 
-    _run_cli(json_output, _compute, lambda d: _render_build_stats(d, lang=lang), lang=lang)
+    _run_cli(
+        json_output,
+        _compute,
+        lambda d: _render_build_stats(d, lang=lang),
+        lang=lang,
+        full_output=full,
+    )
 
 
 @pob_app.command("audit")
@@ -121,12 +132,15 @@ def pob_audit_cmd(
         int | None,
         typer.Option("--skill-group", help="Audit this enabled main skill group."),
     ] = None,
+    full: FullOpt = False,
     json_output: JsonOpt = False,
     lang: BuildLangOpt = None,
 ) -> None:
     """Dewatering audit: strip unsustainable config inflation vs Pinnacle Boss baseline."""
 
     def _compute() -> dict[str, Any]:
+        from poe2brain.pob.slim import project_pob_audit
+
         svc = get_build_service()
         if source:
             svc.load_build(source, slot=slot, skill_group=skill_group)
@@ -140,7 +154,8 @@ def pob_audit_cmd(
         )
         if apply_dewater:
             save_pob_slot_snapshot(svc, slot)
-        return audit.model_dump(mode="json")
+        out = audit.model_dump(mode="json")
+        return project_pob_audit(out, full=full) if json_output else out
 
     def _render(data: dict[str, Any]) -> None:
         raw_s = data["raw_stats"]
@@ -176,7 +191,7 @@ def pob_audit_cmd(
         for bn in data.get("bottlenecks", []):
             console.print(f"  [magenta]Bottleneck:[/magenta] {bn}")
 
-    _run_cli(json_output, _compute, _render, lang=lang)
+    _run_cli(json_output, _compute, _render, lang=lang, full_output=full)
 
 
 @pob_app.command("compare")
@@ -1586,5 +1601,66 @@ def pob_tree_cmd(
             )
             for rec in data.get("recommendations") or []:
                 console.print(f"  - [{rec['weapon_set']}] {rec['title']}: {rec['rationale']}")
+
+    _run_cli(json_output, _compute, _render, lang=lang)
+
+
+@pob_app.command("ablate")
+def pob_ablate_cmd(
+    slot: Annotated[str, typer.Option("--slot", help="Named PoB2 build slot.")] = "main",
+    kind: Annotated[
+        str,
+        typer.Option("--kind", help="Contribution kind: all, node, gem, item, or config."),
+    ] = "all",
+    top: Annotated[int, typer.Option("--top", help="Top N ranked contributions to return.")] = 12,
+    max_per_kind: Annotated[
+        int, typer.Option("--max-per-kind", help="Max candidates evaluated per kind.")
+    ] = 10,
+    lang: BuildLangOpt = None,
+    json_output: JsonOpt = False,
+) -> None:
+    """Ablate nodes, support gems, items, or config toggles non-destructively to rank impact."""
+    clean_kind = kind.strip().lower()
+    if clean_kind not in {"all", "node", "gem", "item", "config"}:
+        raise typer.BadParameter(
+            f"Unsupported --kind {kind!r}; expected all, node, gem, item, or config."
+        )
+
+    def _compute() -> dict[str, Any]:
+        return execute_pob_ablate(
+            slot=slot,
+            kind=clean_kind,  # type: ignore[arg-type]
+            top_k=top,
+            max_candidates_per_kind=max_per_kind,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        status_tag = "complete" if data.get("complete") else "INCOMPLETE"
+        console.print(
+            f"[bold cyan]PoB2 Ablation ({data['slot']}, kind={data['kind']})[/bold cyan] "
+            f"[{status_tag}] — Baseline DPS {data['baseline_dps']:,.1f} | "
+            f"EHP {data['baseline_ehp']:,.1f} "
+            f"({data['evaluated_candidates']}/{data['total_candidates']} evaluated)"
+        )
+        table = Table()
+        table.add_column("Kind")
+        table.add_column("Target", style="bold")
+        table.add_column("DPS Δ%", justify="right")
+        table.add_column("EHP Δ%", justify="right")
+        table.add_column("Notes")
+        for row in data.get("entries") or []:
+            notes = list(row.get("notes") or [])
+            if row.get("path_contribution"):
+                notes.insert(0, f"path (+{row.get('orphaned_nodes', 0)} orphaned)")
+            table.add_row(
+                str(row["kind"]),
+                str(row["label"]),
+                f"{row['dps_delta_pct']:+.2f}%",
+                f"{row['ehp_delta_pct']:+.2f}%",
+                "; ".join(notes),
+            )
+        console.print(table)
+        for note in data.get("summary_notes") or []:
+            console.print(f"  [yellow]Note:[/yellow] {note}")
 
     _run_cli(json_output, _compute, _render, lang=lang)

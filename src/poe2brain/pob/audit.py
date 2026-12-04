@@ -2,6 +2,7 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
@@ -290,6 +291,413 @@ def _detect_duplicate_lineage_supports(
     ]
 
 
+_BONDED_LINE_RE = re.compile(
+    r"^\s*(?:\{[^}]+\}\s*)*(?:\[[^\]]*\|)?(?:bonded|羁绊|绑定)(?:\])?\s*[:：]",
+    re.IGNORECASE,
+)
+
+_CHARM_SLOT_RE = re.compile(r"^charm\s*[123]$", re.IGNORECASE)
+
+_UNIQUE_CHARM_NAMES: frozenset[str] = frozenset(
+    {
+        "arakaali's gift",
+        "beira's anguish",
+        "the black cat",
+        "breath of the mountains",
+        "the fall of the axe",
+        "for utopia",
+        "forsaken bangle",
+        "nascent hope",
+        "ngamahu's chosen",
+        "rite of passage",
+        "sanguis heroum",
+        "valako's roar",
+    }
+)
+
+_CHARM_PRESERVE_RE = re.compile(
+    r"(?:"
+    r"charges?\s+per\s+second|"
+    r"gain\s+(?:a\s+|\d+\s+)?charge|"
+    r"charges?\s+gained|"
+    r"charges?\s+(?:used|per\s+use)|"
+    r"(?:power|frenzy|endurance)\s+charge|"
+    r"\brage\b|\bonslaught\b|consecrated\s+ground|ignited\s+ground|"
+    r"possessed\s+by|unlucky|recouped|energy\s+shield\s+recharge|"
+    r"defend\s+with|rarity\s+of\s+items|rare\s+or\s+unique\s+enemy|"
+    r"充能|暴击球|狂怒球|耐力球|能量球|怒火|猛攻|奉献地面|点燃地面|附身|不幸|护盾充能|稀有度|稀有或传奇"
+    r")",
+    re.IGNORECASE,
+)
+
+_MUNDANE_CHARM_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # Generic EN ailment/defensive triggers on ordinary charms
+    re.compile(
+        r"^used\s+when\s+you\s+(?:become|start|are\s+affected\s+by)\s+"
+        r"(?:a\s+)?(?:frozen|bleeding|poisoned|ignited|shocked|stunned|cursed|slow|chilled|maimed|hindered|blinded)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^used\s+when\s+you\s+take\s+(?:fire|cold|lightning|chaos|elemental|physical)\s+"
+        r"damage\s+from\s+a\s+hit\b",
+        re.IGNORECASE,
+    ),
+    # Generic EN Guard / ailment immunity / flat life-mana recovery affixes on charms
+    re.compile(r"^(?:also\s+)?grants?\s+\+?\d+(?:\s*[-–]\s*\d+)?\s+guard\b", re.IGNORECASE),
+    re.compile(
+        r"^(?:you\s+are\s+)?immune\s+to\s+(?:freeze|bleeding|poison|ignite|shock|chill|curses?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"^cannot\s+be\s+stunned\b", re.IGNORECASE),
+    re.compile(r"^your\s+speed\s+is\s+unaffected\s+by\s+slows?\b", re.IGNORECASE),
+    re.compile(
+        r"^recover\s+\d+(?:\s*[-–]\s*\d+)?\s+(?:life|mana)\s+when\s+used\b",
+        re.IGNORECASE,
+    ),
+    # Generic CJK defensive/ailment/Guard charm triggers & effects
+    re.compile(
+        r"^(?:当)?你(?:被|陷入|开始|受到)(?:冰冻|流血|中毒|点燃|感电|晕眩|眩晕|诅咒|减速|冰缓).*时使用"
+    ),
+    re.compile(r"^(?:当)?你受到(?:火焰|冰霜|闪电|混沌|元素|物理)(?:击中)?伤害时使用"),
+    re.compile(r"^(?:额外|同时)?(?:获得|提供)\s*\+?\d+(?:\s*[-~]\s*\d+)?\s*(?:点)?(?:护卫|守卫|防卫)"),
+    re.compile(r"^免疫(?:冰冻|流血|中毒|点燃|感电|冰缓|诅咒)"),
+    re.compile(r"^无法被(?:晕眩|眩晕)"),
+    re.compile(r"^使用时(?:恢复|回复)\s*\d+(?:\s*[-~]\s*\d+)?\s*(?:点)?(?:生命|魔力)"),
+)
+
+
+def _is_bonded_modifier_line(line: str) -> bool:
+    return bool(_BONDED_LINE_RE.match(str(line or "")))
+
+
+def _has_fox_idol_equipped(items: Sequence[Mapping[str, Any]]) -> bool:
+    for it in items:
+        if not isinstance(it, Mapping):
+            continue
+        for rune in it.get("runes") or ():
+            r_low = str(rune or "").strip().lower()
+            if "fox idol" in r_low or "狐狸雕像" in r_low:
+                return True
+        for field in ("name", "title", "baseName"):
+            v_low = str(it.get(field) or "").strip().lower()
+            if "fox idol" in v_low or "狐狸雕像" in v_low:
+                return True
+        raw_low = str(it.get("raw") or "").lower()
+        if (
+            "idols socketed in this item gain the benefits of their bonded modifiers" in raw_low
+            or "fox idol" in raw_low
+            or "狐狸雕像" in raw_low
+        ):
+            return True
+    return False
+
+
+def _has_bonded_unlock(
+    sust_stats: BuildStats,
+    tree_info: Mapping[str, Any] | None,
+    items: Sequence[Mapping[str, Any]],
+) -> bool:
+    """Return True when Bonded rune/idol modifiers are actually active on this build."""
+    if _has_fox_idol_equipped(items):
+        return True
+
+    alloc_asc: set[str] = {n.strip().lower() for n in sust_stats.ascendancy_notables if n}
+    alloc_notables: set[str] = {n.strip().lower() for n in sust_stats.notables if n}
+    if isinstance(tree_info, Mapping):
+        for node in tree_info.get("ascendancyNodes") or ():
+            if not isinstance(node, Mapping):
+                continue
+            nm = str(node.get("name") or "").strip().lower()
+            if nm:
+                alloc_asc.add(nm)
+            for sd in node.get("stats") or ():
+                if "gain the benefits of bonded modifiers" in str(sd).lower():
+                    return True
+
+    if "wisdom of the maji" in alloc_asc or "wisdom of the maji" in alloc_notables:
+        return True
+
+    asc_name = (sust_stats.ascendancy_name or "").strip().lower()
+    if asc_name in ("shaman", "萨满") and not alloc_asc:
+        return True
+    return False
+
+
+def _is_mundane_charm_unparsed_line(
+    source: str,
+    item_name: str | None,
+    line: str,
+    item_by_slot: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Return True for mundane non-unique Charm 1..3 red-text lines that add audit noise."""
+    if not _CHARM_SLOT_RE.match(source.strip()):
+        return False
+
+    slot_item = item_by_slot.get(source.strip().lower())
+    if slot_item is not None and str(slot_item.get("rarity") or "").strip().upper() == "UNIQUE":
+        return False
+
+    name_low = str(item_name or "").strip().lower()
+    if any(uname in name_low for uname in _UNIQUE_CHARM_NAMES):
+        return False
+
+    cleaned = str(line or "").strip()
+    if not cleaned:
+        return False
+    if _CHARM_PRESERVE_RE.search(cleaned):
+        return False
+    return any(pat.search(cleaned) for pat in _MUNDANE_CHARM_PATTERNS)
+
+
+def _filter_unparsed_modifiers(
+    raw_unparsed: Sequence[Any],
+    *,
+    sust_stats: BuildStats,
+    tree_info: Mapping[str, Any] | None,
+    items: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Read-only filter silencing inactive non-Shaman Bonded lines and mundane Charm 1..3 noise."""
+    bonded_active = _has_bonded_unlock(sust_stats, tree_info, items)
+    item_by_slot: dict[str, Mapping[str, Any]] = {
+        str(it.get("slot") or "").strip().lower(): it
+        for it in items
+        if isinstance(it, Mapping) and it.get("slot")
+    }
+    kept: list[dict[str, Any]] = []
+    for entry in raw_unparsed:
+        if not isinstance(entry, Mapping):
+            continue
+        source = str(entry.get("source") or "")
+        item_name = entry.get("item_name")
+        line = str(entry.get("line") or "")
+        if (
+            not bonded_active
+            and source != "Custom modifiers"
+            and _is_bonded_modifier_line(line)
+        ):
+            continue
+        if _is_mundane_charm_unparsed_line(
+            source,
+            str(item_name) if item_name is not None else None,
+            line,
+            item_by_slot,
+        ):
+            continue
+        kept.append(dict(entry))
+    return kept
+
+
+def _detect_reverie_constant_life_flask(
+    items: Sequence[Mapping[str, Any]],
+    raw_unparsed: Sequence[Any],
+    *,
+    lua_flag: bool = False,
+) -> tuple[bool, str | None]:
+    """Detect Reverie-style constant non-unique Life Flask mechanic + non-unique Life Flask."""
+    has_reverie_mechanic = lua_flag
+    non_unique_life_flask: str | None = None
+
+    for it in items:
+        if not isinstance(it, Mapping):
+            continue
+        slot_nm = str(it.get("slot") or "")
+        name = str(it.get("name") or "").strip()
+        title = str(it.get("title") or "").strip()
+        base_name = str(it.get("baseName") or "").strip()
+        rarity = str(it.get("rarity") or "").strip().upper()
+        raw_low = str(it.get("raw") or "").lower()
+        combined_low = f"{name} {title} {base_name}".lower()
+
+        if (
+            "non-unique life flasks apply their effects constantly" in raw_low
+            or (rarity == "UNIQUE" and ("reverie" in combined_low or "遐想" in combined_low))
+        ):
+            has_reverie_mechanic = True
+
+        if slot_nm.startswith("Flask") and rarity != "UNIQUE":
+            if "life flask" in combined_low or "生命药剂" in combined_low:
+                non_unique_life_flask = name or base_name or slot_nm
+
+    if not has_reverie_mechanic:
+        for entry in raw_unparsed:
+            if not isinstance(entry, Mapping):
+                continue
+            line_low = str(entry.get("line") or "").lower()
+            if "non-unique life flasks apply their effects constantly" in line_low:
+                has_reverie_mechanic = True
+                break
+
+    if has_reverie_mechanic and non_unique_life_flask is not None:
+        return True, non_unique_life_flask
+    return False, None
+
+
+def _find_equipped_herbalism(skills_block: Mapping[str, Any] | None) -> str | None:
+    if not isinstance(skills_block, Mapping):
+        return None
+    for grp in skills_block.get("socketGroups") or ():
+        if not isinstance(grp, Mapping) or not grp.get("enabled", True):
+            continue
+        for gem in grp.get("gems") or ():
+            if not isinstance(gem, Mapping) or not gem.get("enabled", True):
+                continue
+            gname = str(gem.get("name") or gem.get("nameSpec") or "").strip()
+            if gname.lower().startswith("herbalism"):
+                return gname
+    return None
+
+
+def _format_spirit_breakdown_entry(entry: Mapping[str, Any]) -> str:
+    label = str(entry.get("label") or entry.get("skillName") or "Unknown")
+    flat = int(round(float(entry.get("flatReserved") or 0)))
+    pct = round(float(entry.get("percentReserved") or 0.0), 2)
+    sup = int(round(float(entry.get("supportFlatReserved") or 0)))
+    total = int(round(float(entry.get("totalReserved", entry.get("reserved", 0)) or 0)))
+    item_granted = bool(entry.get("itemGranted")) or bool(entry.get("sourceItemName"))
+    no_res = bool(entry.get("noReservation"))
+
+    parts: list[str] = []
+    if pct > 0.0:
+        parts.append(f"{pct:g}%")
+    if flat > 0:
+        parts.append(str(flat))
+    elif (item_granted or no_res) and pct == 0.0:
+        parts.append("0 base, item-granted")
+    if sup > 0:
+        parts.append(f"+{sup} sup")
+    if parts and (sup > 0 or pct > 0.0 or item_granted or no_res):
+        detail = " ".join(parts)
+        return f"{label} ({detail} = {total})" if total > 0 else f"{label} ({detail})"
+    return f"{label} ({total})"
+
+
+def _detect_duplicate_item_granted_spirit_groups(
+    spirit_breakdown: Sequence[Any],
+    spirit_reservations: Sequence[SpiritReservationEntry],
+) -> list[dict[str, Any]]:
+    """Detect manual Spirit skill groups duplicating an active item-granted copy."""
+    rows: list[dict[str, Any]] = []
+    if spirit_breakdown:
+        for b in spirit_breakdown:
+            if not isinstance(b, Mapping):
+                continue
+            lbl = str(b.get("label") or b.get("skillName") or "").strip()
+            if not lbl:
+                continue
+            rows.append(
+                {
+                    "skill_name": lbl,
+                    "group_index": b.get("groupIndex"),
+                    "slot_name": b.get("slotName"),
+                    "source_item_name": b.get("sourceItemName"),
+                    "weapon_set": str(b.get("weaponSet") or "Both"),
+                    "item_granted": bool(b.get("itemGranted")) or bool(b.get("sourceItemName")),
+                    "no_reservation": bool(b.get("noReservation")),
+                    "flat_reserved": int(round(float(b.get("flatReserved") or 0))),
+                    "support_flat_reserved": int(round(float(b.get("supportFlatReserved") or 0))),
+                    "total_reserved": int(round(float(b.get("totalReserved") or 0))),
+                }
+            )
+    else:
+        for sr in spirit_reservations:
+            if not sr.enabled:
+                continue
+            rows.append(
+                {
+                    "skill_name": sr.skill_name,
+                    "group_index": sr.group_index,
+                    "slot_name": None,
+                    "source_item_name": sr.source_item_name,
+                    "weapon_set": sr.weapon_set,
+                    "item_granted": sr.source_item_name is not None,
+                    "no_reservation": sr.source_item_name is not None and sr.base_flat == 0.0,
+                    "flat_reserved": int(round(sr.base_flat)),
+                    "support_flat_reserved": max(0, sr.reserved - int(round(sr.base_flat))),
+                    "total_reserved": sr.reserved,
+                }
+            )
+
+    grants_by_skill: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if row["item_granted"] or row["no_reservation"]:
+            grants_by_skill.setdefault(row["skill_name"].lower(), []).append(row)
+
+    duplicates: list[dict[str, Any]] = []
+    seen_manual: set[tuple[str, Any]] = set()
+    for row in rows:
+        if row["item_granted"] or row["no_reservation"] or row["total_reserved"] <= 0:
+            continue
+        low = row["skill_name"].lower()
+        matching_grants = grants_by_skill.get(low) or []
+        for grant in matching_grants:
+            ws_a, ws_b = row["weapon_set"], grant["weapon_set"]
+            if ws_a == "Both" or ws_b == "Both" or ws_a == ws_b:
+                sig = (low, row["group_index"])
+                if sig not in seen_manual:
+                    seen_manual.add(sig)
+                    duplicates.append(
+                        {
+                            "skill_name": row["skill_name"],
+                            "manual_group": row["group_index"],
+                            "manual_total": row["total_reserved"],
+                            "manual_flat": row["flat_reserved"],
+                            "manual_support_flat": row["support_flat_reserved"],
+                            "grant_group": grant["group_index"],
+                            "grant_source": (
+                                grant["source_item_name"]
+                                or grant["slot_name"]
+                                or "equipped item"
+                            ),
+                        }
+                    )
+                break
+    return duplicates
+
+
+def _resolve_audit_ws2_flags(
+    sust_stats_raw: Mapping[str, Any],
+    ws_raw: Mapping[str, Any],
+    items: Sequence[Mapping[str, Any]],
+    skills_info: Mapping[str, Any] | None,
+) -> tuple[bool, bool]:
+    if "ws2Populated" in sust_stats_raw or "ws2TreeConfigured" in sust_stats_raw:
+        ws2_pop = bool(sust_stats_raw.get("ws2Populated"))
+        ws2_tree = (not ws2_pop) and bool(sust_stats_raw.get("ws2TreeConfigured"))
+        return ws2_pop, ws2_tree
+    if "ws2Populated" in ws_raw or "ws2TreeConfigured" in ws_raw:
+        ws2_pop = bool(ws_raw.get("ws2Populated"))
+        ws2_tree = (not ws2_pop) and bool(ws_raw.get("ws2TreeConfigured"))
+        return ws2_pop, ws2_tree
+
+    has_swap_weapon = any(
+        isinstance(it, Mapping) and str(it.get("slot") or "") in ("Weapon 1 Swap", "Weapon 2 Swap")
+        for it in items
+    )
+    has_ws2_skill = False
+    if isinstance(skills_info, Mapping):
+        for sg in skills_info.get("socketGroups") or ():
+            if not isinstance(sg, Mapping) or not sg.get("enabled", True):
+                continue
+            is_ws2_only = (
+                str(sg.get("weaponSet") or "") == "Set 2"
+                or (sg.get("weaponSet1") is False and sg.get("weaponSet2", True) is not False)
+                or str(sg.get("slot") or "") in ("Weapon 1 Swap", "Weapon 2 Swap")
+            )
+            if not is_ws2_only:
+                continue
+            gems = sg.get("gems") or ()
+            if sg.get("mainActiveSkillName") or any(
+                isinstance(g, Mapping) and g.get("enabled", True) and not g.get("isSupport")
+                for g in gems
+            ):
+                has_ws2_skill = True
+                break
+    has_ws2_tree = int(ws_raw.get("weaponSet2Passives") or 0) > 0
+    ws2_pop = has_swap_weapon or has_ws2_skill
+    ws2_tree = (not ws2_pop) and has_ws2_tree
+    return ws2_pop, ws2_tree
+
+
 def audit_build(
     service: BuildService,
     slot: str = "main",
@@ -334,20 +742,33 @@ def audit_build(
         res = service.bridge.call("audit_build", params, timeout=timeout_s)
 
     char_info = res.get("character")
-    skills_info = res.get("skills")
+    skills_info = res.get("skills") or {}
     tree_info = res.get("tree")
+    sust_stats_raw = res.get("sustainableStats") or {}
+
+    if isinstance(res.get("items"), list):
+        summary_items = res["items"]
+    else:
+        summary_items = (
+            service.bridge.call("get_build_summary", {"slot": slot, "includeItemRaw": False}).get(
+                "items"
+            )
+            or []
+        )
 
     raw_stats = _to_build_stats(
         res.get("rawStats") or {},
         character=char_info,
         skills=skills_info,
         tree=tree_info,
+        items=summary_items,
     )
     sust_stats = _to_build_stats(
-        res.get("sustainableStats") or {},
+        sust_stats_raw,
         character=char_info,
         skills=skills_info,
         tree=tree_info,
+        items=summary_items,
     )
     ws_raw = res.get("weaponSwap") or {}
     alt_stats = (
@@ -358,11 +779,45 @@ def audit_build(
         else None
     )
 
+    raw_unparsed = res.get("unparsedModifiers") or []
+    filtered_unparsed = _filter_unparsed_modifiers(
+        raw_unparsed,
+        sust_stats=sust_stats,
+        tree_info=tree_info,
+        items=summary_items,
+    )
+
+    has_reverie_life_flask, reverie_flask_name = _detect_reverie_constant_life_flask(
+        summary_items,
+        raw_unparsed,
+        lua_flag=bool(res.get("hasReverieConstantLifeFlask")),
+    )
+    herbalism_gem = _find_equipped_herbalism(skills_info)
+
+    non_unique_life_flask_slots: set[str] = set()
+    any_life_flask_slots: set[str] = set()
+    for it in summary_items:
+        if not isinstance(it, Mapping):
+            continue
+        slot_nm = str(it.get("slot") or "")
+        if not slot_nm.startswith("Flask"):
+            continue
+        comb = f"{it.get('name') or ''} {it.get('baseName') or ''}".lower()
+        if "life flask" in comb or "生命药剂" in comb:
+            any_life_flask_slots.add(slot_nm)
+            if str(it.get("rarity") or "").strip().upper() != "UNIQUE":
+                non_unique_life_flask_slots.add(slot_nm)
+
     stripped: list[StrippedPobFlag] = []
     for c in res.get("culprits") or []:
+        flag_key = str(c.get("key") or c.get("id") or "unknown")
+        if has_reverie_life_flask and (
+            flag_key in non_unique_life_flask_slots or flag_key == "conditionUsingFlask"
+        ):
+            continue
         stripped.append(
             StrippedPobFlag(
-                flag=str(c.get("key") or c.get("id") or "unknown"),
+                flag=flag_key,
                 raw_value=c.get("originalValue"),
                 sustainable_value=c.get("sustainableValue"),
                 dps_inflation_pct=round(float(c.get("dpsInflationPct") or 0.0), 2),
@@ -404,6 +859,11 @@ def audit_build(
                 )
             )
 
+    spirit_breakdown_raw = (
+        sust_stats_raw.get("spiritBreakdown")
+        if isinstance(sust_stats_raw.get("spiritBreakdown"), list)
+        else []
+    )
     spirit_reservations: list[SpiritReservationEntry] = []
     for sr in skills_info.get("spiritReservations") or []:
         if not isinstance(sr, Mapping) or not sr.get("skillName"):
@@ -417,11 +877,31 @@ def audit_build(
                 weapon_set=ws_lbl if ws_lbl in ("Set 1", "Set 2", "Both") else "Both",
                 active_in_weapon_set=bool(sr.get("activeInWeaponSet", True)),
                 base_flat=round(float(sr.get("baseFlat") or 0.0), 2),
-                base_percent=round(float(sr.get("basePercent") or 0.0), 2),
-                reserved=int(sr.get("reserved") or 0),
+                base_percent=round(
+                    float(sr.get("percentReserved", sr.get("basePercent", 0.0)) or 0.0), 2
+                ),
+                reserved=int(round(float(sr.get("totalReserved", sr.get("reserved", 0)) or 0))),
                 source_item_name=sr.get("sourceItemName") or None,
             )
         )
+    if not spirit_reservations and spirit_breakdown_raw:
+        for sb in spirit_breakdown_raw:
+            if not isinstance(sb, Mapping) or not sb.get("label"):
+                continue
+            ws_lbl = sb.get("weaponSet")
+            spirit_reservations.append(
+                SpiritReservationEntry(
+                    group_index=int(sb.get("groupIndex") or 0),
+                    skill_name=str(sb.get("label")),
+                    enabled=True,
+                    weapon_set=ws_lbl if ws_lbl in ("Set 1", "Set 2", "Both") else "Both",
+                    active_in_weapon_set=True,
+                    base_flat=round(float(sb.get("flatReserved") or 0.0), 2),
+                    base_percent=round(float(sb.get("percentReserved") or 0.0), 2),
+                    reserved=int(round(float(sb.get("totalReserved") or 0))),
+                    source_item_name=sb.get("sourceItemName") or None,
+                )
+            )
 
     unselected_quests = [
         QuestRewardStatus.model_validate(q) for q in (res.get("unselectedQuestRewards") or [])
@@ -436,7 +916,7 @@ def audit_build(
             "attributes, or Spirit may be lower than in-game."
         )
 
-    unknown_resists = unverified_item_resistances(res.get("unparsedModifiers") or [])
+    unknown_resists = unverified_item_resistances(filtered_unparsed)
     if unknown_resists:
         warning_codes.append("unverified_item_resistances")
         warnings.append(
@@ -466,6 +946,26 @@ def audit_build(
             f"in {len(locations)} groups ({', '.join(locations)}) — PoE2 forbids equipping "
             "more than one copy of the same Lineage Support gem per character."
         )
+
+    duplicate_granted_spirit = _detect_duplicate_item_granted_spirit_groups(
+        spirit_breakdown_raw, spirit_reservations
+    )
+    for dup in duplicate_granted_spirit:
+        warning_codes.append("duplicate_item_granted_spirit_skill")
+        sup_note = (
+            f" ({dup['manual_flat']} base + {dup['manual_support_flat']} supports)"
+            if dup["manual_support_flat"] > 0
+            else ""
+        )
+        m_grp = f"#{dup['manual_group']}" if dup["manual_group"] is not None else "manual"
+        g_grp = f"#{dup['grant_group']}" if dup["grant_group"] is not None else "item-granted"
+        warnings.append(
+            f"Duplicate Spirit skill '{dup['skill_name']}': manual group {m_grp} reserves "
+            f"{dup['manual_total']} Spirit{sup_note} alongside item-granted group {g_grp} "
+            f"from {dup['grant_source']} (0 base Spirit) — disable the manual group or move "
+            "supports onto the item-granted skill to reclaim Spirit."
+        )
+
     total_dps_inf = float(res.get("totalDpsInflationPct") or 0.0)
     total_ehp_inf = float(res.get("totalEhpInflationPct") or 0.0)
     if total_dps_inf >= 25.0:
@@ -480,22 +980,73 @@ def audit_build(
             f"Configured EHP is inflated by +{total_ehp_inf:.1f}% above "
             "sustainable Pinnacle Boss baseline."
         )
+
+    ws2_populated, ws2_tree_configured = _resolve_audit_ws2_flags(
+        sust_stats_raw, ws_raw, summary_items, skills_info
+    )
+    has_both_generic_auras = any(
+        isinstance(b, Mapping)
+        and str(b.get("weaponSet") or "Both") == "Both"
+        and (
+            int(round(float(b.get("totalReserved") or 0))) > 0
+            or float(b.get("percentReserved") or 0.0) > 0.0
+        )
+        for b in spirit_breakdown_raw
+    ) or any(
+        sr.enabled and sr.weapon_set == "Both" and (sr.reserved > 0 or sr.base_percent > 0.0)
+        for sr in spirit_reservations
+    )
+    is_dual_ws_spirit_overlap = False
     if sust_stats.spirit_calculated and sust_stats.spirit_unreserved < 0:
-        warning_codes.append("spirit_over_reserved")
         readings = [_spirit_reading(sust_stats)]
         if alt_stats and alt_stats.spirit_calculated:
             readings.append(_spirit_reading(alt_stats))
-        active_res = [
-            f"{sr.skill_name} ({sr.reserved})"
-            for sr in spirit_reservations
-            if sr.enabled and sr.active_in_weapon_set and sr.reserved > 0
-        ]
+        if spirit_breakdown_raw:
+            active_res = [
+                _format_spirit_breakdown_entry(b)
+                for b in spirit_breakdown_raw
+                if isinstance(b, Mapping)
+                and (
+                    int(round(float(b.get("totalReserved") or 0))) > 0
+                    or float(b.get("percentReserved") or 0.0) > 0.0
+                )
+            ]
+        else:
+            active_res = [
+                f"{sr.skill_name} ({sr.reserved})"
+                for sr in spirit_reservations
+                if sr.enabled and sr.active_in_weapon_set and sr.reserved > 0
+            ]
         res_detail = f" Active reservations: {', '.join(active_res)}." if active_res else ""
-        warnings.append(
-            f"PoB2 skill group #{sust_stats.calculated_skill_group} ({sust_stats.main_skill}), "
-            + ". ".join(readings)
-            + f".{res_detail} Check which set and persistent buffs are toggled on in game."
+        alt_spirit_ok = (
+            alt_stats is not None
+            and alt_stats.spirit_calculated
+            and alt_stats.spirit_unreserved >= 0
         )
+        if ws2_populated and (alt_spirit_ok or has_both_generic_auras):
+            is_dual_ws_spirit_overlap = True
+            warning_codes.append("spirit_dual_weapon_set_overlap")
+            warnings.append(
+                f"Dual-weapon-set Spirit overlap on group #{sust_stats.calculated_skill_group} "
+                f"({sust_stats.main_skill}), "
+                + ". ".join(readings)
+                + f".{res_detail} PoB2 defaults generic persistent auras/buffs to 'Both' weapon "
+                "sets simultaneously — assign per-set buffs to Set 1 vs Set 2 in PoB2 rather "
+                "than treating this as an impossible Spirit overload."
+            )
+        else:
+            warning_codes.append("spirit_over_reserved")
+            tree_only_note = (
+                " Weapon Set 2 only has passive tree overrides (no swap gear or WS2-exclusive "
+                "skills), so this is a real Spirit overload."
+                if ws2_tree_configured
+                else " Check which set and persistent buffs are toggled on in game."
+            )
+            warnings.append(
+                f"PoB2 skill group #{sust_stats.calculated_skill_group} ({sust_stats.main_skill}), "
+                + ". ".join(readings)
+                + f".{res_detail}{tree_only_note}"
+            )
     if ws_raw.get("hasWeaponSwap") and alt_stats is None:
         warning_codes.append("weapon_swap_same_set")
         warnings.append(
@@ -545,19 +1096,35 @@ def audit_build(
             warning_codes.append("unsustainable_speed_padding")
         warnings.append(f"[PADDING] {sp_warn}")
 
-    summary_items = res.get("items") or (
-        service.bridge.call("get_build_summary", {"slot": slot, "includeItemRaw": False}).get(
-            "items"
-        )
-        or []
-    )
+    if herbalism_gem and not has_reverie_life_flask:
+        stripped_life_flasks = [
+            sf
+            for sf in stripped
+            if sf.flag in any_life_flask_slots
+            or sf.flag == "conditionUsingFlask"
+            or ("life flask" in sf.reason.lower())
+        ]
+        if stripped_life_flasks:
+            flask_lbl = stripped_life_flasks[0].flag
+            warning_codes.append("herbalism_flask_uptime_padding")
+            warnings.append(
+                f"[PADDING] {herbalism_gem} amplifies temporary Life Flask recovery — active "
+                f"Life Flask uptime ({flask_lbl}) was stripped as padded EHP / fake flask uptime "
+                "(only permanent with Reverie + a non-unique Life Flask)."
+            )
+
     hc_risks, pinnacle_ready, _ = _evaluate_hc_rip_risks(
         sust_stats,
-        raw_pob_stats=res.get("sustainableStats") or {},
+        raw_pob_stats=sust_stats_raw,
         items=summary_items,
         alternate_stats=alt_stats,
         unknown_resists=unknown_resists,
     )
+    if is_dual_ws_spirit_overlap:
+        hc_risks = [r for r in hc_risks if r.risk_id != "negative_spirit_reservation"]
+        pinnacle_ready = not unknown_resists and not any(
+            r.severity in ("critical", "high") for r in hc_risks
+        )
     for risk in hc_risks:
         if risk.risk_id.startswith("uncapped_"):
             warnings.append(risk.title)
@@ -593,11 +1160,24 @@ def audit_build(
                 "swapping silently disables gear/gems!"
             )
         if alt_stats.spirit_calculated and alt_stats.spirit_unreserved < 0:
-            swap_warns.append(
-                f"PoB2 skill group #{alt_stats.calculated_skill_group} "
-                f"({alt_stats.main_skill}), {_spirit_reading(alt_stats)}. "
-                "Check which reservations are enabled on this set."
-            )
+            if (
+                ws2_populated
+                and sust_stats.spirit_calculated
+                and sust_stats.spirit_unreserved >= 0
+                and has_both_generic_auras
+            ):
+                warning_codes.append("spirit_dual_weapon_set_overlap")
+                warnings.append(
+                    f"Dual-weapon-set Spirit overlap on alternate Weapon Set "
+                    f"{ws_raw.get('alternateSet', 2)}: {_spirit_reading(alt_stats)} — "
+                    "PoB2 defaults generic persistent buffs to 'Both' weapon sets simultaneously."
+                )
+            else:
+                swap_warns.append(
+                    f"PoB2 skill group #{alt_stats.calculated_skill_group} "
+                    f"({alt_stats.main_skill}), {_spirit_reading(alt_stats)}. "
+                    "Check which reservations are enabled on this set."
+                )
         newly_uncapped = []
         alternate_resistances = _elemental_resistances(alt_stats)
         for rn, (base_r, base_missing) in _elemental_resistances(sust_stats).items():
@@ -819,6 +1399,30 @@ def audit_build(
         skills_info,
         has_headhunter=bool(res.get("hasHeadhunter")),
     )
+    if has_reverie_life_flask:
+        synergy_label = (
+            f"Reverie + {reverie_flask_name} + {herbalism_gem}"
+            if herbalism_gem
+            else f"Reverie + {reverie_flask_name}"
+        )
+        herb_note = (
+            f" {herbalism_gem} is exempt from fake-flask-uptime / padded-EHP warnings."
+            if herbalism_gem
+            else ""
+        )
+        unmodeled_mechanics.append(
+            UnmodeledMechanicWarning(
+                code="reverie_constant_life_flask_synergy",
+                skill_or_item=synergy_label,
+                severity="info",
+                reason=(
+                    f"Reverie applies non-unique Life Flask ({reverie_flask_name}) constantly — "
+                    f"permanent Life Flask recovery synergy.{herb_note} Note: PoB2 does not "
+                    "natively model Reverie's constant Life Flask or less-recovery modifiers in "
+                    "sheet regen/EHP."
+                ),
+            )
+        )
     for um in unmodeled_mechanics:
         if um.code not in warning_codes:
             warning_codes.append(um.code)
@@ -833,7 +1437,7 @@ def audit_build(
         dps_inflation_pct=round(total_dps_inf, 2),
         ehp_inflation_pct=round(total_ehp_inf, 2),
         stripped_flags=stripped,
-        unparsed_modifiers=res.get("unparsedModifiers") or [],
+        unparsed_modifiers=filtered_unparsed,
         skill_weapon_sets=skill_weapon_sets,
         spirit_reservations=spirit_reservations,
         unselected_quest_rewards=unselected_quests,

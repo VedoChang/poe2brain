@@ -100,7 +100,10 @@ def execute_ninja_character(
     slot: str = "main",
     audit: bool = False,
     force_refresh: bool = False,
+    full: bool = False,
 ) -> dict[str, Any]:
+    from poe2brain.pob.slim import project_ninja_character
+
     ninja_svc = common.get_ninja_service()
     if probe_timeline:
         timeline = ninja_svc.probe_character_timeline(
@@ -126,7 +129,7 @@ def execute_ninja_character(
         b_svc = ninja_svc._ensure_build_service()
         snap = common.save_pob_slot_snapshot(b_svc, imp.pob_slot)
         out["snapshot_path"] = str(snap)
-    return out
+    return project_ninja_character(out, full=full)
 
 
 @common._mcp_tool
@@ -198,6 +201,7 @@ def poe2_ninja_character(
     slot: str = "main",
     audit: bool = False,
     force_refresh: bool = False,
+    full: bool = False,
     lang: BuildLanguage | None = None,
     open_browser: bool = False,
 ) -> dict[str, Any]:
@@ -213,6 +217,7 @@ def poe2_ninja_character(
             slot=slot,
             audit=audit,
             force_refresh=force_refresh,
+            full=full,
         ),
         lang=lang,
         open_browser=open_browser or None,

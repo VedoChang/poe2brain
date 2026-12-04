@@ -66,6 +66,7 @@ EXPECTED_BUILD_SERVICE_PUBLIC_METHODS = {
     "rank_passive_wheels",
     "prune_passive_nodes",
     "analyze_weapon_set_tree",
+    "ablate_build",
 }
 
 

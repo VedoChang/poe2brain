@@ -464,6 +464,7 @@ class BuildService:
             skills=summary.get("skills"),
             tree=summary.get("tree"),
             config=summary.get("config"),
+            items=summary.get("items"),
         )
 
     def inspect_build(
@@ -482,6 +483,7 @@ class BuildService:
             skills=raw.get("skills"),
             tree=raw.get("tree"),
             config=raw.get("config"),
+            items=raw.get("items"),
         )
         return {
             "slot": raw.get("slot", slot),
@@ -494,6 +496,24 @@ class BuildService:
             "items": raw.get("items") or [],
             "config": raw.get("config") or {},
         }
+
+    def ablate_build(
+        self,
+        slot: str = "main",
+        *,
+        kind: Literal["all", "node", "gem", "item", "config"] = "all",
+        top_k: int = 12,
+        max_candidates_per_kind: int = 10,
+    ) -> Any:
+        from poe2brain.pob.ablate import ablate_build as _ablate_build
+
+        return _ablate_build(
+            self,
+            slot=slot,
+            kind=kind,
+            top_k=top_k,
+            max_candidates_per_kind=max_candidates_per_kind,
+        )
 
     def list_classes(self) -> list[dict[str, Any]]:
         res = self.bridge.call("list_classes")
