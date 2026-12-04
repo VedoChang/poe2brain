@@ -197,6 +197,56 @@ class LiveSlotUpgradeReport(Poe2Model):
     total_market_matches: int = 0
     slot_weights: SlotStatWeights
     candidates: list[LiveUpgradeCandidate] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+_RAW_SPIRIT_PROP_RE = re.compile(r"^Spirit:\s*(\d+)", re.IGNORECASE | re.MULTILINE)
+_RAW_SPIRIT_MOD_RE = re.compile(r"(?<!-)\+(\d+)\s+to\s+Spirit\b", re.IGNORECASE)
+
+
+def _equipped_slot_spirit(
+    service: BuildService,
+    slot_name: str,
+    build_slot: str,
+    items: Sequence[Mapping[str, Any]],
+) -> int:
+    """Return the Spirit supplied by the currently equipped item in `slot_name`."""
+    equipped = next(
+        (it for it in items if isinstance(it, Mapping) and str(it.get("slot") or "") == slot_name),
+        None,
+    )
+    if equipped is None:
+        return 0
+
+    item_names = {
+        str(equipped.get(k) or "").strip()
+        for k in ("name", "title")
+        if str(equipped.get(k) or "").strip()
+    }
+    slot_tag = f"({slot_name})"
+    try:
+        cb = service.explain_calc("Spirit", slot=build_slot)
+        total = 0.0
+        for mod in cb.modifiers:
+            if mod.stat_name != "Spirit" or mod.mod_type != "BASE":
+                continue
+            if not isinstance(mod.value, (int, float)):
+                continue
+            label = mod.source_label.strip()
+            if slot_tag in label or label in item_names:
+                total += float(mod.value)
+        if total > 0:
+            return int(round(total))
+    except Exception:
+        pass
+
+    raw_text = str(equipped.get("raw") or "")
+    if not raw_text:
+        return 0
+    prop_match = _RAW_SPIRIT_PROP_RE.search(raw_text)
+    prop_val = int(prop_match.group(1)) if prop_match else 0
+    mod_sum = sum(int(m.group(1)) for m in _RAW_SPIRIT_MOD_RE.finditer(raw_text))
+    return prop_val + mod_sum if prop_val else mod_sum
 
 
 def _to_item_upgrade_diff(
@@ -222,6 +272,40 @@ def _to_item_upgrade_diff(
         dps_per_ex = round(full_delta / price_exalted, 4)
         ehp_per_ex = round(ehp_delta / price_exalted, 4)
 
+    warnings = [str(w) for w in (raw.get("warnings") or []) if str(w).strip()]
+    sp_after_raw = after.get("SpiritUnreserved")
+    spirit_unreserved_after: int | None = (
+        int(round(float(sp_after_raw))) if sp_after_raw is not None else None
+    )
+    if spirit_unreserved_after is not None:
+        breaks_spirit = spirit_unreserved_after < 0
+    else:
+        breaks_spirit = any("insufficient spirit" in w.lower() for w in warnings)
+
+    uncaps_resists = False
+    saw_any_resist = False
+    for elem in ("Fire", "Cold", "Lightning"):
+        b_miss = before.get(f"Missing{elem}Resist")
+        a_miss = after.get(f"Missing{elem}Resist")
+        if b_miss is not None and a_miss is not None:
+            saw_any_resist = True
+            if float(a_miss) > 0.0 and float(a_miss) > float(b_miss):
+                uncaps_resists = True
+                break
+        else:
+            b_res = before.get(f"{elem}Resist")
+            a_res = after.get(f"{elem}Resist")
+            if a_res is not None:
+                saw_any_resist = True
+                if float(a_res) < 75.0 and (b_res is None or float(a_res) < float(b_res)):
+                    uncaps_resists = True
+                    break
+    if not saw_any_resist:
+        uncaps_resists = any("resistance uncapped" in w.lower() for w in warnings)
+
+    breaks_attrs = any("unmet " in w.lower() and "requirement" in w.lower() for w in warnings)
+    is_brick = breaks_spirit or uncaps_resists or breaks_attrs
+
     cand_info = raw.get("candidate") or {}
     label = raw.get("label") or cand_info.get("name") or raw.get("id")
 
@@ -245,6 +329,10 @@ def _to_item_upgrade_diff(
         es_delta=float(delta.get("EnergyShield") or 0.0),
         mana_delta=float(delta.get("Mana") or 0.0),
         spirit_unreserved_delta=int(round(float(delta.get("SpiritUnreserved") or 0.0))),
+        spirit_unreserved_after=spirit_unreserved_after,
+        breaks_spirit=breaks_spirit,
+        uncaps_resists=uncaps_resists,
+        is_brick=is_brick,
         phys_max_hit_delta=float(delta.get("PhysicalMaximumHitTaken") or 0.0),
         elemental_max_hit_delta=float(delta.get("ElementalMaximumHitTaken") or 0.0),
         chaos_max_hit_delta=float(delta.get("ChaosMaximumHitTaken") or 0.0),
@@ -256,6 +344,7 @@ def _to_item_upgrade_diff(
         },
         dps_per_exalted=dps_per_ex,
         ehp_per_exalted=ehp_per_ex,
+        warnings=warnings,
     )
 
 
@@ -976,6 +1065,7 @@ def find_live_slot_upgrades(
     )
 
     lock_ctx = pob_lock if pob_lock is not None else nullcontext()
+    report_warnings: list[str] = []
     with lock_ctx:
         slot_weights = service.compute_slot_trade_weights(
             slot_name,
@@ -991,7 +1081,29 @@ def find_live_slot_upgrades(
             raise Pob2BridgeError(
                 f"PoB2 could not generate a weighted trade2 query for slot {slot_name!r}"
             )
-        level = service.get_stats(build_slot).level
+        inspected = service.inspect_build(build_slot, include_item_raw=True)
+        stats: BuildStats = inspected["stats"]
+        level = stats.level
+        if stats.unresolved_equipment_slots:
+            report_warnings.append(
+                f"Partial build warning: unresolved equipment slots "
+                f"({', '.join(stats.unresolved_equipment_slots)}) are empty in PoB2 — "
+                "upgrade DPS/EHP and resistance/Spirit deltas may be skewed until those slots "
+                "have valid item text."
+            )
+        if min_spirit == 0 and (stats.spirit_calculated or stats.spirit_reserved > 0):
+            equipped_slot_spirit = _equipped_slot_spirit(
+                service, slot_name, build_slot, inspected.get("items") or []
+            )
+            if equipped_slot_spirit > 0:
+                inferred_spirit = max(0, equipped_slot_spirit - stats.spirit_unreserved)
+                if inferred_spirit > 0:
+                    min_spirit = inferred_spirit
+                    report_warnings.append(
+                        f"Auto-inferred min_spirit={min_spirit} for {slot_name} "
+                        f"(equipped item supplies +{equipped_slot_spirit} Spirit with "
+                        f"{stats.spirit_unreserved:+d} unreserved)."
+                    )
     filters = payload["query"]["filters"]
     filters.setdefault("req_filters", {"filters": {}})["filters"]["lvl"] = {"max": level}
     required_stats = []
@@ -1054,6 +1166,7 @@ def find_live_slot_upgrades(
             total_market_matches=market.total,
             slot_weights=slot_weights,
             candidates=[],
+            warnings=report_warnings,
         )
 
     batch_inputs: list[dict[str, Any]] = []
@@ -1137,7 +1250,6 @@ def find_live_slot_upgrades(
         raw_gain = objective_gain(raw_diff)
         score = raw_gain / base_price if sort_by_value else raw_gain
         effective_price_ex = base_price
-        chosen_res = raw_res
         top_applied: list[str] = []
         top_cost = 0.0
         top_res = results_by_id.get(f"__topoff__{lid}")
@@ -1150,14 +1262,17 @@ def find_live_slot_upgrades(
                 )
                 top_gain = objective_gain(top_diff)
                 top_score = top_gain / all_in if sort_by_value else top_gain
-                if top_gain > raw_gain and top_score > score:
+                if (
+                    (not top_diff.is_brick or raw_diff.is_brick)
+                    and top_gain > raw_gain
+                    and top_score > score
+                ):
                     diff_model = top_diff
-                    chosen_res = top_res
                     score = top_score
                     effective_price_ex = all_in
                     top_applied = materials
                     top_cost = material_cost
-        warns = [str(w) for w in (chosen_res.get("warnings") or [])]
+        warns = list(diff_model.warnings)
         if lid in topoff_warnings:
             warns.append(topoff_warnings[lid])
 
@@ -1184,6 +1299,7 @@ def find_live_slot_upgrades(
     secondary = "full_dps_delta" if metric == "TotalEHP" else "total_ehp_delta"
     scored.sort(
         key=lambda pair: (
+            pair[1].upgrade_diff.is_brick,
             -pair[0],
             pair[1].effective_total_cost_exalted,
             -getattr(pair[1].upgrade_diff, secondary),
@@ -1207,4 +1323,5 @@ def find_live_slot_upgrades(
         total_market_matches=market.total,
         slot_weights=slot_weights,
         candidates=ranked_candidates,
+        warnings=report_warnings,
     )

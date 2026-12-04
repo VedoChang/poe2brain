@@ -198,7 +198,7 @@ def poe2_ninja_character(
     slot: str = "main",
     audit: bool = False,
     force_refresh: bool = False,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
     open_browser: bool = False,
 ) -> dict[str, Any]:
     """Import a live poe.ninja character, probe time-machine timeline, or load/audit in PoB2."""

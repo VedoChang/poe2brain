@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
+from dataclasses import dataclass
 from functools import cache
 from typing import Any, Literal
 
@@ -86,6 +88,144 @@ def _normalize_category(category: str | None) -> str | None:
     return _CATEGORY_ALIASES.get(key, key) if key else None
 
 
+@dataclass(frozen=True, slots=True)
+class _SqliteArtIndex:
+    unique_by_dds: dict[str, str]
+    unique_by_leaf: dict[str, str]
+    augment_by_dds: dict[str, str]
+    augment_by_leaf: dict[str, str]
+    gem_by_dds: dict[str, str]
+    gem_by_leaf: dict[str, str]
+
+
+@cache
+def _get_sqlite_art_index() -> _SqliteArtIndex:
+    """Load build-time `dds_file` and `art_leaf` maps from SQLite `uniques`, `augments`, `gems`."""
+    unique_by_dds: dict[str, str] = {}
+    unique_by_leaf: dict[str, str] = {}
+    augment_by_dds: dict[str, str] = {}
+    augment_by_leaf: dict[str, str] = {}
+    gem_by_dds: dict[str, str] = {}
+    gem_by_leaf: dict[str, str] = {}
+
+    from poe2brain.knowledge.db import GamedataDB
+
+    try:
+        with GamedataDB(auto_sync=False) as db:
+            for table, dds_dst, leaf_dst in (
+                ("uniques", unique_by_dds, unique_by_leaf),
+                ("augments", augment_by_dds, augment_by_leaf),
+                ("gems", gem_by_dds, gem_by_leaf),
+            ):
+                cols = {
+                    str(r["name"]) for r in db.query_all(f"PRAGMA table_info({table})")
+                }
+                if "dds_file" not in cols or "art_leaf" not in cols:
+                    continue
+                for row in db.query_all(
+                    f"SELECT name, dds_file, art_leaf FROM {table} "
+                    "WHERE is_live_poe2 = 1 AND (dds_file IS NOT NULL OR art_leaf IS NOT NULL) "
+                    "ORDER BY name ASC"
+                ):
+                    nm = str(row["name"]).strip()
+                    if not nm:
+                        continue
+                    dds = str(row["dds_file"] or "").strip()
+                    leaf = str(row["art_leaf"] or "").strip()
+                    if dds:
+                        dds_dst.setdefault(dds.lower(), nm)
+                    if leaf:
+                        leaf_dst.setdefault(leaf.lower(), nm)
+    except (FileNotFoundError, OSError, ValueError):
+        pass
+
+    return _SqliteArtIndex(
+        unique_by_dds=unique_by_dds,
+        unique_by_leaf=unique_by_leaf,
+        augment_by_dds=augment_by_dds,
+        augment_by_leaf=augment_by_leaf,
+        gem_by_dds=gem_by_dds,
+        gem_by_leaf=gem_by_leaf,
+    )
+
+
+@cache
+def get_jewel_radius_defaults() -> tuple[dict[str, str], dict[str, str]]:
+    """Load `(unique_jewel_radii, base_jewel_radii)` directly from SQLite gamedata."""
+    unique_radii: dict[str, str] = {}
+    base_radii: dict[str, str] = {}
+    base_unique_candidates: dict[str, set[str]] = {}
+    radius_re = re.compile(r"^Radius:\s*(.+)$", re.IGNORECASE)
+    from poe2brain.knowledge.db import GamedataDB
+
+    try:
+        with GamedataDB(auto_sync=False) as db:
+            for row in db.query_all(
+                "SELECT name, base_type, explicits_json FROM uniques WHERE slot_category = 'jewel'"
+            ):
+                uname = str(row["name"] or "").strip()
+                btype = str(row["base_type"] or "").strip()
+                for line in json.loads(str(row["explicits_json"] or "[]")):
+                    m = radius_re.match(str(line).strip())
+                    if m:
+                        rad = m.group(1).strip()
+                        if uname:
+                            unique_radii.setdefault(uname, rad)
+                        if btype:
+                            base_unique_candidates.setdefault(btype, set()).add(rad)
+                        break
+
+            for row in db.query_all(
+                "SELECT name, tags_json FROM base_items WHERE item_class = 'Jewel'"
+            ):
+                bname = str(row["name"] or "").strip()
+                tags = set(json.loads(str(row["tags_json"] or "[]")))
+                if bname and "radius_jewel" in tags:
+                    base_radii.setdefault(bname, "Small")
+    except (FileNotFoundError, OSError, ValueError):
+        return {}, {}
+
+    for btype, rads in base_unique_candidates.items():
+        if len(rads) == 1 and btype not in base_radii and btype not in {
+            "Diamond",
+            "Ruby",
+            "Emerald",
+            "Sapphire",
+        }:
+            base_radii[btype] = next(iter(rads))
+
+    return unique_radii, base_radii
+
+
+def strip_runic_prefix_zh(raw_base_zh: str) -> tuple[bool, bool, str]:
+    """Parse CN runic prefixes (`符文师匠` / `符文`) -> `(runemaster, runeforged, stripped)`."""
+    runemaster = raw_base_zh.startswith("符文师匠")
+    runeforged = (
+        not runemaster and raw_base_zh.startswith("符文") and raw_base_zh not in {"符文之叉"}
+    )
+    stripped = (
+        raw_base_zh.removeprefix("符文师匠")
+        if runemaster
+        else (raw_base_zh.removeprefix("符文") if runeforged else raw_base_zh)
+    )
+    return runemaster, runeforged, stripped
+
+
+def apply_runic_prefix(
+    raw_base_zh: str,
+    base_en: str,
+    catalog: LocaleCatalog | None = None,
+) -> str:
+    """Apply `Runemastered ` / `Runeforged ` prefix to `base_en` when present in `raw_base_zh`."""
+    cat = catalog if catalog is not None else get_locale_catalog()
+    runemaster, runeforged, _ = strip_runic_prefix_zh(raw_base_zh)
+    if runemaster and f"Runemastered {base_en}" in cat.all_bases:
+        return f"Runemastered {base_en}"
+    if runeforged and f"Runeforged {base_en}" in cat.all_bases:
+        return f"Runeforged {base_en}"
+    return base_en
+
+
 def _resolve_base_from_dds(
     f_path: str,
     catalog: LocaleCatalog,
@@ -110,16 +250,46 @@ def _resolve_base_from_dds(
 
 
 def _resolve_unique_from_icon(
+    f_path: str | None,
     leaf: str | None,
     catalog: LocaleCatalog,
 ) -> str | None:
-    if not leaf:
-        return None
-    mapped = UNIQUE_ICON_LEAF_MAP.get(leaf.lower())
-    if mapped:
-        return mapped
-    hit = catalog.uniques_by_slug.get(re.sub(r"[^a-z0-9]", "", leaf.lower()))
-    return hit[0] if hit else None
+    art = _get_sqlite_art_index()
+    if f_path:
+        norm_dds = f_path.removeprefix("Art/").removesuffix(".dds").lower()
+        dds_hit = art.unique_by_dds.get(norm_dds)
+        if dds_hit:
+            return dds_hit
+    if leaf:
+        leaf_low = leaf.lower()
+        leaf_hit = art.unique_by_leaf.get(leaf_low)
+        if leaf_hit:
+            return leaf_hit
+        mapped = UNIQUE_ICON_LEAF_MAP.get(leaf_low)
+        if mapped:
+            return mapped
+        slug_hit = catalog.uniques_by_slug.get(re.sub(r"[^a-z0-9]", "", leaf_low))
+        if slug_hit:
+            return slug_hit[0]
+    return None
+
+
+def _resolve_augment_from_icon(
+    f_path: str | None,
+    leaf: str | None,
+    catalog: LocaleCatalog,
+) -> str | None:
+    art = _get_sqlite_art_index()
+    if f_path:
+        norm_dds = f_path.removeprefix("Art/").removesuffix(".dds")
+        hit = catalog.dds_to_augment.get(norm_dds) or art.augment_by_dds.get(norm_dds.lower())
+        if hit:
+            return hit
+    if leaf:
+        hit = art.augment_by_leaf.get(leaf.lower())
+        if hit:
+            return hit
+    return None
 
 
 def _resolve_to_english(
@@ -128,17 +298,11 @@ def _resolve_to_english(
     category: str | None,
     icon_url: str | None,
     catalog: LocaleCatalog,
+    ilvl: int = 82,
 ) -> str | None:
     norm_zh = _ROMAN_SUFFIX_RE.sub(r" \1", cleaned) if cleaned else ""
     f_path, leaf = decode_icon_asset_path(icon_url)
-
-    runemaster = cleaned.startswith("符文师匠")
-    runeforged = not runemaster and cleaned.startswith("符文") and cleaned not in {"符文之叉"}
-    stripped_runic = (
-        cleaned.removeprefix("符文师匠")
-        if runemaster
-        else (cleaned.removeprefix("符文") if runeforged else cleaned)
-    )
+    runemaster, runeforged, stripped_runic = strip_runic_prefix_zh(cleaned)
 
     def _apply_runic(base_en: str) -> str:
         if runemaster and f"Runemastered {base_en}" in catalog.all_bases:
@@ -166,6 +330,14 @@ def _resolve_to_english(
                     return hit
             elif category == "base_item":
                 base_hit = catalog.zh_to_base.get(cleaned) or catalog.zh_to_base.get(stripped_runic)
+                if not base_hit:
+                    alias_base = ZH_TO_EN_ALIASES.get(cleaned) or ZH_TO_EN_ALIASES.get(
+                        stripped_runic
+                    )
+                    if alias_base and (
+                        alias_base in catalog.all_bases or alias_base == "Fists of Stone"
+                    ):
+                        base_hit = alias_base
                 if base_hit:
                     return _apply_runic(base_hit)
             elif category == "augment":
@@ -193,12 +365,20 @@ def _resolve_to_english(
                     return cat_en[alias_hit.lower()]
 
         if category == "unique":
-            return _resolve_unique_from_icon(leaf, catalog)
-        if category == "augment" and f_path:
-            return catalog.dds_to_augment.get(f_path)
+            return _resolve_unique_from_icon(f_path, leaf, catalog)
+        if category == "augment":
+            return _resolve_augment_from_icon(f_path, leaf, catalog)
+        if category == "skill":
+            art = _get_sqlite_art_index()
+            if f_path:
+                g_hit = art.gem_by_dds.get(f_path.removeprefix("Art/").removesuffix(".dds").lower())
+                if g_hit:
+                    return g_hit
+            if leaf:
+                return art.gem_by_leaf.get(leaf.lower())
         if category == "base_item" and f_path:
             return _resolve_base_from_dds(
-                f_path, catalog, runemaster=runemaster, runeforged=runeforged
+                f_path, catalog, runemaster=runemaster, runeforged=runeforged, ilvl=ilvl
             )
         return None
 
@@ -225,18 +405,20 @@ def _resolve_to_english(
         if stripped_runic != cleaned and stripped_runic in catalog.zh_to_base:
             return _apply_runic(catalog.zh_to_base[stripped_runic])
 
-    if f_path and f_path in catalog.dds_to_augment:
-        return catalog.dds_to_augment[f_path]
+    aug_hit = _resolve_augment_from_icon(f_path, leaf, catalog)
+    if aug_hit:
+        return aug_hit
     if f_path and "/Uniques/" in f_path:
-        u_hit = _resolve_unique_from_icon(leaf, catalog)
+        u_hit = _resolve_unique_from_icon(f_path, leaf, catalog)
         if u_hit:
             return u_hit
-    if leaf:
-        u_hit = _resolve_unique_from_icon(leaf, catalog)
-        if u_hit:
-            return u_hit
+    u_hit = _resolve_unique_from_icon(f_path, leaf, catalog)
+    if u_hit:
+        return u_hit
     if f_path:
-        return _resolve_base_from_dds(f_path, catalog, runemaster=runemaster, runeforged=runeforged)
+        return _resolve_base_from_dds(
+            f_path, catalog, runemaster=runemaster, runeforged=runeforged, ilvl=ilvl
+        )
     return None
 
 
@@ -246,6 +428,7 @@ def resolve_entity(
     category: str | None = None,
     icon_url: str | None = None,
     target_locale: str = "en",
+    ilvl: int = 82,
 ) -> str | None:
     """Resolve a PoE2 entity across `en`, `zh-CN`, and `zh-TW`, with DDS icon fallback."""
     dst = _normalize_locale(target_locale)
@@ -255,7 +438,9 @@ def resolve_entity(
         return None
 
     catalog = get_locale_catalog()
-    en_name = _resolve_to_english(cleaned, category=cat, icon_url=icon_url, catalog=catalog)
+    en_name = _resolve_to_english(
+        cleaned, category=cat, icon_url=icon_url, catalog=catalog, ilvl=ilvl
+    )
     if not en_name:
         return None
     if dst == "en":

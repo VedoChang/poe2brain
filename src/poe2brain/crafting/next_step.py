@@ -2,6 +2,7 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Literal
 
@@ -12,7 +13,6 @@ from poe2brain.config import DEFAULT_LEAGUE, GameRealm, get_game_realm
 from poe2brain.crafting.planner import (
     CraftingPlanner,
     PriceBook,
-    _bone_family_for_base,
 )
 from poe2brain.crafting.pool import (
     CraftingMod,
@@ -52,6 +52,8 @@ class CraftNextOption(Poe2Model):
     hit_probability: float
     collateral_brick_prob: float
     expected_step_cost_ex: float | None = None
+    miss_cost_ex: float | None = None
+    expected_total_cost_ex: float | None = None
     eligible_pool_weight: int = 0
     target_weight: int = 0
     is_recovery_step: bool = False
@@ -151,157 +153,6 @@ def _resolve_currency_prices(
         return prices, source, anomalies
 
 
-def _enumerate_next_candidates(
-    engine: ModPoolEngine,
-    state: CraftingState,
-    missing_specs: list[TargetSpec],
-    missing_target_ids: set[str],
-    protected_ids: set[str],
-) -> list[tuple[str, list[str], bool]]:
-    """Enumerate all active-patch legal `(lever_name, omens, is_recovery)` actions."""
-    seen: set[tuple[str, tuple[str, ...]]] = set()
-    candidates: list[tuple[str, list[str], bool]] = []
-
-    def _add(lever_name: str, omens: list[str], *, is_recovery: bool = False) -> None:
-        key = (lever_name, tuple(omens))
-        if key in seen:
-            return
-        seen.add(key)
-        candidates.append((lever_name, omens, is_recovery))
-
-    if state.rarity == ItemRarity.NORMAL:
-        for lv_name, oms in (
-            ("Orb of Transmutation", []),
-            ("Greater Orb of Transmutation", []),
-            ("Perfect Orb of Transmutation", []),
-            ("Orb of Alchemy", []),
-            ("Orb of Alchemy", ["Omen of Sinistral Alchemy"]),
-            ("Orb of Alchemy", ["Omen of Dextral Alchemy"]),
-        ):
-            _add(lv_name, oms)
-        return candidates
-
-    if state.rarity == ItemRarity.MAGIC:
-        if state.has_open_prefix(ItemRarity.MAGIC) or state.has_open_suffix(ItemRarity.MAGIC):
-            for lv_name in (
-                "Orb of Augmentation",
-                "Greater Orb of Augmentation",
-                "Perfect Orb of Augmentation",
-            ):
-                _add(lv_name, [])
-        for reg in ("Regal Orb", "Greater Regal Orb", "Perfect Regal Orb"):
-            _add(reg, [])
-            _add(reg, ["Omen of Sinistral Coronation"])
-            _add(reg, ["Omen of Dextral Coronation"])
-        for ess in engine.list_levers("essence", active_only=True):
-            if ess.forced_mods and any(
-                mid in missing_target_ids for mid in ess.forced_mods.values()
-            ):
-                _add(ess.name, [])
-        needs_magic_clear = (
-            any(sp.is_family_blocked_by_junk(state) for sp in missing_specs)
-            or (
-                any(sp.affix_side == AffixSide.PREFIX for sp in missing_specs)
-                and not state.has_open_prefix(ItemRarity.MAGIC)
-            )
-            or (
-                any(sp.affix_side == AffixSide.SUFFIX for sp in missing_specs)
-                and not state.has_open_suffix(ItemRarity.MAGIC)
-            )
-        )
-        if needs_magic_clear and state.mods:
-            _add("Orb of Annulment", [], is_recovery=True)
-        return candidates
-
-    if state.rarity == ItemRarity.RARE:
-        max_p, max_s = state.max_slots_for_rarity(ItemRarity.RARE)
-        open_p = max(0, max_p - state.prefix_count)
-        open_s = max(0, max_s - state.suffix_count)
-        open_total = open_p + open_s
-
-        for ex in ("Exalted Orb", "Greater Exalted Orb", "Perfect Exalted Orb"):
-            if open_total > 0:
-                _add(ex, [])
-            if open_p > 0:
-                _add(ex, ["Omen of Sinistral Exaltation"])
-            if open_s > 0:
-                _add(ex, ["Omen of Dextral Exaltation"])
-            if open_total >= 2:
-                _add(ex, ["Omen of Greater Exaltation"])
-            if open_total > 0 and state.quality > 0 and state.catalyst_tag:
-                _add(ex, ["Omen of Catalysing Exaltation"])
-
-        if state.mods:
-            for ch in ("Chaos Orb", "Greater Chaos Orb", "Perfect Chaos Orb"):
-                _add(ch, [])
-                _add(ch, ["Omen of Whittling"])
-                _add(ch, ["Omen of Sinistral Erasure"])
-                _add(ch, ["Omen of Dextral Erasure"])
-
-            for cat in ("perfect_or_corrupted_essence", "alloy"):
-                for lv in engine.list_levers(cat, active_only=True):
-                    if lv.name == "Essence of the Abyss":
-                        continue
-                    if not any(mid in missing_target_ids for mid in lv.forced_mods.values()):
-                        continue
-                    _add(lv.name, [])
-                    _add(lv.name, ["Omen of Sinistral Crystallisation"])
-                    _add(lv.name, ["Omen of Dextral Crystallisation"])
-
-        if not state.has_desecrated:
-            bfam = _bone_family_for_base(state.base)
-            if bfam:
-                has_desec_target = any(
-                    m.mod_id in missing_target_ids
-                    for m in engine.get_mod_tiers(state.base.poe2db_slug, "desecrated")
-                )
-                bone_tiers = ["Preserved", "Ancient"]
-                if state.ilvl <= 64:
-                    bone_tiers.insert(0, "Gnawed")
-                for bt in bone_tiers:
-                    bname = f"{bt} {bfam}"
-                    _add(bname, [])
-                    _add(bname, ["Omen of Sinistral Necromancy"])
-                    _add(bname, ["Omen of Dextral Necromancy"])
-                    if has_desec_target:
-                        _add(bname, ["Omen of Abyssal Echoes"])
-                        if bfam in ("Jawbone", "Collarbone"):
-                            for b_omen in (
-                                "Omen of the Liege",
-                                "Omen of the Blackblooded",
-                                "Omen of the Sovereign",
-                            ):
-                                _add(bname, [b_omen])
-                                _add(bname, [b_omen, "Omen of Abyssal Echoes"])
-
-        # Recovery / unblocking Annulment moves
-        has_unprotected_desecrated = any(
-            m.is_desecrated and not m.fractured and m.mod_id not in protected_ids
-            for m in state.mods
-        )
-        if has_unprotected_desecrated:
-            _add("Orb of Annulment", ["Omen of Light"], is_recovery=True)
-
-        need_p_space = any(
-            sp.affix_side == AffixSide.PREFIX
-            and (open_p == 0 or sp.is_family_blocked_by_junk(state))
-            for sp in missing_specs
-        )
-        need_s_space = any(
-            sp.affix_side == AffixSide.SUFFIX
-            and (open_s == 0 or sp.is_family_blocked_by_junk(state))
-            for sp in missing_specs
-        )
-        if need_p_space and state.prefix_count > 0:
-            _add("Orb of Annulment", ["Omen of Sinistral Annulment"], is_recovery=True)
-        if need_s_space and state.suffix_count > 0:
-            _add("Orb of Annulment", ["Omen of Dextral Annulment"], is_recovery=True)
-        if (need_p_space or need_s_space) and state.mods:
-            _add("Orb of Annulment", [], is_recovery=True)
-
-    return candidates
-
-
 def _format_existing_mod(mod: CraftingMod) -> str:
     flags: list[str] = [mod.affix_side.value, f"T{mod.display_tier}", f"req={mod.required_level}"]
     if mod.fractured:
@@ -353,7 +204,7 @@ def recommend_craft_next(
     protect_existing: bool = True,
     max_options: int = 8,
 ) -> CraftNextReport:
-    """Recommend optimal next crafting step and stop-loss verdict for a Ctrl+C PoE2 item."""
+    """Recommend optimal next crafting step via exact Bellman Q*(s, a) and stop-loss verdict."""
     targets = [t.strip() for t in target_mods if t and t.strip()]
     if not targets:
         raise ValueError("recommend_craft_next requires at least one target modifier.")
@@ -364,7 +215,7 @@ def recommend_craft_next(
     if base_cost_ex is not None and base_cost_ex < 0:
         raise ValueError(f"base_cost_ex must be >= 0 when provided, got {base_cost_ex}.")
 
-    # Guard against removed levers passed accidentally as target names
+    # Guard against removed / PoE1 levers passed accidentally as target names
     for t in targets:
         t_low = t.lower()
         if "homogenis" in t_low or "homogeniz" in t_low or "recombinat" in t_low:
@@ -391,6 +242,9 @@ def recommend_craft_next(
     warnings: list[str] = []
     if anomalies:
         warnings.extend(anomalies[:3])
+
+    # Surface deterministic T2-T4 Essence shortcuts whenever unqualified targets defaulted to <=T1
+    warnings.extend(engine.find_essence_tier_shortcuts(state.base, state.ilvl, missing_specs))
 
     existing_mod_labels = [_format_existing_mod(m) for m in state.mods]
     matched_labels = [sp.label for sp in matched_specs]
@@ -431,21 +285,6 @@ def recommend_craft_next(
             warnings=warnings,
         )
 
-    # Fresh craft benchmark cost (includes eff_base_cost per attempted fresh base)
-    fresh_plan = planner.plan_craft(
-        base=state.base.name,
-        ilvl=state.ilvl,
-        target_mods=targets,
-        currency_prices_ex=prices,
-        starting_state=None,
-        base_cost_ex=eff_base_cost,
-        league=league,
-        n_sims=600,
-        seed=42,
-        use_fallback_prices=True,
-    )
-    fresh_craft_cost_ex = round(fresh_plan.expected_cost_exalted, 2)
-
     # Check unmodifiable states (Corrupted / Mirrored / Fractured lock-out)
     unmodifiable_reason: str | None = None
     if parsed_item.corrupted:
@@ -456,6 +295,18 @@ def recommend_craft_next(
         unmodifiable_reason = _has_irreversible_fracture_block(state, missing_specs)
 
     if unmodifiable_reason is not None:
+        fresh_sol = planner.solve_mdp(
+            state.base,
+            state.ilvl,
+            specs,
+            price_book,
+            starting_state=None,
+            base_cost_ex=eff_base_cost,
+            can_restart=True,
+            use_fallback_prices=True,
+            protect_existing=False,
+        )
+        fresh_craft_cost_ex = round(fresh_sol.restart_cost_ex, 2)
         warnings.append(unmodifiable_reason)
         if buy_price_ex is not None and buy_price_ex <= fresh_craft_cost_ex:
             verdict: StopLossVerdict = "buy_finished"
@@ -499,6 +350,24 @@ def recommend_craft_next(
             warnings=warnings,
         )
 
+    # Solve unified exact Bellman MDP ONCE (covers both fresh Normal anchor and current state!)
+    sol = planner.solve_mdp(
+        state.base,
+        state.ilvl,
+        specs,
+        price_book,
+        starting_state=state,
+        base_cost_ex=eff_base_cost,
+        can_restart=True,
+        use_fallback_prices=True,
+        protect_existing=protect_existing,
+        include_normal_anchor=True,
+    )
+    fresh_craft_cost_ex = (
+        round(sol.restart_cost_ex, 2) if math.isfinite(sol.restart_cost_ex) else 0.0
+    )
+    init_id = sol.init_state_id
+
     # Identify protected mods (matched targets, or existing high-tier non-blocking mods)
     blocked_target_families = {
         sp.family_id for sp in missing_specs if sp.is_family_blocked_by_junk(state)
@@ -519,17 +388,21 @@ def recommend_craft_next(
                 protected_ids.update(m.mod_id for m in high_tier)
 
     missing_target_ids: set[str] = {mid for sp in missing_specs for mid in sp.matching_mod_ids}
-    candidate_specs = _enumerate_next_candidates(
-        engine, state, missing_specs, missing_target_ids, protected_ids
+    legal_specs = engine.enumerate_legal_actions(
+        state,
+        missing_target_ids,
+        include_recovery=True,
+        missing_specs=missing_specs,
+        protected_ids=protected_ids,
     )
 
     options: list[CraftNextOption] = []
-    for lv_name, om_list, is_recovery in candidate_specs:
+    for act_spec in legal_specs:
         res: PoolEvalResult = engine.evaluate_action(
             state,
             missing_target_ids,
-            lv_name,
-            om_list,
+            act_spec.lever_name,
+            list(act_spec.omens),
             protected_mod_ids=protected_ids,
         )
         if res.hit_probability <= 0.0:
@@ -539,16 +412,25 @@ def recommend_craft_next(
             continue
 
         exp_step_cost = step_cost / res.hit_probability
+        q_eval = sol.eval_single_action_q(init_id, res.lever, res.omens, step_cost)
+        if q_eval is not None and math.isfinite(q_eval[0]):
+            q_total, miss_cost, _ = q_eval
+        else:
+            # Fallback if an action is outside the MDP action set (e.g. non-improving fracture)
+            miss_cost = (1.0 - res.hit_probability) * fresh_craft_cost_ex
+            q_total = step_cost + miss_cost
+
         omen_str = " + ".join(o.name for o in res.omens) if res.omens else None
         action_label = f"{res.lever.name} + {omen_str}" if omen_str else res.lever.name
 
         note_parts: list[str] = []
-        if is_recovery:
+        if act_spec.is_recovery:
             note_parts.append("Recovery/unblock step")
         if res.notes:
             note_parts.append(res.notes)
         if protect_existing and protected_ids:
             note_parts.append(f"collateral_risk={res.collateral_remove_probability:.1%}")
+        note_parts.append(f"E[total]={q_total:.2f} Ex (miss_cost={miss_cost:.2f} Ex)")
 
         options.append(
             CraftNextOption(
@@ -564,52 +446,37 @@ def recommend_craft_next(
                 hit_probability=round(res.hit_probability, 6),
                 collateral_brick_prob=round(res.collateral_remove_probability, 6),
                 expected_step_cost_ex=round(exp_step_cost, 3),
+                miss_cost_ex=round(miss_cost, 3),
+                expected_total_cost_ex=round(q_total, 3),
                 eligible_pool_weight=res.eligible_pool_weight,
                 target_weight=res.target_weight,
-                is_recovery_step=is_recovery,
+                is_recovery_step=act_spec.is_recovery,
                 notes="; ".join(note_parts),
             )
         )
 
-    # Prioritize 0% collateral safety first (when protecting existing mods), direct hits
-    # over pure slot-clearing recoveries within the same safety tier, then lowest E[step cost].
+    # Rank strictly by exact Bellman Q*(s, a) = c(a) + E[V*(s')], honoring 0%-collateral
+    # protection tier first when caller requested `protect_existing=True`.
     use_safety_priority = protect_existing and bool(protected_ids)
     options.sort(
         key=lambda opt: (
             (0 if opt.collateral_brick_prob == 0.0 else 1) if use_safety_priority else 0,
-            1 if opt.is_recovery_step else 0,
-            round(opt.collateral_brick_prob, 6) if use_safety_priority else 0.0,
-            opt.expected_step_cost_ex if opt.expected_step_cost_ex is not None else float("inf"),
+            opt.expected_total_cost_ex if opt.expected_total_cost_ex is not None else float("inf"),
             -opt.hit_probability,
         )
     )
     ranked_options = options[:max_options]
     recommended = ranked_options[0] if ranked_options else None
 
-    # Estimate remaining cost to finish from current item state (sunk base cost = 0)
+    # Exact Bellman remaining cost to continue from current item state (sunk base cost = 0)
     if state.rarity == ItemRarity.NORMAL and not state.mods:
         est_remaining_ex: float | None = round(max(0.0, fresh_craft_cost_ex - eff_base_cost), 2)
+    elif recommended is not None and recommended.expected_total_cost_ex is not None:
+        est_remaining_ex = round(recommended.expected_total_cost_ex, 2)
     else:
-        rem_plan = planner.plan_craft(
-            base=state.base.name,
-            ilvl=state.ilvl,
-            target_mods=targets,
-            currency_prices_ex=prices,
-            starting_state=state,
-            base_cost_ex=0.0,
-            league=league,
-            n_sims=600,
-            seed=42,
-            use_fallback_prices=True,
-        )
-        if rem_plan.policy_steps and rem_plan.expected_cost_exalted > 0.0:
-            est_remaining_ex = round(rem_plan.expected_cost_exalted, 2)
-        elif recommended is not None and recommended.expected_step_cost_ex is not None:
-            est_remaining_ex = round(recommended.expected_step_cost_ex, 2)
-        else:
-            est_remaining_ex = None
+        est_remaining_ex = None
 
-    # Stop-loss decision: minimize expected future Exalted spend across continue / restart / buy
+    # Stop-loss decision: directly consistent with Bellman V*(s) vs V_restart vs buy_price_ex
     if est_remaining_ex is None:
         if buy_price_ex is not None and buy_price_ex <= fresh_craft_cost_ex:
             verdict = "buy_finished"
@@ -634,13 +501,14 @@ def recommend_craft_next(
             f"{est_remaining_ex - buy_price_ex:.1f} Ex vs finishing this item "
             f"({est_remaining_ex:.1f} Ex) and beats a fresh craft ({fresh_craft_cost_ex:.1f} Ex)."
         )
-    elif est_remaining_ex > fresh_craft_cost_ex * 1.05:
+    elif est_remaining_ex > fresh_craft_cost_ex * 1.01:
         verdict = "sell_or_restart"
         extra_buy = f" (market finished: {buy_price_ex:.1f} Ex)" if buy_price_ex is not None else ""
         rationale = (
-            f"Cut losses and sell/restart: finishing this item costs ~{est_remaining_ex:.1f} Ex, "
-            f"which is {est_remaining_ex - fresh_craft_cost_ex:.1f} Ex more than starting a fresh "
-            f"craft ({fresh_craft_cost_ex:.1f} Ex, base={eff_base_cost:.1f} Ex){extra_buy}."
+            f"Cut losses and sell/restart: continuing on this item has Bellman E[total]="
+            f"{est_remaining_ex:.1f} Ex, which is {est_remaining_ex - fresh_craft_cost_ex:.1f} Ex "
+            f"more than starting fresh ({fresh_craft_cost_ex:.1f} Ex, base={eff_base_cost:.1f} Ex)"
+            f"{extra_buy}."
         )
     else:
         verdict = "continue"
@@ -651,7 +519,7 @@ def recommend_craft_next(
             else ""
         )
         rationale = (
-            f"Continue crafting: finishing from current state costs ~{est_remaining_ex:.1f} Ex "
+            f"Continue crafting: optimal Bellman path costs ~{est_remaining_ex:.1f} Ex "
             f"vs {fresh_craft_cost_ex:.1f} Ex fresh (saves {max(0.0, savings_vs_fresh):.1f} Ex)"
             f"{buy_note}."
         )

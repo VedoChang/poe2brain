@@ -13,10 +13,9 @@ from poe2brain.knowledge.service import KnowledgeService
 from poe2brain.models.builds import QuestRewardStatus
 from poe2brain.pob.fix_gaps.models import GapFixReport, GapFixStep
 from poe2brain.pob.fix_gaps.parsers import (
-    _ATTR_RUNE_SPECS,
     _CATALYST_SPECS,
-    _ELE_RUNE_SPECS,
     _PASSIVE_QUERY_BY_KEY,
+    AugmentSlotCatalog,
     _any_remaining_gap,
     _apply_gains_to_remaining,
     _build_deficits,
@@ -189,37 +188,11 @@ def fix_build_gaps(
     # ------------------------------------------------------------------
     # Stage 2: Overwriteable Armour/Shield/Focus/Weapon Rune & Soul Core swaps
     # ------------------------------------------------------------------
-    aug_cache: dict[str, tuple[dict[str, list[str]], bool]] = {}
-
     with GamedataDB() as db:
         ks = KnowledgeService(db=db)
-
-        def _lookup_augment(aug_name: str) -> tuple[dict[str, list[str]], bool]:
-            if aug_name not in aug_cache:
-                eff_map: dict[str, list[str]] = {}
-                overwritable = True
-                for h in ks.inspect_augment(aug_name, limit=6):
-                    if h.name.lower() == aug_name.lower():
-                        eff_map = {
-                            str(k): [str(x) for x in v] for k, v in (h.slot_effects or {}).items()
-                        }
-                        overwritable = h.can_overwrite_in_socket and (not h.is_socket_bound)
-                        break
-                aug_cache[aug_name] = (eff_map, overwritable)
-            return aug_cache[aug_name]
-
-        def _augment_slot_effect(
-            aug_name: str, slot_keys: tuple[str, ...], fallback_line: str
-        ) -> tuple[str, dict[str, float], dict[str, int]]:
-            eff_map, _ = _lookup_augment(aug_name)
-            chosen_line = fallback_line
-            for sk in slot_keys:
-                vals = eff_map.get(sk)
-                if vals:
-                    chosen_line = str(vals[0])
-                    break
-            r_g, a_g = _parse_stat_gains(chosen_line)
-            return chosen_line, r_g, a_g
+        aug_catalog = AugmentSlotCatalog(ks)
+        ele_rune_specs = aug_catalog.ele_resist_specs()
+        chaos_rune_name, chaos_rune_gain, chaos_rune_line = aug_catalog.chaos_resist_spec()
 
         armour_slots = {"Body Armour", "Helmet", "Gloves", "Boots"}
         weapon_slots = {"Weapon 1", "Weapon 2"}
@@ -265,7 +238,7 @@ def fix_build_gaps(
             replaceable_runes: list[tuple[str, dict[str, float], dict[str, int]]] = []
 
             for r_name in equipped_runes:
-                eff_map, overwritable = _lookup_augment(r_name)
+                eff_map, overwritable = aug_catalog.lookup(r_name)
                 if not overwritable:
                     locked_runes.append(r_name)
                     continue
@@ -332,44 +305,43 @@ def fix_build_gaps(
         def _pick_attr_rune(
             attr_key: str, needed: int
         ) -> tuple[str, str, dict[str, float], dict[str, int]]:
-            greater_spec, perfect_spec = _ATTR_RUNE_SPECS[attr_key]
-            if needed > greater_spec[1]:
-                r_name, _val, fallback = perfect_spec
-            else:
-                r_name, _val, fallback = greater_spec
-            line, r_g, a_g = _augment_slot_effect(r_name, ("All", "Armour"), fallback)
-            if not a_g:
-                a_g = {attr_key: perfect_spec[1] if needed > greater_spec[1] else greater_spec[1]}
-            return r_name, line, r_g, a_g
+            greater_spec, perfect_spec = aug_catalog.attr_rune_specs(attr_key)
+            r_name, val, mod_line = perfect_spec if needed > greater_spec[1] else greater_spec
+            r_g, a_g = _parse_stat_gains(mod_line)
+            if not a_g and val > 0:
+                a_g = {attr_key: val}
+            return r_name, mod_line, r_g, a_g
 
         if _any_remaining_gap(rem_res, rem_attr):
             # Pass 2A: Elemental resists + Chaos resist on Armour/Shield/Focus sockets
             for entry in armour_inv:
-                while entry["free_cnt"] > 0 and any(
-                    rem_res[k] > 0.0 for k in ("fire", "cold", "lightning")
+                while (
+                    entry["free_cnt"] > 0
+                    and ele_rune_specs
+                    and any(rem_res[k] > 0.0 for k in ("fire", "cold", "lightning"))
                 ):
-                    ele_key, r_name, fallback_val, fallback_line = max(
-                        _ELE_RUNE_SPECS, key=lambda spec: rem_res[spec[0]]
+                    ele_key, r_name, gain_val, mod_line = max(
+                        ele_rune_specs, key=lambda spec: rem_res[spec[0]]
                     )
                     if rem_res[ele_key] <= 0.0:
                         break
-                    mod_line, r_g, a_g = _augment_slot_effect(r_name, ("Armour",), fallback_line)
-                    if not r_g:
-                        r_g = {ele_key: fallback_val}
+                    r_g, a_g = _parse_stat_gains(mod_line)
+                    if not r_g and gain_val > 0:
+                        r_g = {ele_key: gain_val}
                     entry["new_runes"].append((r_name, mod_line, r_g, a_g))
                     entry["free_cnt"] -= 1
                     _apply_gains_to_remaining(r_g, a_g, rem_res, rem_attr)
 
                 while (
-                    entry["free_cnt"] > 0 and (not stats.chaos_immune) and rem_res["chaos"] > 0.0
+                    entry["free_cnt"] > 0
+                    and (not stats.chaos_immune)
+                    and rem_res["chaos"] > 0.0
+                    and chaos_rune_gain > 0.0
                 ):
-                    r_name = "Soul Core of Tacati"
-                    mod_line, r_g, a_g = _augment_slot_effect(
-                        r_name, ("Armour",), "+13% to Chaos Resistance"
-                    )
+                    r_g, a_g = _parse_stat_gains(chaos_rune_line)
                     if not r_g:
-                        r_g = {"chaos": 13.0}
-                    entry["new_runes"].append((r_name, mod_line, r_g, a_g))
+                        r_g = {"chaos": chaos_rune_gain}
+                    entry["new_runes"].append((chaos_rune_name, chaos_rune_line, r_g, a_g))
                     entry["free_cnt"] -= 1
                     _apply_gains_to_remaining(r_g, a_g, rem_res, rem_attr)
 

@@ -356,3 +356,37 @@ def test_budget_limits_reject_instead_of_truncating(buyer: BuildService) -> None
         and empty.offers_received == len(many)
     )
     assert empty.plans[0].feasible_combinations == 1 and not empty.plans[0].picks
+    assert empty.plans[0].total_gold_fee == 0
+
+
+def test_budget_plan_total_gold_fee_and_unresolved_slot_warning(buyer: BuildService) -> None:
+    import json
+
+    one = offer(
+        "Ring 1", "Gold Fee Cold", 0.1, "+30% to Cold Resistance", "30% increased Lightning Damage"
+    )
+    one.gold_fee = 1250
+    two = offer(
+        "Ring 2", "Gold Fee Fire", 0.2, "+30% to Fire Resistance", "35% increased Lightning Damage"
+    )
+    two.gold_fee = 2400
+    report = plan_budget_upgrades(buyer, slot="buyer", offers=[one, two], budgets=[0.3])
+    assert report.plans[0].total_gold_fee == 3650
+    assert report.warnings == []
+
+    partial_doc = {
+        "name": "Partial Budget Test",
+        "items": [
+            {
+                "inventory_id": "Boots1",
+                "additional_text": (
+                    "Rarity: RARE\nTest Treads\nStraw Sandals\nImplicits: 0\n+23 to maximum Life"
+                ),
+            },
+            {"inventory_id": "Belt1", "additional_text": "Placeholder belt note"},
+        ],
+    }
+    buyer.load_build(json.dumps(partial_doc), level=40, slot="partial_budget")
+    partial_rep = plan_budget_upgrades(buyer, slot="partial_budget", offers=[], budgets=[10])
+    assert partial_rep.baseline.unresolved_equipment_slots == ["Belt1"]
+    assert any("Belt1" in w for w in partial_rep.warnings)

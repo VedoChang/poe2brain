@@ -1023,3 +1023,32 @@ def test_real_pob2_tree_json_loads_cleanly_if_installed() -> None:
     assert sum(1 for v in graph.group_notables.values() if len(v) >= 2) > 100
     class_starts = [nid for nid, info in graph.nodes.items() if info.is_class_start]
     assert len(class_starts) >= 6
+
+
+def test_classify_skill_roles_sqlite_backed_and_fallback() -> None:
+    from poe2brain.pob.tree_ops import classify_skill_role, classify_skill_roles
+
+    expected = {
+        "Arc": "primary_clear",  # prefers ArcPlayer over monster JellyfishNettlerArc
+        "Spark": "primary_clear",
+        "Comet": "boss_burst",
+        "Frost Bomb": "utility_setup",
+        "Elemental Weakness": "curse_mark",
+        "Pounce": "mobility",  # skill_mechanics Travel/Jumping beats gem "mark" tag
+        "Blink": "mobility",
+        "Herald of Thunder": "persistent",
+        "Cast on Critical": "persistent",
+        "Conductivity": "curse_mark",  # legacy fallback when absent from 0.5.5 SQLite
+    }
+    for skill, role in expected.items():
+        assert classify_skill_role(skill) == role, f"{skill} classified unexpectedly"
+
+    grouped = classify_skill_roles(list(expected.keys()))
+    assert grouped == {
+        "primary_clear": ["Arc", "Spark"],
+        "boss_burst": ["Comet"],
+        "utility_setup": ["Frost Bomb"],
+        "curse_mark": ["Elemental Weakness", "Conductivity"],
+        "mobility": ["Pounce", "Blink"],
+        "persistent": ["Herald of Thunder", "Cast on Critical"],
+    }

@@ -27,6 +27,7 @@ from poe2brain.pob.spirit.scoring import (
     _detect_archetype,
     _lookup_skill_mechanics,
     _score_spirit_skill,
+    measure_spirit_skills_in_pob,
 )
 from poe2brain.pob.stats import _to_build_stats
 
@@ -189,6 +190,33 @@ def optimize_spirit_reservations(
     with GamedataDB() as db:
         ks = KnowledgeService(db=db)
 
+        equipped_to_probe: list[tuple[str, int]] = []
+        for sr in raw_reservations:
+            if not isinstance(sr, Mapping) or not sr.get("skillName"):
+                continue
+            if bool(sr.get("enabled", True)) and sr.get("groupIndex") is not None:
+                ws_raw = str(sr.get("weaponSet") or "Both")
+                ws_lbl_probe = ws_raw if ws_raw in ("Set 1", "Set 2", "Both") else "Both"
+                if _matches_weapon_set(ws_lbl_probe, target_ws):
+                    equipped_to_probe.append((str(sr["skillName"]), int(sr["groupIndex"])))
+
+        candidates_to_probe: list[tuple[str, list[str]]] = []
+        for raw_cand in candidate_skills or []:
+            cleaned_c = str(raw_cand).strip()
+            if not cleaned_c:
+                continue
+            res_c, sql_c, stypes_c = _lookup_skill_mechanics(ks, cleaned_c)
+            if sql_c is not None and sql_c > 0:
+                candidates_to_probe.append((res_c, stypes_c))
+
+        measured_impacts = measure_spirit_skills_in_pob(
+            service,
+            slot,
+            stats,
+            equipped_groups=equipped_to_probe,
+            candidate_skills=candidates_to_probe,
+        )
+
         for sr in raw_reservations:
             if not isinstance(sr, Mapping) or not sr.get("skillName"):
                 continue
@@ -249,6 +277,7 @@ def optimize_spirit_reservations(
                 linked_supports=linked_supports,
                 include_in_full_dps=include_full_dps,
                 source_item_name=src_item,
+                measured=measured_impacts.get(sk_name.strip().lower()),
             )
             all_reservations.append(
                 SpiritSkillReservation(
@@ -415,6 +444,7 @@ def optimize_spirit_reservations(
                 archetype=archetype,
                 is_equipped=False,
                 enabled=True,
+                measured=measured_impacts.get(low_res),
             )
             if not user_requested and not locked and score < 12.0:
                 return None

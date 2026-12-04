@@ -1560,3 +1560,50 @@ Implicits: 0
         app, ["pob", "spirit", "--slot", "cli_sp", "--objective", "invalid_obj", "--json"]
     )
     assert bad_cli.exit_code != 0
+
+
+def test_pob2_measured_spirit_scoring_and_sqlite_augment_catalog(
+    shared_pob_service: BuildService,
+) -> None:
+    from poe2brain.knowledge.db import GamedataDB
+    from poe2brain.pob.fix_gaps.parsers import AugmentSlotCatalog
+
+    # 1. AugmentSlotCatalog loads rune values directly from SQLite augments
+    with GamedataDB() as db:
+        cat = AugmentSlotCatalog(KnowledgeService(db=db))
+        ele_specs = cat.ele_resist_specs()
+        assert {(k, nm, val) for k, nm, val, _ in ele_specs} == {
+            ("fire", "Greater Desert Rune", 18.0),
+            ("cold", "Greater Glacial Rune", 18.0),
+            ("lightning", "Greater Storm Rune", 18.0),
+        }
+        chaos_nm, chaos_val, _ = cat.chaos_resist_spec()
+        assert chaos_nm == "Soul Core of Tacati" and chaos_val == 13.0
+        g_str, p_str = cat.attr_rune_specs("str")
+        assert g_str[:2] == ("Greater Robust Rune", 12)
+        assert p_str[:2] == ("Perfect Robust Rune", 15)
+
+    # 2. Modeled Spirit skills (Archmage) are measured in PoB2 before static fallback (Blink)
+    slot = "spirit_measured_real"
+    shared_pob_service.create_character("Sorceress", "Stormweaver", level=85, slot=slot)
+    shared_pob_service.set_gem_links(
+        ["Spark 20/20"], slot=slot, include_in_full_dps=True, set_main=True
+    )
+    shared_pob_service.equip_item(
+        "Rarity: RARE\nMana Robe\nHexer's Robe\nImplicits: 0\n"
+        "+100 to Spirit\n+400 to maximum Mana\n+300 to maximum Energy Shield",
+        target_slot="Body Armour",
+        slot=slot,
+    )
+    rep = optimize_spirit_reservations(
+        shared_pob_service,
+        slot=slot,
+        candidate_skills=["Archmage", "Blink"],
+        objective="dps",
+    )
+    by_name = {s.skill_name: s for s in [*rep.selected_skills, *rep.dropped_skills]}
+    assert "Archmage" in by_name
+    assert "PoB2-measured" in by_name["Archmage"].rationale
+    assert "Blink" in by_name
+    assert "PoB2-measured" not in by_name["Blink"].rationale
+    assert by_name["Archmage"].value_score > by_name["Blink"].value_score

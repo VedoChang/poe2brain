@@ -97,6 +97,8 @@ def _quote_to_price_check(quote_obj: CurrencyQuote, league: str) -> PriceCheckRe
         total_matches=1,
         estimated_exalted=ex,
         estimated_divine=div,
+        recommended_market_value_exalted=ex,
+        price_basis=f"economy:{quote_obj.source}",
         distribution=dist,
         listings=[],
         fixer_warnings=[],
@@ -418,7 +420,11 @@ class TradeAdvisor:
                 )
                 trade_url = pc.trade_url
                 fixer_warnings = list(pc.fixer_warnings)
-                unit_ex = pc.distribution.securable_median_exalted or pc.estimated_exalted
+                unit_ex = (
+                    pc.recommended_market_value_exalted
+                    or pc.distribution.securable_median_exalted
+                    or pc.estimated_exalted
+                )
                 sec_min_ex = pc.distribution.securable_min_exalted
                 if unit_ex is not None:
                     price_source = (

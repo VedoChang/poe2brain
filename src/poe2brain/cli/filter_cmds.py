@@ -19,7 +19,7 @@ from poe2brain.mcp_server import (
 )
 
 filter_app = typer.Typer(
-    help="Start with 'restyle semi_strict --base-only' for a NeverSink-based filter.",
+    help="Start with 'restyle semi_strict' for a NeverSink-based filter (base-only by default).",
     no_args_is_help=True,
 )
 
@@ -323,17 +323,28 @@ def filter_restyle_cmd(
     base_only: Annotated[
         bool,
         typer.Option(
-            "--base-only",
-            help="Keep the base's priorities and appearance. Apply only requested style changes.",
+            "--base-only/--no-base-only",
+            help=(
+                "Keep the base's priorities and appearance (default). "
+                "Use --no-base-only to inject 0.5.5 economy/override blocks."
+            ),
+        ),
+    ] = True,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite",
+            help="Allow overwriting the source .filter file in place (refused by default).",
         ),
     ] = False,
 ) -> None:
-    """Branch from NeverSink or a local .filter. Start with restyle semi_strict --base-only."""
+    """Branch from NeverSink or a local .filter (base-only by default; safe non-overwrite)."""
 
     def _compute() -> dict[str, Any]:
         return execute_filter_restyle(
             source=source,
             base_only=base_only,
+            overwrite=overwrite,
             theme=theme,
             look=look,
             cvd_safe=cvd_safe,

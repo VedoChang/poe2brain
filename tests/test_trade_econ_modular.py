@@ -295,6 +295,35 @@ def test_economy_sources_reliquary_disambiguation_and_sanitization() -> None:
     assert bulk["prismatic-alloy"].exalted == pytest.approx(25.0)
     assert bulk["recombinator"] is None
 
+    # Canonical sanitize_crafting_quotes supports reference_prices lowball/spike guards + anomalies
+    anomalies: list[str] = []
+    sanitized = economy_sources.sanitize_crafting_quotes(
+        {
+            "omen-of-whittling": CurrencyQuote(
+                id="omen-of-whittling",
+                name="Omen of Whittling",
+                category="ritual",
+                exalted=0.5,
+                volume_primary=0.01,
+            ),
+            "aug": CurrencyQuote(
+                id="aug",
+                name="Orb of Augmentation",
+                category="currency",
+                exalted=20.0,
+                volume_primary=0.02,
+            ),
+        },
+        reference_prices={"Omen of Whittling": 180.0, "Orb of Augmentation": 0.2},
+        anomalies=anomalies,
+        include_required_slugs=False,
+    )
+    assert sanitized["omen-of-whittling"] is not None
+    assert sanitized["omen-of-whittling"].exalted == pytest.approx(180.0)
+    assert sanitized["aug"] is not None
+    assert sanitized["aug"].exalted == pytest.approx(0.2)
+    assert len(anomalies) == 2
+
     # Round-trip snapshot serialization
     exported = economy_sources.export_snapshot_dict(snap, updated_at="2026-12-03T00:00:00Z")
     restored = economy_sources.load_snapshot_from_dict(exported, fetched_at=2000.0)

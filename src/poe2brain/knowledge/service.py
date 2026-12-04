@@ -960,7 +960,7 @@ class KnowledgeService:
                 summary=summary,
                 category=detail.class_name,
                 score=score,
-                source_ref="PoB2 TreeData/0_5",
+                source_ref=f"PoB2 TreeData/{meta_svc.tree_version}",
                 metadata={
                     "class_name": detail.class_name,
                     "notable_count": detail.notable_count,
@@ -988,7 +988,7 @@ class KnowledgeService:
                 summary=_truncate_text(summary, 280),
                 category="class",
                 score=score,
-                source_ref="PoB2 TreeData/0_5",
+                source_ref=f"PoB2 TreeData/{meta_svc.tree_version}",
                 metadata={
                     "class_id": cls_obj.class_id,
                     "ascendancies": asc_names,

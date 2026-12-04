@@ -24,15 +24,17 @@ from poe2brain.i18n import (
     JEWEL_BASE_ZH_TO_EN,
     KEYWORD_BASE_FALLBACKS,
     SLOT_BASE_FALLBACKS,
-    UNIQUE_ICON_LEAF_MAP,
     ZH_TO_EN_ALIASES,
     LocaleCatalog,
     canonical_item_modifier,
     contains_cjk,
     decode_icon_asset_path,
     get_locale_catalog,
+    resolve_entity,
     strip_inline_markup,
 )
+from poe2brain.i18n.resolver import apply_runic_prefix, get_jewel_radius_defaults
+from poe2brain.knowledge.tree import PassiveTree, try_load_passive_tree
 
 WEGAME_POE2_API_BASE = "https://www.wegame.com.cn/api/v1/wegame.pallas.poe2.Profile"
 _WEGAME_SHARE_RE = re.compile(
@@ -40,79 +42,14 @@ _WEGAME_SHARE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Exact PoE2 0.5.5 TreeData/0_5 `jewelSlots` array (indices 0..30 -> passive tree nodeId).
-JEWEL_SLOTS_0_5: tuple[int, ...] = (
-    26725,
-    36634,
-    33989,
-    41263,
-    60735,
-    61834,
-    31683,
-    28475,
-    6230,
-    48768,
-    34483,
-    7960,
-    46882,
-    55190,
-    61419,
-    2491,
-    54127,
-    32763,
-    26196,
-    33631,
-    21984,
-    59740,
-    63132,
-    36044,
-    17788,
-    62152,
-    26178,
-    23960,
-    39087,
-    3367,
-    11184,
-)
 
-# PoB2 0.5.5 class metadata: className -> (treeClassIndex 0..7, internalId)
-_POE2_CLASSES: dict[str, tuple[int, int]] = {
-    "Ranger": (0, 2),
-    "Huntress": (1, 8),
-    "Warrior": (2, 6),
-    "Mercenary": (3, 9),
-    "Druid": (4, 11),
-    "Witch": (5, 1),
-    "Sorceress": (6, 7),
-    "Monk": (7, 10),
-}
+def _default_jewel_slots() -> tuple[int, ...]:
+    tree = try_load_passive_tree()
+    return tree.jewel_slots if tree is not None else ()
 
-# PoB2 0.5.5 ascendancy metadata: ascendancyName -> (baseClass, ascendClassId, internalId)
-_POE2_ASCENDANCIES: dict[str, tuple[str, int, str]] = {
-    "Deadeye": ("Ranger", 1, "Ranger1"),
-    "Pathfinder": ("Ranger", 2, "Ranger3"),
-    "Amazon": ("Huntress", 1, "Huntress1"),
-    "Spirit Walker": ("Huntress", 2, "Huntress2"),
-    "Ritualist": ("Huntress", 3, "Huntress3"),
-    "Titan": ("Warrior", 1, "Warrior1"),
-    "Warbringer": ("Warrior", 2, "Warrior2"),
-    "Smith of Kitava": ("Warrior", 3, "Warrior3"),
-    "Tactician": ("Mercenary", 1, "Mercenary1"),
-    "Witchhunter": ("Mercenary", 2, "Mercenary2"),
-    "Gemling Legionnaire": ("Mercenary", 3, "Mercenary3"),
-    "Oracle": ("Druid", 1, "Druid1"),
-    "Shaman": ("Druid", 2, "Druid2"),
-    "Infernalist": ("Witch", 1, "Witch1"),
-    "Blood Mage": ("Witch", 2, "Witch2"),
-    "Lich": ("Witch", 3, "Witch3"),
-    "Abyssal Lich": ("Witch", 4, "Witch3b"),
-    "Stormweaver": ("Sorceress", 1, "Sorceress1"),
-    "Chronomancer": ("Sorceress", 2, "Sorceress2"),
-    "Disciple of Varashta": ("Sorceress", 3, "Sorceress3"),
-    "Martial Artist": ("Monk", 1, "Monk1"),
-    "Invoker": ("Monk", 2, "Monk2"),
-    "Acolyte of Chayula": ("Monk", 3, "Monk3"),
-}
+
+# Backward-compatible export for `poe2brain.pob.cn`; dynamically derived from `PassiveTree`.
+JEWEL_SLOTS_0_5: tuple[int, ...] = _default_jewel_slots()
 
 
 def wegame_share_code(url_or_code: str) -> str | None:
@@ -245,25 +182,36 @@ def _fallback_base_for_slot(raw_eq: Mapping[str, Any], raw_base_zh: str) -> str:
     return SLOT_BASE_FALLBACKS.get(inv) or raw_base_zh or "Gold Ring"
 
 
-def _resolve_class_and_ascendancy(raw_class: str, catalog: LocaleCatalog) -> tuple[str, str]:
+def _resolve_class_and_ascendancy(
+    raw_class: str,
+    catalog: LocaleCatalog,
+    tree: PassiveTree | None = None,
+) -> tuple[str, str]:
     cleaned = strip_inline_markup(raw_class).strip()
     if not cleaned:
         return "Witch", ""
     en_candidate = ZH_TO_EN_ALIASES.get(cleaned) or cleaned
     norm = re.sub(r"[\s_-]+", "", en_candidate).lower()
-    for cls_name in _POE2_CLASSES:
-        if re.sub(r"[\s_-]+", "", cls_name).lower() == norm:
-            return cls_name, ""
-    for asc_name, (base_cls, _, _) in _POE2_ASCENDANCIES.items():
-        if re.sub(r"[\s_-]+", "", asc_name).lower() == norm:
-            return base_cls, asc_name
-    for cat, target_is_asc in (("ascendancy", True), ("class", False)):
-        for en_nm, zh_nm in catalog.build_names.get(cat, {}).items():
-            if zh_nm == cleaned:
-                if target_is_asc and en_nm in _POE2_ASCENDANCIES:
-                    return _POE2_ASCENDANCIES[en_nm][0], en_nm
-                if not target_is_asc and en_nm in _POE2_CLASSES:
-                    return en_nm, ""
+
+    if tree is not None:
+        for cls_name in tree.classes:
+            if re.sub(r"[\s_-]+", "", cls_name).lower() == norm:
+                return cls_name, ""
+        for asc_name, asc_info in tree.ascendancies.items():
+            if re.sub(r"[\s_-]+", "", asc_name).lower() == norm:
+                return asc_info.class_name, asc_name
+        for cat, target_is_asc in (("ascendancy", True), ("class", False)):
+            for en_nm, zh_nm in catalog.build_names.get(cat, {}).items():
+                if zh_nm == cleaned:
+                    if target_is_asc and en_nm in tree.ascendancies:
+                        return tree.ascendancies[en_nm].class_name, en_nm
+                    if not target_is_asc and en_nm in tree.classes:
+                        return en_nm, ""
+        return "Witch", ""
+
+    for en_nm, zh_nm in catalog.build_names.get("class", {}).items():
+        if zh_nm == cleaned or re.sub(r"[\s_-]+", "", en_nm).lower() == norm:
+            return en_nm, ""
     return "Witch", ""
 
 
@@ -279,17 +227,8 @@ def _resolve_equipment_identity(
     frame_type = int(raw_eq.get("frameType") or 0)
     frame_id = str(raw_eq.get("frameTypeId") or raw_eq.get("rarity") or "").lower()
     ilvl = int(raw_eq.get("ilvl") or 82)
-    f_path, leaf = decode_icon_asset_path(str(raw_eq.get("icon") or ""))
-
-    runemaster_prefix = raw_base_zh.startswith("符文师匠")
-    runeforged_prefix = (
-        not runemaster_prefix and raw_base_zh.startswith("符文") and raw_base_zh not in {"符文之叉"}
-    )
-    stripped_zh_base = (
-        raw_base_zh.removeprefix("符文师匠")
-        if runemaster_prefix
-        else (raw_base_zh.removeprefix("符文") if runeforged_prefix else raw_base_zh)
-    )
+    icon_url = str(raw_eq.get("icon") or "") or None
+    f_path, _ = decode_icon_asset_path(icon_url)
 
     is_unique = (
         frame_type in {3, 9, 14}
@@ -298,56 +237,13 @@ def _resolve_equipment_identity(
         or raw_name_zh in catalog.zh_to_unique
     )
 
-    def _apply_runic_variant(base_en: str) -> str:
-        if runemaster_prefix and f"Runemastered {base_en}" in catalog.all_bases:
-            return f"Runemastered {base_en}"
-        if runeforged_prefix and f"Runeforged {base_en}" in catalog.all_bases:
-            return f"Runeforged {base_en}"
-        return base_en
-
     if is_unique:
-        en_unique = (
-            catalog.zh_to_unique.get(raw_name_zh)
-            or ZH_TO_EN_ALIASES.get(raw_name_zh)
-            or (UNIQUE_ICON_LEAF_MAP.get(leaf.lower()) if leaf else None)
-        )
-        if not en_unique and leaf:
-            hit = catalog.uniques_by_slug.get(re.sub(r"[^a-z0-9]", "", leaf.lower()))
-            if hit:
-                en_unique = hit[0]
+        en_unique = resolve_entity(raw_name_zh, category="unique", icon_url=icon_url)
         if en_unique and en_unique in catalog.uniques_by_name:
-            base_en = _apply_runic_variant(catalog.uniques_by_name[en_unique])
+            base_en = apply_runic_prefix(raw_base_zh, catalog.uniques_by_name[en_unique], catalog)
             return "UNIQUE", en_unique, base_en
 
-    base_en: str | None = (
-        catalog.zh_to_base.get(raw_base_zh)
-        or catalog.zh_to_base.get(stripped_zh_base)
-        or (
-            alias_base
-            if (
-                alias_base := (
-                    ZH_TO_EN_ALIASES.get(raw_base_zh) or ZH_TO_EN_ALIASES.get(stripped_zh_base)
-                )
-            )
-            and (alias_base in catalog.all_bases or alias_base == "Fists of Stone")
-            else None
-        )
-    )
-    if base_en:
-        base_en = _apply_runic_variant(base_en)
-    elif f_path and f_path in catalog.dds_to_bases:
-        candidates: list[tuple[str, int]] = catalog.dds_to_bases[f_path]
-        if runemaster_prefix:
-            pref = [c for c in candidates if c[0].startswith("Runemastered ")]
-        elif runeforged_prefix:
-            pref = [c for c in candidates if c[0].startswith("Runeforged ")]
-        else:
-            pref = [c for c in candidates if not c[0].startswith(("Runemastered ", "Runeforged "))]
-        pool = pref or candidates
-        eligible = [c for c in pool if c[1] <= max(1, ilvl)] or pool
-        eligible.sort(key=lambda item: item[1], reverse=True)
-        base_en = eligible[0][0]
-
+    base_en = resolve_entity(raw_base_zh, category="base_item", icon_url=icon_url, ilvl=ilvl)
     if not base_en:
         base_en = _fallback_base_for_slot(raw_eq, raw_base_zh)
 
@@ -419,16 +315,9 @@ def _is_granted_skill_socket(si: Mapping[str, Any], catalog: LocaleCatalog | Non
     base = strip_inline_markup(
         str(si.get("baseType") or si.get("typeLine") or si.get("name") or "")
     ).strip()
-    if catalog is not None:
-        if (
-            base in catalog.zh_to_augment
-            or base in catalog.augment_names
-            or ZH_TO_EN_ALIASES.get(base) in catalog.augment_names
-        ):
-            return False
-        aug_f_path, _ = decode_icon_asset_path(str(si.get("icon") or ""))
-        if aug_f_path and aug_f_path in catalog.dds_to_augment:
-            return False
+    icon_url = str(si.get("icon") or "") or None
+    if catalog is not None and resolve_entity(base, category="augment", icon_url=icon_url):
+        return False
     if re.search(
         r"Rune|Idol|Soul Core|符文|神像|雕像|魔像|灵核|灵魂核心|灵魂之核", base, re.IGNORECASE
     ):
@@ -628,18 +517,51 @@ def _quest_config_inputs(
         else:
             totals[key] = totals.get(key, 0.0) + val
 
-    spirit_total = int(round(totals.get("# to spirit", 0.0) + totals.get("+# to spirit", 0.0)))
-    spirit_by_total: dict[int, set[str]] = {
-        30: {"King In The Mists"},
-        40: {"Lythara"},
-        60: {"King In The Mists", "Ignagduk"},
-        70: {"King In The Mists", "Lythara"},
-        100: {"King In The Mists", "Ignagduk", "Lythara"},
-    }
-    resolved_spirit = spirit_by_total.get(spirit_total)
-    if resolved_spirit:
-        totals.pop("# to spirit", None)
-        totals.pop("+# to spirit", None)
+    # Exact subset-sum decomposition for stacked additive permanent quests (e.g. Spirit quests
+    # across Act 1 / Act 3 / Interlude summed into one WeGame line) — derived from `catalog.quests`.
+    stacked_groups: dict[str, list[tuple[str, int]]] = {}
+    for q in quests:
+        if q.get("kind") != "permanent_stat":
+            continue
+        parts = [s.strip() for s in str(q.get("stat_text") or "").split(";") if s.strip()]
+        if len(parts) != 1:
+            continue
+        qk, qv = _stat_key_val(parts[0])
+        base_k = qk.removeprefix("+")
+        int_v = int(round(qv))
+        if int_v > 0 and abs(qv - int_v) < 1e-6:
+            stacked_groups.setdefault(base_k, []).append((str(q["var"]), int_v))
+
+    resolved_stacked_vars: set[str] = set()
+    for base_k, group_quests in stacked_groups.items():
+        if len(group_quests) < 2:
+            continue
+        total_avail = int(round(totals.get(base_k, 0.0) + totals.get(f"+{base_k}", 0.0)))
+        if total_avail <= 0:
+            continue
+        # DP over quest indices in campaign order: prefer fewer quests, then earlier acts on ties.
+        dp: dict[int, tuple[int, ...]] = {0: ()}
+        for q_idx, (_q_var, q_val) in enumerate(group_quests):
+            if q_val <= 0 or q_val > total_avail:
+                continue
+            updates: dict[int, tuple[int, ...]] = {}
+            for cur_sum, cur_pick in dp.items():
+                nxt_sum = cur_sum + q_val
+                if nxt_sum > total_avail:
+                    continue
+                cand = (*cur_pick, q_idx)
+                prev = dp.get(nxt_sum)
+                if prev is None or (len(cand), cand) < (len(prev), prev):
+                    prev_upd = updates.get(nxt_sum)
+                    if prev_upd is None or (len(cand), cand) < (len(prev_upd), prev_upd):
+                        updates[nxt_sum] = cand
+            dp.update(updates)
+        chosen_idxs = dp.get(total_avail)
+        if chosen_idxs:
+            for q_idx in chosen_idxs:
+                resolved_stacked_vars.add(group_quests[q_idx][0])
+            totals.pop(base_k, None)
+            totals.pop(f"+{base_k}", None)
 
     def _consume(lines: list[str]) -> bool:
         req = [_stat_key_val(ln) for ln in lines if ln.strip()]
@@ -662,7 +584,7 @@ def _quest_config_inputs(
     for q in quests:
         var = q["var"]
         if q["kind"] == "permanent_stat":
-            if resolved_spirit and q["info"] in resolved_spirit:
+            if var in resolved_stacked_vars:
                 matched = True
             else:
                 matched = _consume([s.strip() for s in q["stat_text"].split(";")])
@@ -686,6 +608,7 @@ def wegame_bundle_to_pob2_xml(
 ) -> tuple[str, str]:
     """Convert a WeGame PoE2 Helper share bundle into canonical `<PathOfBuilding2>` XML."""
     catalog = get_locale_catalog()
+    tree = try_load_passive_tree()
     role = (
         ((bundle.get("roleInfo") or {}).get("role") or {})
         if isinstance(bundle.get("roleInfo"), Mapping)
@@ -694,13 +617,17 @@ def wegame_bundle_to_pob2_xml(
     char_name = strip_inline_markup(str(role.get("name") or "")).strip() or "CN Character"
     level = max(1, min(100, int(role.get("level") or 90)))
     class_name, ascendancy = _resolve_class_and_ascendancy(
-        str(role.get("class_name") or ""), catalog
+        str(role.get("class_name") or ""), catalog, tree=tree
     )
 
-    cls_idx, cls_internal = _POE2_CLASSES.get(class_name, (5, 1))
-    asc_meta = _POE2_ASCENDANCIES.get(ascendancy)
-    asc_id = asc_meta[1] if asc_meta else 0
-    asc_internal = asc_meta[2] if asc_meta else ""
+    cls_info = tree.get_class(class_name) if tree is not None else None
+    cls_idx = cls_info.class_index if cls_info is not None else 0
+    cls_internal = cls_info.class_id if cls_info is not None else 0
+    asc_info = tree.get_ascendancy(ascendancy) if (tree is not None and ascendancy) else None
+    asc_id = asc_info.ascendancy_id if asc_info is not None else 0
+    asc_internal = (asc_info.internal_id or "") if asc_info is not None else ""
+    tree_version = tree.tree_version if tree is not None else ""
+    jewel_slots = tree.jewel_slots if tree is not None else JEWEL_SLOTS_0_5
 
     tt = (
         ((bundle.get("talentTree") or {}).get("talent_tree") or {})
@@ -772,13 +699,8 @@ def wegame_bundle_to_pob2_xml(
             raw_aug = strip_inline_markup(
                 str(raw_eq.get("baseType") or raw_eq.get("typeLine") or raw_eq.get("name") or "")
             ).strip()
-            aug_f_path, _ = decode_icon_asset_path(str(raw_eq.get("icon") or ""))
-            aug_en = (
-                catalog.zh_to_augment.get(raw_aug)
-                or ZH_TO_EN_ALIASES.get(raw_aug)
-                or (catalog.dds_to_augment.get(aug_f_path) if aug_f_path else None)
-                or raw_aug
-            )
+            aug_icon = str(raw_eq.get("icon") or "") or None
+            aug_en = resolve_entity(raw_aug, category="augment", icon_url=aug_icon) or raw_aug
             if aug_en:
                 cid = next_item_id
                 next_item_id += 1
@@ -878,13 +800,10 @@ def wegame_bundle_to_pob2_xml(
                 raw_aug = strip_inline_markup(
                     str(si.get("baseType") or si.get("typeLine") or si.get("name") or "")
                 ).strip()
-                aug_f_path, _ = decode_icon_asset_path(str(si.get("icon") or ""))
-                if raw_aug or aug_f_path:
+                aug_icon = str(si.get("icon") or "") or None
+                if raw_aug or aug_icon:
                     aug_en = (
-                        catalog.zh_to_augment.get(raw_aug)
-                        or ZH_TO_EN_ALIASES.get(raw_aug)
-                        or (catalog.dds_to_augment.get(aug_f_path) if aug_f_path else None)
-                        or raw_aug
+                        resolve_entity(raw_aug, category="augment", icon_url=aug_icon) or raw_aug
                     )
                     if aug_en:
                         rune_names.append(aug_en)
@@ -961,6 +880,7 @@ def wegame_bundle_to_pob2_xml(
     else:
         raw_jewel_list = []
 
+    unique_jewel_radii, base_jewel_radii = get_jewel_radius_defaults()
     allocated_set = set(all_tree_nodes)
     used_tree_sockets: set[int] = set()
     for slot_entry in raw_jewel_list:
@@ -972,25 +892,15 @@ def wegame_bundle_to_pob2_xml(
         ).strip()
         raw_j_base = strip_inline_markup(str(jw.get("name") or "Jewel")).strip()
         j_rar_num = int(jw.get("rarity") or 2)
-        _, leaf = decode_icon_asset_path(str(jw.get("icon") or ""))
+        j_icon = str(jw.get("icon") or "") or None
 
         j_rarity = "UNIQUE" if j_rar_num in {3, 9, 14} else ("RARE" if j_rar_num == 2 else "MAGIC")
         j_title = raw_j_title
         if j_rarity == "UNIQUE":
-            en_j = (
-                catalog.zh_to_unique.get(raw_j_title)
-                or ZH_TO_EN_ALIASES.get(raw_j_title)
-                or (UNIQUE_ICON_LEAF_MAP.get(leaf.lower()) if leaf else None)
-            )
-            if not en_j and leaf:
-                hit = catalog.uniques_by_slug.get(re.sub(r"[^a-z0-9]", "", leaf.lower()))
-                if hit:
-                    en_j = hit[0]
+            en_j = resolve_entity(raw_j_title, category="unique", icon_url=j_icon)
             if en_j:
                 j_title = en_j
-        j_base = (
-            JEWEL_BASE_ZH_TO_EN.get(raw_j_base) or catalog.zh_to_base.get(raw_j_base) or "Diamond"
-        )
+        j_base = resolve_entity(raw_j_base, category="base_item") or "Diamond"
 
         j_implicits: list[str] = []
         j_explicits: list[str] = []
@@ -1026,14 +936,7 @@ def wegame_bundle_to_pob2_xml(
                         j_explicits.append(clean_ln)
 
         if not radius_header:
-            if j_title in {"From Nothing", "Against the Darkness"} or j_base.startswith(
-                "Time-Lost "
-            ):
-                radius_header = "Small"
-            elif j_title == "Controlled Metamorphosis":
-                radius_header = "Variable"
-            elif j_title in {"Heroic Tragedy", "Undying Hate"} or j_base == "Timeless Jewel":
-                radius_header = "Very Large"
+            radius_header = unique_jewel_radii.get(j_title) or base_jewel_radii.get(j_base)
 
         j_lines = [f"Rarity: {j_rarity}", j_title, j_base]
         if int(jw.get("level") or 0) > 0:
@@ -1051,8 +954,8 @@ def wegame_bundle_to_pob2_xml(
         m_sock = re.search(r"PassiveJewel_(\d+)", str(slot_entry.get("socket_id") or ""))
         sock_idx = int(m_sock.group(1)) if m_sock else -1
         target_nid: int | None = None
-        if 0 <= sock_idx < len(JEWEL_SLOTS_0_5):
-            cand_nid = JEWEL_SLOTS_0_5[sock_idx]
+        if 0 <= sock_idx < len(jewel_slots):
+            cand_nid = jewel_slots[sock_idx]
             if cand_nid not in used_tree_sockets:
                 target_nid = cand_nid
                 if cand_nid not in allocated_set:
@@ -1266,8 +1169,9 @@ def wegame_bundle_to_pob2_xml(
     ws1_attr = ",".join(str(n) for n in ws1_nodes)
     ws2_attr = ",".join(str(n) for n in ws2_nodes)
     xml_lines.append('  <Tree activeSpec="1">')
+    spec_ver_attr = f"treeVersion={xml_quoteattr(tree_version)} " if tree_version else ""
     xml_lines.append(
-        f'    <Spec treeVersion="0_5" classId="{cls_idx}" ascendClassId="{asc_id}" '
+        f"    <Spec {spec_ver_attr}classId=\"{cls_idx}\" ascendClassId=\"{asc_id}\" "
         f'classInternalId="{cls_internal}" ascendancyInternalId={xml_quoteattr(asc_internal)} '
         f'nodes="{nodes_attr}" weaponSet1Nodes="{ws1_attr}" weaponSet2Nodes="{ws2_attr}">'
     )

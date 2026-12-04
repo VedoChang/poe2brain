@@ -15,7 +15,8 @@ from poe2brain.cli.common import (
     _run_cli,
     console,
 )
-from poe2brain.config import DEFAULT_LEAGUE
+from poe2brain.config import DEFAULT_LEAGUE, get_preferred_language
+from poe2brain.i18n.resolver import _normalize_locale, is_zh_language
 from poe2brain.knowledge.zh_aliases import format_audit_zh
 from poe2brain.mcp_server import (
     execute_ninja_character,
@@ -271,7 +272,7 @@ def ninja_character_cmd(
         bool, typer.Option("--refresh", help="Bypass 30-minute character PoB cache.")
     ] = False,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Import a live poe.ninja character, probe time-machine timeline, or load/audit in PoB2."""
 
@@ -313,10 +314,11 @@ def ninja_character_cmd(
             if data.get("character")
             else data["requested_source"]
         )
-        if lang == "zh":
+        eff_lang = lang if lang is not None else get_preferred_language()
+        if is_zh_language(eff_lang):
             typer.echo(ident)
             if data.get("pob_stats"):
-                _render_build_stats({**data["pob_stats"], "slot": slot}, lang=lang)
+                _render_build_stats({**data["pob_stats"], "slot": slot}, lang=eff_lang)
             else:
                 cls = " / ".join(filter(None, (data["class_name"], data["ascendancy_name"])))
                 typer.echo(f"{data['level']} 级 {cls}，存档技能 {data['main_skill'] or '未知'}")
@@ -331,7 +333,9 @@ def ninja_character_cmd(
             if data.get("unique_items"):
                 typer.echo("传奇装备　" + "、".join(data["unique_items"]))
             if data.get("dewatered_audit"):
-                typer.echo(format_audit_zh(data["dewatered_audit"]))
+                typer.echo(
+                    format_audit_zh(data["dewatered_audit"], locale=_normalize_locale(eff_lang))
+                )
             return
         console.print(
             f"[bold cyan]{ident}[/bold cyan] — Lv{data['level']} {cls_lbl} "

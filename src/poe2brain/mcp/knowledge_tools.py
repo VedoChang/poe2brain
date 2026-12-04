@@ -10,8 +10,11 @@ from poe2brain.config import (
     DEFAULT_LEAGUE,
     POE2_PATCH,
     GameRealm,
+    LanguageCode,
+    get_preferred_language,
     require_international,
     set_game_realm,
+    set_preferred_language,
 )
 from poe2brain.knowledge import (
     RelicToolMode,
@@ -25,10 +28,15 @@ from poe2brain.mcp import common
 
 
 @common._mcp_tool
-def poe2_init(realm: GameRealm) -> dict[str, Any]:
-    """Save the player's choice of 国服 (cn) or 国际服 (international) for CLI and MCP."""
-    set_game_realm(GameRealm(realm))
-    return {"game_realm": realm}
+def poe2_init(
+    realm: GameRealm,
+    lang: LanguageCode | None = None,
+) -> dict[str, Any]:
+    """Save the player's choice of 国服 (cn) or 国际服 (international) and optional language."""
+    resolved_realm = GameRealm(realm)
+    set_game_realm(resolved_realm)
+    resolved_lang = set_preferred_language(lang) if lang is not None else get_preferred_language()
+    return {"game_realm": resolved_realm.value, "language": resolved_lang}
 
 
 @common._mcp_tool
@@ -44,7 +52,7 @@ def poe2_status() -> dict[str, Any]:
             mark_update_notified(upd.latest_version)
         return status.model_dump(mode="json")
 
-    return common._safe_tool_call(_run)
+    return common._safe_tool_call(_run, include_runtime_notices=False)
 
 
 @common._mcp_tool

@@ -504,7 +504,8 @@ def execute_filter_restyle(
     filter_name: str | None = None,
     league: str = DEFAULT_LEAGUE,
     offline: bool = False,
-    base_only: bool = False,
+    base_only: bool = True,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     cn = get_game_realm() == GameRealm.CN
     target_dir = resolve_filter_install_dir(install_dir) if install else None
@@ -545,6 +546,27 @@ def execute_filter_restyle(
             else:
                 inferred_strictness = _resolve_strictness_tier(raw_src)
 
+    resolved_out = Path(out_path).expanduser() if out_path is not None else None
+    eff_name = (
+        filter_name
+        or (resolved_out.stem if resolved_out is not None else None)
+        or f"poe2brain_neversink_{inferred_strictness.value}"
+    )
+    if source_path is not None and not overwrite:
+        src_resolved = source_path.expanduser().resolve()
+        if resolved_out is not None and src_resolved == resolved_out.expanduser().resolve():
+            raise ValueError(
+                f"Refusing to overwrite source filter in place ({resolved_out}). "
+                "Choose a separate output path or pass overwrite=True."
+            )
+        if install and target_dir is not None:
+            inst_name = eff_name if eff_name.endswith(".filter") else f"{eff_name}.filter"
+            if src_resolved == (target_dir / inst_name).resolve():
+                raise ValueError(
+                    f"Refusing to overwrite source filter in place ({target_dir / inst_name}). "
+                    "Choose a separate --name / --install-dir or pass overwrite=True."
+                )
+
     look_intent = parse_look_intent(look)
     eff_cvd = _normalize_cvd_flag(cvd_safe if cvd_safe is not None else look_intent["cvd_safe"])
     eff_warm_night = bool(warm_night_mode or look_intent["warm_night_mode"])
@@ -572,13 +594,6 @@ def execute_filter_restyle(
         install_dir=target_dir,
     )
 
-    resolved_out = Path(out_path).expanduser() if out_path is not None else None
-    eff_name = (
-        filter_name
-        or (resolved_out.stem if resolved_out is not None else None)
-        or f"poe2brain_neversink_{inferred_strictness.value}"
-    )
-
     adapter = common.get_neversink_adapter()
     result = adapter.restyle_and_heal(
         source_filter_text=source_text,
@@ -592,6 +607,7 @@ def execute_filter_restyle(
         build_context=build_ctx,
         filter_name=eff_name,
         output_path=resolved_out,
+        overwrite=overwrite,
     )
 
     if cn:
@@ -795,17 +811,20 @@ def poe2_filter_restyle(
     filter_name: str | None = None,
     league: str = DEFAULT_LEAGUE,
     offline: bool = False,
-    base_only: bool = False,
+    base_only: bool = True,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     """Recommended for creating filters. Branch from a local .filter or NeverSink 'semi_strict'.
 
-    Start with base_only=True to keep the base's priorities, colors and sounds. Pass a look to
-    customize its style. International economy and PoB2 rules are available with base_only=False.
+    Defaults to base_only=True to keep the base's priorities, colors, and sounds (refuses in-place
+    overwrite unless overwrite=True). Pass a look/theme to customize style, or base_only=False for
+    international economy and PoB2 override injection.
     """
     return common._safe_tool_call(
         lambda: execute_filter_restyle(
             source=source,
             base_only=base_only,
+            overwrite=overwrite,
             theme=theme,
             look=look,
             cvd_safe=cvd_safe,

@@ -343,6 +343,7 @@ Show # $type->exoticmods $tier->cmranged
         theme="darkmode_obsidian",
         sound_pack=pack,
         require_custom_sounds=True,
+        base_only=False,
         output_path=tmp_path / "healed_ns.filter",
     )
     assert healed.validation.valid
@@ -362,6 +363,7 @@ Show # $type->exoticmods $tier->cmranged
             source_filter_path=full_ns_path,
             theme="forbidden_abyss",
             inject_055_overrides=True,
+            base_only=False,
         )
         assert full_healed.validation.valid, (
             f"Full NeverSink heal errors: {full_healed.validation.diagnostics[:5]}"
@@ -531,3 +533,85 @@ def test_endgame_filter_exceptional_bases_gems_jewellery_and_strictness_pruning(
     assert zh_pack.clips["s_plus"].callout_text == "神圣石，出大货！"
     assert zh_pack.clips["build_upgrade"].callout_text == "核心装备底材！"
     assert (Path(zh_pack.pack_dir) / "s_plus.wav").is_file()
+
+
+def test_restyle_safety_defaults_overwrite_guard_and_strict_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import poe2brain.filters as filters_pkg
+    import poe2brain.filters.preview as preview_mod
+    from poe2brain.models.filters import FilterDiagnostic, FilterValidationReport
+
+    adapter = NeverSinkAdapter()
+    monkeypatch.setattr(
+        adapter.generator,
+        "collect_market_prices",
+        lambda **kwargs: pytest.fail("base_only default should not fetch market prices"),
+    )
+
+    valid_src = (
+        'Show\n\tBaseType == "Divine Orb"\n\tSetFontSize 42\n'
+        "\tSetTextColor 11 22 33 255\n\tPlayAlertSound 4 200\n"
+    )
+    src_file = tmp_path / "player.filter"
+    src_file.write_text(valid_src, encoding="utf-8")
+
+    # 1. Default base_only=True preserves player filter priorities and skips override injection
+    branched = adapter.restyle_and_heal(
+        source_filter_path=src_file,
+        output_path=tmp_path / "player_copy.filter",
+    )
+    assert branched.validation.valid
+    assert branched.injected_override_blocks == 0
+    assert branched.filter_text == valid_src
+
+    # 2. Refuses overwriting source_filter_path in place unless overwrite=True
+    with pytest.raises(ValueError, match="overwrite"):
+        adapter.restyle_and_heal(
+            source_filter_path=src_file,
+            theme="cyberpunk_neon",
+            output_path=src_file,
+        )
+    assert src_file.read_text(encoding="utf-8") == valid_src
+
+    overwritten = adapter.restyle_and_heal(
+        source_filter_path=src_file,
+        theme="cyberpunk_neon",
+        output_path=src_file,
+        overwrite=True,
+    )
+    assert overwritten.validation.valid
+    assert "SetTextColor 11 22 33" not in src_file.read_text(encoding="utf-8")
+
+    # 3. Strict validation error in restyle_and_heal raises and never writes an invalid file
+    bad_out = tmp_path / "should_not_exist.filter"
+    invalid_report = FilterValidationReport(
+        valid=False,
+        patch="0.5.5",
+        total_blocks=1,
+        error_count=1,
+        warning_count=0,
+        diagnostics=[
+            FilterDiagnostic(
+                severity="error",
+                code="synthetic_error",
+                line=1,
+                message="Synthetic validation failure",
+            )
+        ],
+    )
+    monkeypatch.setattr(adapter.validator, "validate_text", lambda *a, **kw: invalid_report)
+    with pytest.raises(RuntimeError, match="failed validation"):
+        adapter.restyle_and_heal(
+            source_filter_text=valid_src,
+            output_path=bad_out,
+        )
+    assert not bad_out.exists()
+
+    # 4. Hermetic conftest guard redirects default dir and blocks real PoE2 filter folder
+    guarded = filters_pkg.detect_poe2_filter_dir()
+    assert guarded == preview_mod.resolve_filter_install_dir(None)
+    assert "_poe2_filter_dir_guard" in str(guarded)
+    real_dir = preview_mod.detect_poe2_filter_dir(home_dir=Path.home())
+    with pytest.raises(RuntimeError, match="Blocked test write to real PoE2 filter"):
+        preview_mod.resolve_filter_install_dir(real_dir)

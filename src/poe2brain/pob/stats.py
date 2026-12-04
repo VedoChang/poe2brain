@@ -65,10 +65,12 @@ def _to_build_stats(
     character: Mapping[str, Any] | None = None,
     skills: Mapping[str, Any] | None = None,
     tree: Mapping[str, Any] | None = None,
+    config: Mapping[str, Any] | None = None,
 ) -> BuildStats:
-    main_skill, source_skill, active_skills = _active_skill_names(
-        skills, stats_dict.get("CalculatedSkillGroup")
+    calc_skill_group = stats_dict.get(
+        "CalculatedSkillGroup", stats_dict.get("calculated_skill_group")
     )
+    main_skill, source_skill, active_skills = _active_skill_names(skills, calc_skill_group)
     alloc_count = 0
     if isinstance(tree, Mapping) and isinstance(tree.get("allocatedCount"), int):
         alloc_count = int(tree["allocatedCount"])
@@ -228,6 +230,37 @@ def _to_build_stats(
             "reservation if you only use the item-granted version)."
         )
 
+    source_skill_group = skills.get("sourceSocketGroup") if isinstance(skills, Mapping) else None
+    skill_group_confirmed = bool(skills and skills.get("skillGroupConfirmed"))
+    resolved_main_skill = stats_dict.get("CalculatedSkillName") or main_skill
+    if (
+        not skill_group_confirmed
+        and source_skill_group is not None
+        and calc_skill_group is not None
+        and source_skill_group != calc_skill_group
+    ):
+        import_warnings.append(
+            f"skill_group_mismatch: Saved build selected skill group #{source_skill_group} "
+            f"({source_skill}), while PoB2 calculated group #{calc_skill_group} "
+            f"({resolved_main_skill}). Confirm the intended skill with skill_group=<N>."
+        )
+
+    if isinstance(config, Mapping):
+        cfg_input = config.get("input") if isinstance(config.get("input"), Mapping) else config
+        enemy_boss = cfg_input.get("enemyIsBoss")
+        custom_mods = str(config.get("customMods") or cfg_input.get("customMods") or "").strip()
+        dewater_reasons: list[str] = []
+        if enemy_boss not in ("Pinnacle", "Uber"):
+            boss_lbl = str(enemy_boss) if enemy_boss else "None"
+            dewater_reasons.append(f"enemyIsBoss={boss_lbl!r}")
+        if custom_mods:
+            dewater_reasons.append("non-empty customMods")
+        if dewater_reasons:
+            import_warnings.append(
+                f"dewater_recommended: Build config has {', '.join(dewater_reasons)} — "
+                "run poe2_pob_audit / audit_build for sustainable Pinnacle Boss numbers."
+            )
+
     payload: dict[str, Any] = {
         **dict(stats_dict),
         "chaos_immune": chaos_immune,
@@ -242,10 +275,10 @@ def _to_build_stats(
             character.get("ascendancyName") if isinstance(character, Mapping) else None
         ),
         "level": int(character.get("level", 1)) if isinstance(character, Mapping) else 1,
-        "main_skill": stats_dict.get("CalculatedSkillName") or main_skill,
-        "source_skill_group": skills.get("sourceSocketGroup") if skills else None,
+        "main_skill": resolved_main_skill,
+        "source_skill_group": source_skill_group,
         "source_main_skill": source_skill,
-        "skill_group_confirmed": bool(skills and skills.get("skillGroupConfirmed")),
+        "skill_group_confirmed": skill_group_confirmed,
         "skill_groups": {
             group["index"]: group["mainActiveSkillName"]
             for group in (skills or {}).get("socketGroups", [])

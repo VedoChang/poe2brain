@@ -67,6 +67,7 @@ class PriceDistribution(Poe2Model):
     p75_exalted: float | None = None
     securable_min_exalted: float | None = None
     securable_median_exalted: float | None = None
+    securable_median_gold_fee: int | None = None
 
 
 class PriceCheckResult(Poe2Model):
@@ -77,6 +78,9 @@ class PriceCheckResult(Poe2Model):
     total_matches: int = 0
     estimated_exalted: float | None = None
     estimated_divine: float | None = None
+    recommended_market_value_exalted: float | None = None
+    price_basis: str | None = None
+    securable_median_gold_fee: int | None = None
     distribution: PriceDistribution = Field(default_factory=PriceDistribution)
     listings: list[TradeListing] = Field(default_factory=list)
     fixer_warnings: list[str] = Field(default_factory=list)

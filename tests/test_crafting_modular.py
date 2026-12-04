@@ -89,8 +89,11 @@ def test_pool_reexport_parity() -> None:
     for name in expected_catalog_symbols:
         assert getattr(pool, name) is getattr(pool_catalog, name), f"pool.{name} mismatch"
 
+    assert hasattr(pool, "ActionTransitionKernel")
+    assert hasattr(pool, "OperatorKind")
     assert hasattr(pool, "ModPoolEngine")
     assert hasattr(pool, "exact_three_choice_unveil_prob")
+    assert hasattr(pool, "exact_two_draw_hypergeometric_prob")
     assert hasattr(pool, "AffixSide")
 
 
@@ -130,8 +133,7 @@ def test_crafting_package_all_parity() -> None:
     assert crafting.CraftProfitScanner is profit.CraftProfitScanner
     assert crafting.default_curated_recipes is profit_specs.default_curated_recipes
     assert (
-        crafting.build_sanitized_crafting_prices
-        is profit_pricing.build_sanitized_crafting_prices
+        crafting.build_sanitized_crafting_prices is profit_pricing.build_sanitized_crafting_prices
     )
 
 

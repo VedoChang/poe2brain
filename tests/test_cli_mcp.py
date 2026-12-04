@@ -71,19 +71,58 @@ def isolated_cli_env(
 
 
 def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
-    skill_text = (REPO_ROOT / ".agents" / "skills" / "poe2brain" / "SKILL.md").read_text(
-        encoding="utf-8"
-    )
-    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    from poe2brain.setup_tools import CORE_MCP_TOOL_NAMES
 
-    skill_tools = set(re.findall(r"\|\s*`?(poe2_[a-z0-9_]+)`?\s*\|", skill_text))
+    skill_dir = REPO_ROOT / ".agents" / "skills" / "poe2brain"
+    skill_text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    readme_zh_text = (REPO_ROOT / "README_ZH.md").read_text(encoding="utf-8")
+    agent_setup_zh = (REPO_ROOT / "docs" / "zh" / "AGENT_SETUP.md").read_text(encoding="utf-8")
+    cn_free_setup_zh = (REPO_ROOT / "docs" / "zh" / "CN_FREE_SETUP.md").read_text(encoding="utf-8")
+
     readme_tools = set(re.findall(r"\|\s*`?(poe2_[a-z0-9_]+)`?\s*\|", readme_text))
     registered_tools = {t.name for t in mcp_mod.mcp._tool_manager.list_tools()}
-    assert len(registered_tools) >= 40
-    assert skill_tools == readme_tools == registered_tools
-    assert len(skill_text.encode("utf-8")) <= 7500, "Keep SKILL.md lean (<7.5 KB)"
+    full_count = len(mcp_mod._MCP_TOOL_REGISTRY)
+    core_count = len(CORE_MCP_TOOL_NAMES)
+    assert len(registered_tools) == full_count >= 55
+    assert readme_tools == registered_tools
+    assert len(skill_text.encode("utf-8")) <= 4500, "Keep SKILL.md slim (<=4.5 KB)"
+    assert not (skill_dir / "references" / "mechanics-0.5.5.md").exists()
+    assert "mechanics-0.5.5.md" not in skill_text
+    assert "CN_REALM.md" not in skill_text
+    assert (REPO_ROOT / "docs" / "zh" / "CN_REALM.md").is_file()
+
+    # Automated count-drift checks across docs & CLI/MCP --help
+    assert f"{full_count} MCP tools" in readme_text
+    assert f"{core_count} core tools" in readme_text
+    assert f"{full_count} 个" in readme_zh_text
+    assert f"精简 {core_count} 工具" in readme_zh_text
+    assert f"精简 {core_count} 核心工具" in agent_setup_zh
+    assert f"{full_count} 个 `poe2_*` 工具" in agent_setup_zh
+    assert f"全部 {full_count} 个工具" in agent_setup_zh
+    assert "48 个" not in agent_setup_zh and "19 核心" not in agent_setup_zh
+    assert f"全量 {full_count} 工具" in cn_free_setup_zh
+    assert "48 工具" not in cn_free_setup_zh
+
+    mcp_help = subprocess.run(
+        [sys.executable, "-m", "poe2brain.mcp_server", "--help"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    mcp_help_flat = " ".join(mcp_help.stdout.split())
+    assert f"all {full_count} tools" in mcp_help_flat
+    assert f"{core_count} core tools" in mcp_help_flat
 
     runner = CliRunner()
+    setup_help = runner.invoke(app, ["setup-mcp", "--help"])
+    assert setup_help.exit_code == 0
+    setup_help_flat = " ".join(re.sub(r"[│╭╮╰╯─]+", " ", setup_help.stdout).split())
+    assert f"({full_count} tools)" in setup_help_flat
+    assert f"({core_count} core tools" in setup_help_flat
+
     for group in (
         "wiki",
         "pob",
@@ -96,6 +135,7 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
         "sync",
         "bootstrap",
     ):
+        assert f"`{group}`" in skill_text or group in skill_text
         res = runner.invoke(app, [group, "--help"])
         assert res.exit_code == 0, f"Failed --help for group {group}: {res.stdout}"
 
@@ -104,6 +144,7 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
         ["wiki", "regex", "--help"],
         ["wiki", "tablet", "--help"],
         ["wiki", "relic", "--help"],
+        ["pob", "audit", "--help"],
         ["pob", "compare", "--help"],
         ["pob", "hc-audit", "--help"],
         ["pob", "calc-breakdown", "--help"],
@@ -129,6 +170,7 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
     ):
         sub_res = runner.invoke(app, sub_args)
         assert sub_res.exit_code == 0, f"Failed --help for {sub_args}: {sub_res.stdout}"
+        assert sub_args[-2] in skill_text
 
 
 async def test_budget_plan_live_cli_and_supplied_stdio(
@@ -1155,6 +1197,7 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
             "filter",
             "restyle",
             str(stale_ns),
+            "--no-base-only",
             "--theme",
             "darkmode_obsidian",
             "--sound-style",
@@ -1174,6 +1217,28 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
     assert "Fist of Kalguur" in restyle_data["healed_basetypes"]
     assert "Fragments of the Past" in restyle_data["healed_basetypes"]
     assert restyle_data["injected_override_blocks"] >= 1
+
+    # Refuse overwriting source filter in place unless --overwrite is passed
+    overwrite_denied = runner.invoke(
+        app,
+        ["filter", "restyle", str(healed_out), "--out", str(healed_out), "--json"],
+    )
+    assert overwrite_denied.exit_code == 1
+    assert "overwrite" in json.loads(overwrite_denied.stdout)["error"].lower()
+
+    overwrite_ok = runner.invoke(
+        app,
+        [
+            "filter",
+            "restyle",
+            str(healed_out),
+            "--out",
+            str(healed_out),
+            "--overwrite",
+            "--json",
+        ],
+    )
+    assert overwrite_ok.exit_code == 0, overwrite_ok.stdout
 
     # Also test `poe2 filter restyle strict` remote NeverSink fetch via Poe2HttpClient.get_text
     from poe2brain.filters import NeverSinkAdapter
@@ -1797,3 +1862,52 @@ def test_direct_cli_pob_exits_without_orphan_luajit(tmp_path: Path) -> None:
             check=False,
         )
         assert probe.returncode == 1, probe.stdout or probe.stderr
+
+
+def test_pob_audit_skill_group_and_cn_auto_lang_e2e(
+    isolated_cli_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del isolated_cli_env
+    from poe2brain.config import GameRealm
+
+    monkeypatch.delenv("POE2BRAIN_LANG", raising=False)
+    svc = mcp_mod.get_build_service()
+    svc.create_character("Sorceress", "Stormweaver", level=85, slot="sg_test")
+    svc.set_gem_links(["Spark 20/20"], set_main=True, slot="sg_test")
+    svc.set_gem_links(["Arc 20/20"], set_main=False, slot="sg_test")
+    mcp_mod.save_pob_slot_snapshot(svc, "sg_test")
+
+    # 1. Single-call poe2_pob_audit(skill_group=2) audits Arc non-destructively without reloading
+    mcp_mod.poe2_init(GameRealm.INTERNATIONAL)
+    audit_arc = mcp_mod.poe2_pob_audit(slot="sg_test", skill_group=2)
+    assert audit_arc["sustainable_pinnacle_stats"]["calculated_skill_group"] == 2
+    assert audit_arc["sustainable_pinnacle_stats"]["main_skill"] == "Arc"
+    assert "_runtime_notices" not in audit_arc
+
+    # Main slot remains on group 1 (Spark) because apply_dewater=False
+    still_spark = mcp_mod.poe2_pob_stats(slot="sg_test")
+    assert still_spark["main_skill"] == "Spark"
+    assert "names_zh" not in still_spark
+
+    # CLI parity: `poe2 pob audit --slot sg_test --skill-group 2 --json`
+    runner = CliRunner()
+    cli_arc = runner.invoke(
+        app, ["pob", "audit", "--slot", "sg_test", "--skill-group", "2", "--json"]
+    )
+    assert cli_arc.exit_code == 0, cli_arc.output
+    cli_arc_json = json.loads(cli_arc.stdout)
+    assert cli_arc_json["sustainable_pinnacle_stats"]["calculated_skill_group"] == 2
+    assert cli_arc_json["sustainable_pinnacle_stats"]["main_skill"] == "Arc"
+
+    # 2. CN realm auto-defaults language to zh-CN across MCP tools without explicit lang
+    mcp_mod.poe2_init(GameRealm.CN)
+    svc = mcp_mod.get_build_service()
+    svc.create_character("Sorceress", "Stormweaver", level=85, slot="cn_lang")
+    svc.set_gem_links(["Spark 20/20"], set_main=True, slot="cn_lang")
+    mcp_mod.save_pob_slot_snapshot(svc, "cn_lang")
+
+    cn_stats = mcp_mod.poe2_pob_stats(slot="cn_lang")
+    assert cn_stats["names_zh"]["skill"]["Spark"] == "电球"
+    assert cn_stats["names_zh"]["ascendancy"]["Stormweaver"] == "风暴编织者"
+    assert "_runtime_notices" not in cn_stats

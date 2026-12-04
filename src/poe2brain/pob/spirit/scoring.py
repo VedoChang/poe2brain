@@ -5,12 +5,37 @@
 from __future__ import annotations
 
 import json
+import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from poe2brain.knowledge.service import KnowledgeService
 from poe2brain.models.builds import BuildStats
+from poe2brain.pob.bridge import Pob2Bridge
 from poe2brain.pob.spirit.models import SpiritObjective, SpiritRole
+
+if TYPE_CHECKING:
+    from poe2brain.pob.service import BuildService
+
+
+@dataclass(frozen=True, slots=True)
+class MeasuredSpiritImpact:
+    """PoB2-measured marginal stat delta of enabling a persistent Spirit skill."""
+
+    dps_pct: float = 0.0
+    ehp_pct: float = 0.0
+    mana_regen_pct: float = 0.0
+    life_regen_pct: float = 0.0
+
+    @property
+    def is_modeled(self) -> bool:
+        return (
+            abs(self.dps_pct) >= 0.5
+            or abs(self.ehp_pct) >= 0.5
+            or abs(self.mana_regen_pct) >= 2.0
+            or abs(self.life_regen_pct) >= 2.0
+        )
 
 # Verified Patch 0.5.5 Spirit skill/support scoring profiles:
 # name -> (role, dps_base, ehp_base, sustain_base, utility_base, archetype_hint, rationale)
@@ -397,6 +422,132 @@ def _detect_archetype(
     }
 
 
+def _pct_delta(before: float, after: float) -> float:
+    if before > 0.0:
+        return round(((after - before) / before) * 100.0, 2)
+    return 100.0 if after > 0.0 else 0.0
+
+
+def _disable_skill_group_in_xml(base_xml: str, group_index: int) -> str | None:
+    try:
+        root = ET.fromstring(base_xml)
+    except ET.ParseError:
+        return None
+    skills_el = root.find("Skills")
+    if skills_el is None:
+        return None
+    active_set_id = skills_el.get("activeSkillSet")
+    skill_sets = skills_el.findall("SkillSet")
+    target_set = None
+    if skill_sets:
+        if active_set_id:
+            target_set = next((ss for ss in skill_sets if ss.get("id") == active_set_id), None)
+        if target_set is None:
+            target_set = skill_sets[0]
+        skill_els = target_set.findall("Skill")
+    else:
+        skill_els = skills_el.findall("Skill")
+    if group_index < 1 or group_index > len(skill_els):
+        return None
+    skill_els[group_index - 1].set("enabled", "false")
+    return ET.tostring(root, encoding="unicode")
+
+
+def measure_spirit_skills_in_pob(
+    service: BuildService,
+    slot: str,
+    baseline_stats: BuildStats,
+    *,
+    equipped_groups: Sequence[tuple[str, int]] = (),
+    candidate_skills: Sequence[tuple[str, Sequence[str]]] = (),
+    max_equipped_probes: int = 6,
+    max_candidate_probes: int = 6,
+) -> dict[str, MeasuredSpiritImpact]:
+    """Measure modeled Spirit skills directly in PoB2 before falling back to static profiles.
+
+    Uses a single isolated scratch slot: equipped enabled Spirit skills are toggled OFF in XML
+    to measure their exact marginal contribution; candidate active Spirit skills are pasted ON
+    and rolled back via `undo`. Skills with ~0% delta in PoB2 remain unmodeled (`is_modeled=False`)
+    so `_score_spirit_skill` falls back cleanly to curated profiles.
+    """
+    if not equipped_groups and not candidate_skills:
+        return {}
+    if not (
+        isinstance(service.bridge, Pob2Bridge)
+        or getattr(service.bridge, "supports_spirit_probe", False)
+    ):
+        return {}
+
+    eq_list = list(equipped_groups)[:max_equipped_probes]
+    cand_list = [
+        (name, stypes)
+        for name, stypes in candidate_skills
+        if "support" not in {s.lower() for s in stypes}
+    ][:max_candidate_probes]
+    if not eq_list and not cand_list:
+        return {}
+
+    measured: dict[str, MeasuredSpiritImpact] = {}
+    try:
+        with service._scratch_slot(slot, prefix="spirit_probe", restore_slot=slot) as tmp:
+            mutated_xml = False
+            if eq_list:
+                base_xml = str(service.bridge.call("export_build_xml", {"slot": tmp})["xml"])
+                for sk_name, g_idx in eq_list:
+                    toggled_xml = _disable_skill_group_in_xml(base_xml, g_idx)
+                    if not toggled_xml:
+                        continue
+                    try:
+                        service.bridge.call("load_build_xml", {"slot": tmp, "xml": toggled_xml})
+                        mutated_xml = True
+                        off_stats = service.get_stats(slot=tmp)
+                        measured[sk_name.strip().lower()] = MeasuredSpiritImpact(
+                            dps_pct=_pct_delta(
+                                off_stats.effective_dps, baseline_stats.effective_dps
+                            ),
+                            ehp_pct=_pct_delta(off_stats.total_ehp, baseline_stats.total_ehp),
+                            mana_regen_pct=_pct_delta(
+                                off_stats.mana_regen, baseline_stats.mana_regen
+                            ),
+                            life_regen_pct=_pct_delta(
+                                off_stats.life_regen, baseline_stats.life_regen
+                            ),
+                        )
+                    except Exception:
+                        continue
+                if mutated_xml and cand_list:
+                    service.bridge.call("load_build_xml", {"slot": tmp, "xml": base_xml})
+
+            for cand_name, _stypes in cand_list:
+                key = cand_name.strip().lower()
+                if key in measured:
+                    continue
+                try:
+                    on_stats = service.set_gem_links(
+                        [f"{cand_name} 20/0"],
+                        slot=tmp,
+                        set_main=False,
+                        include_in_full_dps=False,
+                    )
+                    service.undo(tmp)
+                    measured[key] = MeasuredSpiritImpact(
+                        dps_pct=_pct_delta(baseline_stats.effective_dps, on_stats.effective_dps),
+                        ehp_pct=_pct_delta(baseline_stats.total_ehp, on_stats.total_ehp),
+                        mana_regen_pct=_pct_delta(
+                            baseline_stats.mana_regen, on_stats.mana_regen
+                        ),
+                        life_regen_pct=_pct_delta(
+                            baseline_stats.life_regen, on_stats.life_regen
+                        ),
+                    )
+                except Exception:
+                    continue
+    except Exception:
+        return measured
+
+    return measured
+
+
 def _score_spirit_skill(
     skill_name: str,
     *,
@@ -409,66 +560,96 @@ def _score_spirit_skill(
     linked_supports: int = 0,
     include_in_full_dps: bool = False,
     source_item_name: str | None = None,
+    measured: MeasuredSpiritImpact | None = None,
 ) -> tuple[float, SpiritRole, str]:
     """Compute objective-aware value score for a Spirit reservation skill or support adder."""
     low = skill_name.strip().lower()
     st_set = {s.lower() for s in skill_types}
     profile = _CURATED_SPIRIT_PROFILES.get(low)
 
-    if profile is not None:
-        role, dps_v, ehp_v, sust_v, util_v, hint, rationale = profile
-    else:
-        if "meta" in st_set or "minion" in st_set or "createsminion" in st_set:
-            role = "core"
-            dps_v, ehp_v, sust_v, util_v = 72.0, 8.0, 0.0, 4.0
-            hint = "any"
-            rationale = "Equipped persistent Meta/Minion Spirit reservation"
-        elif "herald" in st_set or "damage" in st_set:
+    if measured is not None and measured.is_modeled:
+        dps_v = min(120.0, max(0.0, measured.dps_pct) * 2.5)
+        ehp_v = min(120.0, max(0.0, measured.ehp_pct) * 2.5)
+        sust_v = min(
+            60.0,
+            max(0.0, measured.mana_regen_pct) * 0.8 + max(0.0, measured.life_regen_pct) * 0.8,
+        )
+        util_v = 0.0
+        arch_mult = 1.0
+        if measured.dps_pct >= 20.0:
+            role: SpiritRole = "core"
+        elif dps_v >= ehp_v and dps_v >= sust_v and dps_v > 0.0:
             role = "dps"
-            dps_v, ehp_v, sust_v, util_v = 40.0, 4.0, 0.0, 4.0
-            hint = "any"
-            rationale = "Persistent damage/Herald Spirit buff"
-        elif "aura" in st_set or "buff" in st_set:
-            role = "ehp" if objective == "ehp" else "utility"
-            dps_v, ehp_v, sust_v, util_v = 20.0, 26.0, 8.0, 12.0
-            hint = "any"
-            rationale = "Persistent Aura/Buff Spirit reservation"
+        elif ehp_v >= sust_v and ehp_v > 0.0:
+            role = "ehp"
+        elif sust_v > 0.0:
+            role = "sustain"
         else:
-            role = "utility"
-            dps_v, ehp_v, sust_v, util_v = 18.0, 18.0, 10.0, 14.0
-            hint = "any"
-            rationale = "Persistent Spirit skill/support"
+            role = profile[0] if profile is not None else "utility"
 
-    arch_mult = 1.0
-    if hint == "es":
-        arch_mult = 1.25 if archetype["es"] else 0.45
-    elif hint == "es_evasion":
-        if archetype["es"] and archetype["evasion"]:
-            arch_mult = 1.35
-        elif archetype["es"]:
-            arch_mult = 1.05
+        parts = [f"{measured.dps_pct:+.1f}% DPS", f"{measured.ehp_pct:+.1f}% EHP"]
+        if abs(measured.mana_regen_pct) >= 2.0:
+            parts.append(f"{measured.mana_regen_pct:+.1f}% Mana Regen")
+        if abs(measured.life_regen_pct) >= 2.0:
+            parts.append(f"{measured.life_regen_pct:+.1f}% Life Regen")
+        rationale = f"PoB2-measured impact ({', '.join(parts)})"
+    else:
+        if profile is not None:
+            role, dps_v, ehp_v, sust_v, util_v, hint, rationale = profile
         else:
-            arch_mult = 0.40
-    elif hint == "evasion":
-        arch_mult = 1.25 if archetype["evasion"] else 0.50
-    elif hint == "armour":
-        arch_mult = 1.25 if archetype["armour"] else 0.45
-    elif hint == "armour_evasion":
-        arch_mult = 1.20 if (archetype["armour"] or archetype["evasion"]) else 0.55
-    elif hint == "life":
-        arch_mult = 0.10 if archetype["ci"] else (1.15 if archetype["life"] else 0.75)
-    elif hint == "mana":
-        arch_mult = 1.45 if archetype["mana_strained"] else (1.10 if archetype["caster"] else 0.75)
-    elif hint == "caster":
-        arch_mult = 1.20 if archetype["caster"] else 0.65
-    elif hint == "attack":
-        arch_mult = 1.20 if archetype["attack"] else 0.55
-    elif hint == "crit":
-        arch_mult = 1.25 if archetype["crit"] else 0.70
-    elif hint == "minion":
-        arch_mult = 1.30 if archetype["minion"] else 0.55
-    elif hint == "chaos":
-        arch_mult = 1.30 if archetype["chaos"] else 0.50
+            if "meta" in st_set or "minion" in st_set or "createsminion" in st_set:
+                role = "core"
+                dps_v, ehp_v, sust_v, util_v = 72.0, 8.0, 0.0, 4.0
+                hint = "any"
+                rationale = "Equipped persistent Meta/Minion Spirit reservation"
+            elif "herald" in st_set or "damage" in st_set:
+                role = "dps"
+                dps_v, ehp_v, sust_v, util_v = 40.0, 4.0, 0.0, 4.0
+                hint = "any"
+                rationale = "Persistent damage/Herald Spirit buff"
+            elif "aura" in st_set or "buff" in st_set:
+                role = "ehp" if objective == "ehp" else "utility"
+                dps_v, ehp_v, sust_v, util_v = 20.0, 26.0, 8.0, 12.0
+                hint = "any"
+                rationale = "Persistent Aura/Buff Spirit reservation"
+            else:
+                role = "utility"
+                dps_v, ehp_v, sust_v, util_v = 18.0, 18.0, 10.0, 14.0
+                hint = "any"
+                rationale = "Persistent Spirit skill/support"
+
+        arch_mult = 1.0
+        if hint == "es":
+            arch_mult = 1.25 if archetype["es"] else 0.45
+        elif hint == "es_evasion":
+            if archetype["es"] and archetype["evasion"]:
+                arch_mult = 1.35
+            elif archetype["es"]:
+                arch_mult = 1.05
+            else:
+                arch_mult = 0.40
+        elif hint == "evasion":
+            arch_mult = 1.25 if archetype["evasion"] else 0.50
+        elif hint == "armour":
+            arch_mult = 1.25 if archetype["armour"] else 0.45
+        elif hint == "armour_evasion":
+            arch_mult = 1.20 if (archetype["armour"] or archetype["evasion"]) else 0.55
+        elif hint == "life":
+            arch_mult = 0.10 if archetype["ci"] else (1.15 if archetype["life"] else 0.75)
+        elif hint == "mana":
+            arch_mult = (
+                1.45 if archetype["mana_strained"] else (1.10 if archetype["caster"] else 0.75)
+            )
+        elif hint == "caster":
+            arch_mult = 1.20 if archetype["caster"] else 0.65
+        elif hint == "attack":
+            arch_mult = 1.20 if archetype["attack"] else 0.55
+        elif hint == "crit":
+            arch_mult = 1.25 if archetype["crit"] else 0.70
+        elif hint == "minion":
+            arch_mult = 1.30 if archetype["minion"] else 0.55
+        elif hint == "chaos":
+            arch_mult = 1.30 if archetype["chaos"] else 0.50
 
     if objective == "dps":
         raw_score = dps_v * 1.80 + ehp_v * 0.55 + sust_v * 0.80 + util_v * 0.75

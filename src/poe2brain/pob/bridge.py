@@ -19,7 +19,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from poe2brain.config import REPO_ROOT, Pob2RuntimePaths, get_pob2_dir, get_pob2_paths
+from poe2brain.config import (
+    REPO_ROOT,
+    Pob2RuntimePaths,
+    get_cache_dir,
+    get_pob2_dir,
+    get_pob2_paths,
+)
 from poe2brain.pob.bootstrap import bootstrap_pob2_runtime
 
 BRIDGE_LUA_PATH: Path = Path(__file__).resolve().parent / "lua" / "pob2_bridge.lua"
@@ -112,7 +118,7 @@ def _idle_watchdog_entry(
 class Pob2Bridge:
     """Thread-safe JSON-RPC 2.0 client for PathOfBuilding-PoE2 (stdio or Unix socket)."""
 
-    _default_target: tuple[Path | None, Path] | None = None
+    _default_target: tuple[Path | None, Path, bool, Path] | None = None
 
     def __init__(
         self,
@@ -177,7 +183,8 @@ class Pob2Bridge:
         if self._explicit_socket_path is not None:
             return self._explicit_socket_path
         if self._explicit_pob2_dir is not None:
-            return None
+            if self._explicit_pob2_dir.expanduser().resolve() != get_pob2_dir().resolve():
+                return None
         env_sock = os.environ.get(POB_SOCKET_ENV_VAR, "").strip()
         if env_sock:
             return Path(env_sock)
@@ -691,7 +698,12 @@ def get_default_pob2_bridge() -> Pob2Bridge:
         raw_socket = os.environ.get(POB_SOCKET_ENV_VAR, "").strip()
         socket_path = Path(raw_socket).expanduser().resolve() if raw_socket else None
         runtime_root = get_pob2_dir().resolve()
-        target = (socket_path, runtime_root)
+        auto_daemon = (
+            os.environ.get("POE2BRAIN_POB_AUTO_DAEMON", "").strip().lower() in ("1", "true", "yes")
+            and "PYTEST_CURRENT_TEST" not in os.environ
+        )
+        cache_root = get_cache_dir().resolve()
+        target = (socket_path, runtime_root, auto_daemon, cache_root)
         if _DEFAULT_BRIDGE is not None and target != _DEFAULT_BRIDGE._default_target:
             _DEFAULT_BRIDGE.close()
             _DEFAULT_BRIDGE = None

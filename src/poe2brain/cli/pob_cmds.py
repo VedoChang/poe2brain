@@ -19,7 +19,8 @@ from poe2brain.cli.common import (
     _run_cli,
     console,
 )
-from poe2brain.config import DEFAULT_LEAGUE
+from poe2brain.config import DEFAULT_LEAGUE, get_preferred_language
+from poe2brain.i18n.resolver import _normalize_locale, is_zh_language
 from poe2brain.knowledge.zh_aliases import format_audit_zh
 from poe2brain.mcp_server import (
     delete_pob_slot_snapshot,
@@ -67,7 +68,7 @@ def pob_load_cmd(
         int | None, typer.Option("--skill-group", help="Use this enabled main skill group.")
     ] = None,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Load a PoB2 share code, pobb.in URL, XML, or GGG .build JSON into a persistent named slot."""
 
@@ -92,7 +93,7 @@ def pob_load_cmd(
 def pob_stats_cmd(
     slot: Annotated[str, typer.Option("--slot", help="Named PoB2 build slot.")] = "main",
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Extract FullDPS, TotalEHP, Life/ES/Mana, Spirit, resistances, Block, and Deflection."""
 
@@ -116,19 +117,27 @@ def pob_audit_cmd(
         bool,
         typer.Option("--apply", help="Persistently strip inflated PoB-warrior flags on the slot."),
     ] = False,
+    skill_group: Annotated[
+        int | None,
+        typer.Option("--skill-group", help="Audit this enabled main skill group."),
+    ] = None,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Dewatering audit: strip unsustainable config inflation vs Pinnacle Boss baseline."""
 
     def _compute() -> dict[str, Any]:
         svc = get_build_service()
         if source:
-            svc.load_build(source, slot=slot)
+            svc.load_build(source, slot=slot, skill_group=skill_group)
             save_pob_slot_snapshot(svc, slot)
         else:
             ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
-        audit = svc.audit_build(slot=slot, apply_dewater=apply_dewater)
+        audit = svc.audit_build(
+            slot=slot,
+            apply_dewater=apply_dewater,
+            skill_group=skill_group,
+        )
         if apply_dewater:
             save_pob_slot_snapshot(svc, slot)
         return audit.model_dump(mode="json")
@@ -136,9 +145,10 @@ def pob_audit_cmd(
     def _render(data: dict[str, Any]) -> None:
         raw_s = data["raw_stats"]
         sus_s = data["sustainable_pinnacle_stats"]
-        console.print(_display_pob_selection(sus_s, lang), markup=False)
-        if lang == "zh":
-            typer.echo(format_audit_zh(data))
+        eff_lang = lang if lang is not None else get_preferred_language()
+        console.print(_display_pob_selection(sus_s, eff_lang), markup=False)
+        if is_zh_language(eff_lang):
+            typer.echo(format_audit_zh(data, locale=_normalize_locale(eff_lang)))
             return
         console.print(
             f"[bold cyan]Dewatering Audit[/bold cyan] ({data['slot_name']}) "
@@ -182,7 +192,7 @@ def pob_compare_cmd(
         typer.Option("--dewater", help="Compare sustainable Pinnacle Boss dewatered stats."),
     ] = False,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Compare two persisted PoB2 slots across DPS/EHP, gear, skills, passives, and Gold respec."""
 
@@ -236,7 +246,7 @@ def pob_hc_audit_cmd(
         typer.Option("--apply", help="Persistently strip inflated PoB-warrior flags on the slot."),
     ] = False,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Audit HC Pinnacle Boss Max Hits, Bleed/Poison ES bypass, Chaos 2x ES, & Gold respecs."""
 
@@ -428,7 +438,7 @@ def pob_nodes_cmd(
     ] = True,
     league: Annotated[str, typer.Option("--league", help="PoE2 league name.")] = DEFAULT_LEAGUE,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Rank reachable notables, anoints, Megalomaniac combos, or search/path the passive tree."""
 
@@ -616,7 +626,7 @@ def pob_calc_breakdown_cmd(
         int, typer.Option("--max-mods", help="Maximum modifier provenance rows to return.")
     ] = 40,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Explain exact PoB2 calculation formulas & modifier provenance (BASE/INC/MORE/FLAG)."""
 
@@ -713,7 +723,7 @@ def pob_supports_cmd(
         int, typer.Option("--top", help="Number of top support gem candidates to return.")
     ] = 15,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Rank compatible PoE2 0.5.5 Support Gems (Tier I-III + Lineage) with Mana/Spirit checks."""
 
@@ -990,7 +1000,7 @@ def pob_import_local_cmd(
         typer.Option("--list", help="List detected local PoB2 .xml builds without loading."),
     ] = False,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Discover or load saved local Path of Building (PoE2) .xml builds (zero-auth)."""
 
@@ -1022,8 +1032,9 @@ def pob_import_local_cmd(
             console.print(table)
             return
         st = data["stats"]
-        if lang == "zh":
-            _render_build_stats({**st, "slot": data["slot"]}, lang=lang)
+        eff_lang = lang if lang is not None else get_preferred_language()
+        if is_zh_language(eff_lang):
+            _render_build_stats({**st, "slot": data["slot"]}, lang=eff_lang)
             return
         console.print(
             f"[bold green]Loaded local PoB2 build[/bold green] {data['build_name']} -> "
@@ -1048,7 +1059,7 @@ def pob_import_character_cmd(
         typer.Option("--list", help="List characters on your GGG OAuth account."),
     ] = False,
     json_output: JsonOpt = False,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
 ) -> None:
     """Import a 国服 PoE2DB export or an international GGG account character."""
 
@@ -1075,8 +1086,9 @@ def pob_import_character_cmd(
             console.print(table)
             return
         st = data["stats"]
-        if lang == "zh":
-            _render_build_stats({**st, "slot": data["slot"]}, lang=lang)
+        eff_lang = lang if lang is not None else get_preferred_language()
+        if is_zh_language(eff_lang):
+            _render_build_stats({**st, "slot": data["slot"]}, lang=eff_lang)
             return
         console.print(
             f"[bold green]Imported character[/bold green] ({data['realm']}) -> "
@@ -1354,7 +1366,7 @@ def pob_fix_gaps_cmd(
     verify: Annotated[
         bool, typer.Option("--verify/--no-verify", help="Verify rune swaps in PoB2 scratch slot.")
     ] = True,
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
     json_output: JsonOpt = False,
 ) -> None:
     """Solve resistance & attribute gaps via quest rewards, runes, catalysts, and nearby nodes."""
@@ -1414,7 +1426,7 @@ def pob_spirit_cmd(
     objective: Annotated[
         str, typer.Option("--objective", help="Optimization objective: balanced, dps, or ehp.")
     ] = "balanced",
-    lang: BuildLangOpt = "en",
+    lang: BuildLangOpt = None,
     json_output: JsonOpt = False,
 ) -> None:
     """Audit Weapon Set 1/2 Spirit pools and solve exact 0/1 knapsack Spirit reservations."""

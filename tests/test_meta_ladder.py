@@ -567,3 +567,160 @@ def test_blind_mode_prereq_topology_and_patch_diff() -> None:
             "bonus_illusions_when_consuming_power_charge=2" in s
             for s in ma_gs["Hollow Form"].constant_stats
         )
+
+
+def test_passive_tree_version_discovery_lua_only_and_mtime_cache(tmp_path: Path) -> None:
+    import os
+
+    from poe2brain.knowledge.tree import (
+        discover_latest_tree_version,
+        load_passive_tree,
+        resolve_tree_source,
+    )
+
+    src_dir = tmp_path / "src"
+    for ver in ("0_4", "0_5"):
+        d = src_dir / "TreeData" / ver
+        d.mkdir(parents=True)
+        (d / "tree.json").write_text('{"classes":[],"nodes":{}}', encoding="utf-8")
+
+    # 0_10 must sort numerically after 0_5 (not lexicographically before 0_4),
+    # and .lua-only directories must load cleanly without tree.json.
+    v10 = src_dir / "TreeData" / "0_10"
+    v10.mkdir(parents=True)
+    lua_file = v10 / "tree.lua"
+    lua_file.write_text(
+        """return {
+    classes={
+        [1]={
+            integerId=1,
+            name="Witch",
+            base_str=7,
+            base_dex=7,
+            base_int=15,
+            ascendancies={
+                [1]={ id="Blood Mage", internalId="Witch2", name="Blood Mage" }
+            }
+        }
+    },
+    nodes={
+        [1]={ skill=1, name="WITCH", classesStart={"Witch"}, connections={ [1]={ id=2 } } },
+        [2]={ skill=2, name="Blood Mage", ascendancyName="Blood Mage", isAscendancyStart=true,
+              connections={ [1]={ id=3 } } },
+        [3]={ skill=3, name="Sanguimancy", ascendancyName="Blood Mage", isNotable=true,
+              stats={ [1]="Grants Skill: Life Remnants" }, connections={} },
+        [4]={ skill=4, name="Jewel Socket", isJewelSocket=true, connections={} }
+    }
+}
+""",
+        encoding="utf-8",
+    )
+
+    tree_root = src_dir / "TreeData"
+    assert discover_latest_tree_version(tree_root) == "0_10"
+    resolved_ver, resolved_path = resolve_tree_source(tree_root=tree_root)
+    assert resolved_path == lua_file.resolve()
+    assert resolved_ver == "0_10"
+
+    t1 = load_passive_tree(tree_root=tree_root)
+    t2 = load_passive_tree(tree_root=tree_root)
+    assert t1 is t2
+    assert t1.tree_version == "0_10"
+    assert t1.jewel_slots == (4,)
+    assert {t1.nodes[nid].name for nid in t1.free_entry_nodes("Blood Mage")} == {"Sanguimancy"}
+
+    # Mutate file content + mtime -> mtime cache invalidates and reloads
+    updated_text = lua_file.read_text(encoding="utf-8").replace(
+        '"Sanguimancy"', '"Sanguimancy Reworked"'
+    )
+    lua_file.write_text(updated_text, encoding="utf-8")
+    st = lua_file.stat()
+    os.utime(lua_file, (st.st_atime, st.st_mtime + 10.0))
+
+    t3 = load_passive_tree(tree_root=tree_root)
+    assert t3 is not t1
+    assert {t3.nodes[nid].name for nid in t3.free_entry_nodes("Blood Mage")} == {
+        "Sanguimancy Reworked"
+    }
+
+
+def test_passive_tree_exact_8pt_enumeration_and_bnb_optimality() -> None:
+    from poe2brain.knowledge.tree import discover_latest_tree_version, load_passive_tree
+
+    _require_pob2_tree_dir()
+    tree = load_passive_tree()
+    assert tree.tree_version == discover_latest_tree_version()
+
+    # 1. Blood Mage free entry node yields 5 notables in 8 points
+    assert "Sanguimancy" in {tree.nodes[nid].name for nid in tree.free_entry_nodes("Blood Mage")}
+    bm_paths = tree.enumerate_legal_ascendancy_paths("Blood Mage", max_points=8)
+    assert any(len(p.notable_names) == 5 for p in bm_paths)
+
+    # 2. Ritualist parallel bridges: zero legal paths may waste points taking 2 parallel bridges
+    entry_choices, exclusive_smalls = tree.parallel_entry_bridges("Ritualist")
+    unfurled_bridges = {nid for nid, nm in exclusive_smalls.items() if nm == "Unfurled Finger"}
+    assert len(unfurled_bridges) == 3
+    assert any(
+        tree.nodes[nid].name == "Unfurled Finger" and len(labels) == 3
+        for nid, labels in entry_choices.items()
+    )
+    rit_paths = tree.enumerate_legal_ascendancy_paths("Ritualist", max_points=8)
+    assert len(rit_paths) > 0
+    for path in rit_paths:
+        picked = set(path.node_ids)
+        assert len(picked & unfurled_bridges) <= 1
+
+    # 3. Exact branch-and-bound top-k matches brute-force exact enumeration across complex trees
+    for asc_name in ("Smith of Kitava", "Disciple of Varashta", "Blood Mage", "Ritualist"):
+        all_paths = tree.enumerate_legal_ascendancy_paths(asc_name, max_points=8)
+        notable_names = sorted({nm for p in all_paths for nm in p.notable_names})
+        # Deterministic heterogeneous positive weights across all notables
+        scores = {nm: float(((idx * 37 + 13) % 97) + 1) for idx, nm in enumerate(notable_names)}
+        brute_top = sorted(
+            all_paths,
+            key=lambda p: (
+                sum(scores.get(nm, 0.0) for nm in p.notable_names),
+                len(p.notable_names),
+            ),
+            reverse=True,
+        )[:3]
+        bnb_top = tree.enumerate_legal_ascendancy_paths(
+            asc_name, max_points=8, notable_scores=scores, top_k=3
+        )
+        assert [round(p.score, 6) for p in bnb_top] == [
+            round(sum(scores.get(nm, 0.0) for nm in p.notable_names), 6) for p in brute_top
+        ]
+
+
+def test_granted_skill_hydration_sqlite_and_lua_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from poe2brain.knowledge import meta as meta_mod
+    from poe2brain.knowledge.db import GamedataDB
+
+    _require_pob2_tree_dir()
+    with GamedataDB(auto_sync=False) as db:
+        count = int(db.query_one("SELECT COUNT(*) AS n FROM granted_skills")["n"])
+        assert count >= 150
+
+    with MetaService() as svc_sql:
+        sqlite_index = svc_sql._load_granted_skill_index()
+    assert "navira's fracturing" in sqlite_index
+    assert "hollow focus" in sqlite_index
+    assert "virtuous barrier" in sqlite_index
+
+    # Force fallback to pure structured Lua parser (zero regex) and verify identical key stats
+    def _missing_db(*_args: object, **_kwargs: object) -> object:
+        raise FileNotFoundError("simulate missing SQLite")
+
+    monkeypatch.setattr(meta_mod, "GamedataDB", _missing_db)
+    with MetaService() as svc_lua:
+        lua_index = svc_lua._load_granted_skill_index()
+    for key in ("navira's fracturing", "hollow focus", "virtuous barrier"):
+        assert key in lua_index
+        assert lua_index[key].base_effectiveness == pytest.approx(
+            sqlite_index[key].base_effectiveness
+        )
+        assert lua_index[key].base_multiplier_l20 == pytest.approx(
+            sqlite_index[key].base_multiplier_l20
+        )

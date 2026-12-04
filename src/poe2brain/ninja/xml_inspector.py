@@ -13,7 +13,8 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from poe2brain.config import get_gamedata_db_path, get_pob2_paths
+from poe2brain.config import get_gamedata_db_path
+from poe2brain.knowledge.tree import try_load_passive_tree
 from poe2brain.models.ninja import NinjaEquippedItemSummary, NinjaSkillGroupSummary
 
 _ANOINT_RE = re.compile(r"^(?:\{enchant\})?Allocates\s+(.+)$", re.IGNORECASE)
@@ -126,12 +127,13 @@ def _load_catalog(
     tree_json_path: Path | None = None,
 ) -> _InspectorCatalog:
     eff_db = db_path if db_path is not None else get_gamedata_db_path()
-    eff_tree = (
-        tree_json_path
-        if tree_json_path is not None
-        else (get_pob2_paths().src_dir / "TreeData" / "0_5" / "tree.json")
+    tree = try_load_passive_tree(tree_json_path)
+    tree_key = (
+        str(tree.source_path)
+        if tree is not None and tree.source_path is not None
+        else (str(tree_json_path.resolve()) if tree_json_path is not None else "")
     )
-    cache_key = (str(eff_db.resolve()), str(eff_tree.resolve()))
+    cache_key = (str(eff_db.resolve()), tree_key)
     cached = _CATALOG_CACHE.get(cache_key)
     if cached is not None:
         return cached
@@ -171,47 +173,10 @@ def _load_catalog(
         finally:
             conn.close()
 
-    if eff_tree.is_file():
-        raw_tree = json.loads(eff_tree.read_text(encoding="utf-8"))
-        nodes = raw_tree.get("nodes") or {}
-        for nid_str, node in nodes.items():
-            if not isinstance(node, dict):
-                continue
-            try:
-                nid = int(node.get("skill") or nid_str)
-            except (TypeError, ValueError):
-                continue
-            name = str(node.get("name") or "").strip()
-            if node.get("isKeystone") and name:
-                cat.keystones_by_id[nid] = name
-                try:
-                    cat.keystones_by_id[int(nid_str)] = name
-                except ValueError:
-                    pass
-                continue
-
-            if node.get("isAscendancyStart") or not (
-                node.get("isNotable") or node.get("isMultipleChoiceOption")
-            ):
-                continue
-            options = node.get("options")
-            if node.get("ascendancyName"):
-                category = "ascendancy"
-            elif isinstance(options, dict) and options:
-                category = "class"
-            else:
-                continue
-            variants = {}
-            if isinstance(options, dict):
-                for owner, variant in options.items():
-                    variant_name = str(variant.get("name") or name).strip()
-                    variants[owner] = variant_name
-                    if isinstance(variant.get("id"), int):
-                        cat.notables_by_id[variant["id"]] = (category, variant_name, {})
-            entry = (category, name, variants)
-            cat.notables_by_id[nid] = entry
-            if nid_str.isdigit():
-                cat.notables_by_id[int(nid_str)] = entry
+    if tree is not None:
+        cat.keystones_by_id.update(tree.keystones_by_id)
+        for nid, (category, name, variants) in tree.notables_by_id.items():
+            cat.notables_by_id[nid] = (category, name, dict(variants))
 
     _CATALOG_CACHE[cache_key] = cat
     return cat

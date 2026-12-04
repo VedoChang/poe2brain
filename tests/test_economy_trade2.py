@@ -1473,3 +1473,47 @@ def test_dedup_splits_by_sale_channel_so_whisper_cannot_hide_buyout(tmp_path: Pa
         assert any("DualSeller#1111" in w for w in result.fixer_warnings)
     finally:
         client.close()
+
+
+def test_single_securable_listing_defends_against_whisper_lowballs_and_gold_fee() -> None:
+    client = Trade2Client()
+    try:
+        raw_entries = [
+            _make_raw_fetch_entry(
+                "w_fix1", account="FixerA#1001", amount=2.0, whisper="@FixerA hi", online=True
+            ),
+            _make_raw_fetch_entry(
+                "w_fix2", account="FixerB#1002", amount=2.5, whisper="@FixerB hi", online=True
+            ),
+            _make_raw_fetch_entry(
+                "w_fix3", account="FixerC#1003", amount=3.0, whisper="@FixerC hi", online=True
+            ),
+            _make_raw_fetch_entry(
+                "sec_only", account="RealMerchant#9001", amount=50.0, fee=14200, online=False
+            ),
+        ]
+        listings = client.parse_listings(
+            raw_entries,
+            league="Forbidden Rites",
+            currency_rates={"exalted": 1.0, "divine": 450.0},
+        )
+        result = summarize_price_check(listings, league="Forbidden Rites", divine_exalted=450.0)
+        assert result.distribution.count_securable == 1
+        assert result.distribution.count_whisper == 3
+        assert result.estimated_exalted == pytest.approx(50.0)
+        assert result.recommended_market_value_exalted == pytest.approx(50.0)
+        assert result.price_basis == "securable_single"
+        assert result.securable_median_gold_fee == 14200
+        assert result.distribution.securable_median_gold_fee == 14200
+        assert any("Instant Buyout floor" in w for w in result.fixer_warnings)
+
+        # Whisper-only market sets price_basis="whisper_iqr_mean" and gold fee=None
+        whisper_only = summarize_price_check(
+            [item for item in listings if not item.is_instant_buyout],
+            league="Forbidden Rites",
+        )
+        assert whisper_only.price_basis == "whisper_iqr_mean"
+        assert whisper_only.securable_median_gold_fee is None
+        assert whisper_only.recommended_market_value_exalted == whisper_only.estimated_exalted
+    finally:
+        client.close()

@@ -460,6 +460,7 @@ Show # $type->waystones $tier->t16
         theme="cyberpunk_neon",
         sound_pack=coop_pack,
         require_custom_sounds=True,
+        base_only=False,
         build_contexts=[carry_ctx, support_ctx],
         filter_name="duo_coop_neversink_4_very_strict",
         output_path=tmp_path / "compiled" / "duo_coop_neversink.filter",

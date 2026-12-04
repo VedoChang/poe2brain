@@ -1310,3 +1310,204 @@ def test_leveling_resistance_audit_uses_equipped_caps(build_service: BuildServic
     zh = format_audit_zh(audit.model_dump())
     assert "先补足冰霜、闪电抗性" in zh
     assert "抗性词缀未计入面板" in zh
+
+
+def test_eval_item_warnings_brick_demotion_and_auto_inferred_min_spirit(
+    build_service: BuildService, tmp_path: Path
+) -> None:
+    slot = "brick_safety_slot"
+    build_service.create_character("Sorceress", "Stormweaver", level=85, slot=slot)
+    build_service.set_gem_links(["Spark 20/20"], slot=slot, include_in_full_dps=True, set_main=True)
+    build_service.set_gem_links(
+        ["Archmage 20/20"], slot=slot, include_in_full_dps=False, set_main=False
+    )
+    build_service.set_gem_links(
+        ["Arctic Armour 20/0"], slot=slot, include_in_full_dps=False, set_main=False
+    )
+    equipped_amulet = (
+        "Rarity: RARE\nScholar Band\nAmber Amulet\nImplicits: 0\n+220 to Intelligence"
+    )
+    build_service.equip_item(equipped_amulet, target_slot="Amulet", slot=slot)
+    equipped_chest = (
+        "Rarity: RARE\nSpirit Guard\nHexer's Robe\nImplicits: 0\n"
+        "+50 to Spirit\n+130% to all Elemental Resistances"
+    )
+    st = build_service.equip_item(equipped_chest, target_slot="Body Armour", slot=slot)
+    assert st.attributes_met is True
+    assert st.spirit_unreserved >= 0
+    assert st.fire_resist == 75.0 and st.cold_resist == 75.0 and st.lightning_resist == 75.0
+
+    # Paper-DPS brick: +100% Spell Damage / +200 Mana, but drops Spirit < 0 & uncaps all resists!
+    brick_chest = (
+        "Rarity: RARE\nPaper Trap\nHexer's Robe\nImplicits: 0\n"
+        "+250 to maximum Mana\n+150 to maximum Energy Shield"
+    )
+    clean_chest = (
+        "Rarity: RARE\nSafe Upgrade\nHexer's Robe\nImplicits: 0\n"
+        "+50 to Spirit\n+130% to all Elemental Resistances\n+120 to maximum Mana"
+    )
+    brick_diff = build_service.diff_item(brick_chest, target_slot="Body Armour", slot=slot)
+    assert brick_diff.warnings
+    assert brick_diff.spirit_unreserved_after is not None and brick_diff.spirit_unreserved_after < 0
+    assert brick_diff.breaks_spirit is True
+    assert brick_diff.uncaps_resists is True
+    assert brick_diff.is_brick is True
+
+    clean_diff = build_service.diff_item(clean_chest, target_slot="Body Armour", slot=slot)
+    assert clean_diff.breaks_spirit is False
+    assert clean_diff.uncaps_resists is False
+    assert clean_diff.is_brick is False
+    assert brick_diff.full_dps_delta > clean_diff.full_dps_delta > 0
+
+    fetch_items = [
+        {
+            "id": "cand_brick",
+            "listing": {
+                "indexed": "2026-12-01T00:00:00Z",
+                "fee": 8000,
+                "account": {"name": "TrapSeller", "online": None},
+                "price": {"type": "~b/o", "amount": 20, "currency": "exalted"},
+            },
+            "item": {
+                "rarity": "Rare",
+                "name": "Paper Trap",
+                "baseType": "Hexer's Robe",
+                "ilvl": 82,
+                "explicitMods": [
+                    {"description": "+250 to maximum Mana", "domain": "explicit"},
+                    {"description": "+150 to maximum Energy Shield", "domain": "explicit"},
+                ],
+            },
+        },
+        {
+            "id": "cand_clean",
+            "listing": {
+                "indexed": "2026-12-01T00:00:00Z",
+                "fee": 9000,
+                "account": {"name": "CleanSeller", "online": None},
+                "price": {"type": "~b/o", "amount": 30, "currency": "exalted"},
+            },
+            "item": {
+                "rarity": "Rare",
+                "name": "Safe Upgrade",
+                "baseType": "Hexer's Robe",
+                "ilvl": 82,
+                "explicitMods": [
+                    {"description": "+50 to Spirit", "domain": "explicit"},
+                    {"description": "+130% to all Elemental Resistances", "domain": "explicit"},
+                    {"description": "+120 to maximum Mana", "domain": "explicit"},
+                ],
+            },
+        },
+    ]
+
+    captured_search_bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/api/trade2/search/poe2/" in url:
+            captured_search_bodies.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200, json={"id": "q_brick_test", "total": 2, "result": ["cand_brick", "cand_clean"]}
+            )
+        if "/api/trade2/fetch/" in url:
+            return httpx.Response(200, json={"result": fetch_items})
+        if "/ReferenceCurrencies" in url:
+            return httpx.Response(200, json=[{"ApiId": "divine", "RelativePrice": 450.0}])
+        if "/Items" in url:
+            return httpx.Response(200, json=[])
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    mock_http = Poe2HttpClient(
+        rate_limiter=GGGRateLimiter(sleep_sync=lambda _: None),
+        sync_transport=httpx.MockTransport(handler),
+    )
+    econ = EconomyService(http_client=mock_http, cache_dir=tmp_path, ninja_exchange_types=())
+    svc = BuildService(bridge=build_service.bridge, http_client=mock_http, economy_service=econ)
+    try:
+        report = svc.find_live_slot_upgrades(
+            "Body Armour",
+            build_slot=slot,
+            metric="FullDPS",
+            max_price_exalted=100.0,
+            min_spirit=0,
+            normalize_craft_topoff=False,
+        )
+        expected_min_spirit = max(0, 50 - st.spirit_unreserved)
+        assert expected_min_spirit > 0
+        assert any(f"min_spirit={expected_min_spirit}" in w for w in report.warnings)
+        # Verify the Spirit constraint was injected into trade2 search queries
+        broad_stats = captured_search_bodies[0]["query"]["stats"]  # type: ignore[index]
+        assert any(
+            flt.get("value", {}).get("min") == expected_min_spirit
+            for grp in broad_stats
+            for flt in grp.get("filters", [])
+        )
+        # Clean candidate MUST outrank higher-Paper-DPS brick!
+        assert [c.listing.item_name for c in report.candidates] == ["Safe Upgrade", "Paper Trap"]
+        assert report.candidates[0].upgrade_diff.is_brick is False
+        assert report.candidates[1].upgrade_diff.is_brick is True
+        assert report.candidates[1].upgrade_diff.breaks_spirit is True
+        assert report.candidates[1].upgrade_diff.uncaps_resists is True
+        assert report.candidates[1].warnings
+    finally:
+        mock_http.close()
+
+
+def test_import_warnings_skill_group_audit_and_duplicate_lineage_check(
+    build_service: BuildService,
+) -> None:
+    xml = """<PathOfBuilding2>
+      <Build level="85" targetVersion="0_1" mainSocketGroup="1"/>
+      <Tree activeSpec="1">
+        <Spec treeVersion="0_5" classInternalId="11" ascendancyInternalId="Sorceress1"/>
+      </Tree>
+      <Skills activeSkillSet="1">
+        <SkillSet id="1">
+          <Skill enabled="true" mainActiveSkill="1" label="Aura Group">
+            <Gem nameSpec="Arctic Armour" level="18" quality="0" enabled="true"/>
+          </Skill>
+          <Skill enabled="true" mainActiveSkill="1" label="Primary Spark">
+            <Gem nameSpec="Spark" level="20" quality="0" enabled="true"/>
+            <Gem nameSpec="Arjun's Medal" level="1" quality="0" enabled="true"/>
+          </Skill>
+          <Skill enabled="true" mainActiveSkill="1" label="Secondary Arc">
+            <Gem nameSpec="Arc" level="20" quality="0" enabled="true"/>
+            <Gem nameSpec="Arjun's Medal" level="1" quality="0" enabled="true"/>
+          </Skill>
+        </SkillSet>
+      </Skills>
+      <Config activeConfigSet="1">
+        <ConfigSet id="1" title="Default">
+          <Input name="enemyIsBoss" string="None"/>
+        </ConfigSet>
+      </Config>
+    </PathOfBuilding2>"""
+
+    slot = "guardrail_audit_slot"
+    loaded = build_service.load_build(xml, slot=slot)
+    assert any("skill_group_mismatch" in w for w in loaded.import_warnings)
+    assert any("dewater_recommended" in w for w in loaded.import_warnings)
+
+    # Audit directly with skill_group=3 (Arc) non-destructively (apply_dewater=False)
+    audit_arc = build_service.audit_build(slot, apply_dewater=False, skill_group=3)
+    assert audit_arc.sustainable_pinnacle_stats.calculated_skill_group == 3
+    assert audit_arc.sustainable_pinnacle_stats.main_skill == "Arc"
+    assert "duplicate_lineage_support" in audit_arc.warning_codes
+    assert "duplicate_lineage_support" in audit_arc.bottleneck_codes
+    assert any("Arjun's Medal" in w for w in audit_arc.warnings)
+    # Original slot remains unmutated when apply_dewater=False!
+    still_loaded = build_service.get_stats(slot)
+    assert still_loaded.calculated_skill_group == loaded.calculated_skill_group
+
+    # Dewater with enemyIsBoss=Pinnacle & empty customMods clears dewater_recommended
+    build_service.set_config({"enemyIsBoss": "Pinnacle"}, custom_mods="", slot=slot)
+    clean_cfg = build_service.get_stats(slot)
+    assert not any("dewater_recommended" in w for w in clean_cfg.import_warnings)
+
+    # Custom mods alone still triggers dewater_recommended even on Pinnacle Boss
+    build_service.set_config(
+        {"enemyIsBoss": "Pinnacle"}, custom_mods="10% increased Spell Damage", slot=slot
+    )
+    custom_cfg = build_service.get_stats(slot)
+    assert any("dewater_recommended" in w for w in custom_cfg.import_warnings)

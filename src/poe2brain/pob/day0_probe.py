@@ -11,9 +11,9 @@ zero ladder data, zero prices, zero patch-specific hardcoded rankings.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
-from collections import deque
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -22,9 +22,13 @@ from xml.sax.saxutils import quoteattr as xml_quoteattr
 
 from pydantic import Field
 
-from poe2brain.config import get_gamedata_db_path, get_pob2_paths
+from poe2brain.config import get_gamedata_db_path
 from poe2brain.knowledge.day0 import analyze_ascendancy_synergies
 from poe2brain.knowledge.meta import AscendancyDetail, MetaService
+from poe2brain.knowledge.tree import (
+    PassiveTree,
+    discover_latest_tree_version,
+)
 from poe2brain.models.builds import BuildStats
 from poe2brain.models.common import Poe2Model
 from poe2brain.pob.service import BuildService
@@ -118,18 +122,7 @@ class Day0ProbeSuiteReport(Poe2Model):
 
 
 def _latest_tree_version() -> str:
-    tree_root = get_pob2_paths().src_dir / "TreeData"
-    versions = sorted(
-        (
-            d.name
-            for d in tree_root.iterdir()
-            if d.is_dir() and (d / "tree.lua").is_file() and d.name[0].isdigit()
-        ),
-        key=lambda v: tuple(int(p) for p in re.findall(r"\d+", v)),
-    )
-    if not versions:
-        raise FileNotFoundError(f"No PoB2 TreeData versions found under {tree_root}")
-    return versions[-1]
+    return discover_latest_tree_version()
 
 
 def _pick_live_bases(db_path: Path | None = None) -> dict[str, str]:
@@ -437,237 +430,19 @@ def _template_items_and_skill(
     return skill, items, False
 
 
-def _collect_connected_small_tree_nodes(
-    tree_nodes: Mapping[str, Any],
-    class_name: str,
-    count: int = 25,
-) -> list[int]:
-    """BFS `count` connected generic non-keystone/non-ascendancy tree nodes from class start."""
-    start_nid: str | None = None
-    for nid, nd in tree_nodes.items():
-        if not isinstance(nd, Mapping):
-            continue
-        cs = nd.get("classesStart") or []
-        if class_name in cs:
-            start_nid = str(nid)
-            break
-    if start_nid is None:
-        return []
-
-    adj: dict[str, list[str]] = {}
-    for nid, nd in tree_nodes.items():
-        if not isinstance(nd, Mapping):
-            continue
-        if nd.get("ascendancyName") or nd.get("isKeystone") or nd.get("isJewelSocket"):
-            continue
-        sid = str(nid)
-        for c in nd.get("connections") or []:
-            cid = str(c.get("id") if isinstance(c, Mapping) else c)
-            adj.setdefault(sid, []).append(cid)
-            adj.setdefault(cid, []).append(sid)
-
-    visited: list[int] = []
-    seen = {start_nid}
-    q = deque([start_nid])
-    while q and len(visited) < count:
-        u = q.popleft()
-        nd = tree_nodes.get(u)
-        if isinstance(nd, Mapping) and nd.get("skill") is not None:
-            visited.append(int(nd["skill"]))
-        for v in sorted(adj.get(u, ())):
-            if v in seen:
-                continue
-            vnd = tree_nodes.get(v)
-            if not isinstance(vnd, Mapping):
-                continue
-            if (
-                vnd.get("ascendancyName")
-                or vnd.get("isKeystone")
-                or vnd.get("isJewelSocket")
-                or vnd.get("isOnlyImage")
-                or vnd.get("isMastery")
-            ):
-                continue
-            seen.add(v)
-            q.append(v)
-    return visited
-
-
-def _build_ascendancy_graph(
-    tree_data: Mapping[str, Any],
-    ascendancy_name: str,
-) -> tuple[int, int, int, str, int, dict[str, list[int]], dict[str, list[tuple[str, int]]]]:
-    """Return class/asc IDs, start skill, notable shortest paths, and choice options."""
-    classes = tree_data.get("classes") or []
-    cls_idx = 0
-    cls_internal = 0
-    asc_idx = 0
-    asc_internal = ""
-    replace_from: str | None = None
-
-    for ci, cinfo in enumerate(classes):
-        if not isinstance(cinfo, Mapping):
-            continue
-        for ai, ainfo in enumerate(cinfo.get("ascendancies") or []):
-            if isinstance(ainfo, Mapping) and str(ainfo.get("name") or "") == ascendancy_name:
-                cls_idx = ci
-                cls_internal = int(cinfo.get("integerId") or 0)
-                asc_idx = ai + 1
-                asc_internal = str(ainfo.get("internalId") or "")
-                replace_from = str(ainfo["replace"]) if ainfo.get("replace") else None
-                break
-
-    source_asc = replace_from or ascendancy_name
-    nodes = tree_data.get("nodes") or {}
-    asc_nodes: dict[str, Mapping[str, Any]] = {
-        str(nid): nd
-        for nid, nd in nodes.items()
-        if isinstance(nd, Mapping) and str(nd.get("ascendancyName") or "") == source_asc
-    }
-    adj: dict[str, set[str]] = {nid: set() for nid in asc_nodes}
-    start_nid: str | None = None
-    for nid, nd in asc_nodes.items():
-        if nd.get("isAscendancyStart"):
-            start_nid = nid
-        for c in nd.get("connections") or []:
-            cid = str(c.get("id") if isinstance(c, Mapping) else c)
-            if cid in asc_nodes:
-                adj[nid].add(cid)
-                adj[cid].add(nid)
-
-    if start_nid is None:
-        return cls_idx, cls_internal, asc_idx, asc_internal, 0, {}, {}
-
-    start_skill = int(asc_nodes[start_nid].get("skill") or start_nid)
-
-    # Effective name & skill id (respecting replace/options overrides like Abyssal Lich)
-    def eff_name(nid: str) -> str:
-        nd = asc_nodes[nid]
-        if replace_from and isinstance(nd.get("options"), Mapping):
-            ov = nd["options"].get(ascendancy_name)
-            if isinstance(ov, Mapping) and ov.get("name"):
-                return str(ov["name"]).strip()
-        return str(nd.get("name") or "").strip()
-
-    def eff_skill(nid: str) -> int:
-        nd = asc_nodes[nid]
-        return int(nd.get("skill") or nid)
-
-    # BFS shortest path from start_nid to every notable
-    parent: dict[str, str | None] = {start_nid: None}
-    q = deque([start_nid])
-    while q:
-        u = q.popleft()
-        for v in sorted(adj[u]):
-            if v not in parent:
-                parent[v] = u
-                q.append(v)
-
-    notable_paths: dict[str, list[int]] = {}
-    choice_opts: dict[str, list[tuple[str, int]]] = {}
-    for nid, nd in asc_nodes.items():
-        if nd.get("isNotable") and nid in parent and not nd.get("isMultipleChoiceOption"):
-            nm = eff_name(nid)
-            chain: list[int] = []
-            cur: str | None = nid
-            while cur is not None:
-                chain.append(eff_skill(cur))
-                cur = parent[cur]
-            chain.reverse()
-            notable_paths[nm] = chain
-            # Gather multiple-choice sub-options connected to this notable
-            opts: list[tuple[str, int]] = []
-            for nb in sorted(adj[nid]):
-                nb_nd = asc_nodes[nb]
-                if nb_nd.get("isMultipleChoiceOption"):
-                    opts.append((eff_name(nb), eff_skill(nb)))
-            if opts:
-                choice_opts[nm] = opts
-
-    return cls_idx, cls_internal, asc_idx, asc_internal, start_skill, notable_paths, choice_opts
-
-
 def _all_shortest_notable_paths(
-    tree_data: Mapping[str, Any], ascendancy_name: str, *, max_paths: int = 6
+    tree_or_data: PassiveTree | Mapping[str, Any],
+    ascendancy_name: str,
+    *,
+    max_paths: int = 6,
 ) -> dict[str, list[list[int]]]:
-    """Enumerate all shortest paths from ascendancy start to each notable (up to `max_paths`).
-
-    Allows probes to evaluate every parallel entry bridge (e.g. Ritualist's 1-of-3 penalty
-    small passives into Unfurled Finger) instead of relying on arbitrary BFS node-ID order.
-    """
-    classes = tree_data.get("classes") or []
-    replace_from: str | None = None
-    for cinfo in classes:
-        if not isinstance(cinfo, Mapping):
-            continue
-        for ainfo in cinfo.get("ascendancies") or []:
-            if isinstance(ainfo, Mapping) and str(ainfo.get("name") or "") == ascendancy_name:
-                replace_from = str(ainfo["replace"]) if ainfo.get("replace") else None
-                break
-
-    source_asc = replace_from or ascendancy_name
-    nodes = tree_data.get("nodes") or {}
-    asc_nodes: dict[str, Mapping[str, Any]] = {
-        str(nid): nd
-        for nid, nd in nodes.items()
-        if isinstance(nd, Mapping)
-        and str(nd.get("ascendancyName") or "") == source_asc
-        and not nd.get("isMultipleChoiceOption")
-    }
-    adj: dict[str, set[str]] = {nid: set() for nid in asc_nodes}
-    start_nid: str | None = None
-    for nid, nd in asc_nodes.items():
-        if nd.get("isAscendancyStart"):
-            start_nid = nid
-        for c in nd.get("connections") or []:
-            cid = str(c.get("id") if isinstance(c, Mapping) else c)
-            if cid in asc_nodes:
-                adj[nid].add(cid)
-                adj[cid].add(nid)
-    if start_nid is None:
-        return {}
-
-    dist: dict[str, int] = {start_nid: 0}
-    parents: dict[str, list[str]] = {start_nid: []}
-    q = deque([start_nid])
-    while q:
-        u = q.popleft()
-        for v in sorted(adj[u]):
-            if v not in dist:
-                dist[v] = dist[u] + 1
-                parents[v] = [u]
-                q.append(v)
-            elif dist[v] == dist[u] + 1:
-                parents[v].append(u)
-
-    def eff_name(nid: str) -> str:
-        nd = asc_nodes[nid]
-        if replace_from and isinstance(nd.get("options"), Mapping):
-            ov = nd["options"].get(ascendancy_name)
-            if isinstance(ov, Mapping) and ov.get("name"):
-                return str(ov["name"]).strip()
-        return str(nd.get("name") or "").strip()
-
-    def eff_skill(nid: str) -> int:
-        return int(asc_nodes[nid].get("skill") or nid)
-
-    def _chains(nid: str) -> list[list[int]]:
-        if nid == start_nid:
-            return [[eff_skill(start_nid)]]
-        out: list[list[int]] = []
-        sk = eff_skill(nid)
-        for p in parents.get(nid, ()):
-            for prefix in _chains(p):
-                out.append([*prefix, sk])
-                if len(out) >= max_paths:
-                    return out
-        return out
-
-    result: dict[str, list[list[int]]] = {}
-    for nid, nd in asc_nodes.items():
-        if nd.get("isNotable") and nid in dist:
-            result[eff_name(nid)] = _chains(nid)
-    return result
+    """Delegate shortest-path enumeration for an ascendancy to unified `PassiveTree`."""
+    tree = (
+        tree_or_data
+        if isinstance(tree_or_data, PassiveTree)
+        else PassiveTree.from_raw_dict(tree_or_data)
+    )
+    return tree.all_shortest_paths(ascendancy_name, max_paths=max_paths)
 
 
 def _build_probe_xml(
@@ -782,16 +557,24 @@ def probe_ascendancy_day0(
     template_override: TemplateKind | Literal["auto"] = "auto",
     meta_service: MetaService | None = None,
     build_service: BuildService | None = None,
+    tree: PassiveTree | None = None,
     tree_data: Mapping[str, Any] | None = None,
     bases: Mapping[str, str] | None = None,
     tree_version: str | None = None,
     slot: str = "_day0_probe",
 ) -> AscendancyTemplateProbe:
-    """Run geared L90 per-notable + greedy 8-pt combo PoB2 probes for one ascendancy."""
+    """Run geared L90 per-notable + exact branch-and-bound 8-pt PoB2 probes for one ascendancy."""
     ms = meta_service or MetaService()
     bs = build_service or BuildService()
-    td = tree_data if tree_data is not None else ms._resolve_tree_data_dict()
-    ver = tree_version or _latest_tree_version()
+    if tree is not None:
+        active_tree = tree
+    elif tree_data is not None:
+        active_tree = PassiveTree.from_raw_dict(
+            tree_data, tree_version=tree_version or discover_latest_tree_version()
+        )
+    else:
+        active_tree = ms.get_tree()
+    ver = tree_version or active_tree.tree_version
     live_bases = bases if bases is not None else _pick_live_bases()
 
     insp = ms.inspect_ascendancy(ascendancy_name, blind=True)
@@ -810,14 +593,22 @@ def probe_ascendancy_day0(
         has_alt = "gem quality grants" in joined_stats or "secondary quality" in joined_stats
         skill_ovr = "Arc" if (tpl_kind == "caster_es_crit" and has_alt) else None
 
-    cls_idx, cls_internal, asc_idx, asc_internal, start_skill, notable_paths, choice_opts = (
-        _build_ascendancy_graph(td, detail.name)
-    )
-    alt_notable_paths = _all_shortest_notable_paths(td, detail.name)
-    tree_nodes = td.get("nodes") or {}
-    small_nodes = _collect_connected_small_tree_nodes(
-        tree_nodes, detail.class_name, count=60
-    )
+    asc_info = active_tree.get_ascendancy(detail.name)
+    if asc_info is None:
+        raise ValueError(f"Ascendancy {detail.name!r} not found in PassiveTree {ver}")
+
+    cls_idx = asc_info.class_index
+    cls_internal = asc_info.class_internal_id
+    asc_idx = asc_info.ascendancy_id
+    asc_internal = asc_info.internal_id or ""
+    start_skill = asc_info.start_node_id or 0
+    free_entry_skills = set(asc_info.free_entry_node_ids)
+    choice_opts: dict[str, list[tuple[str, int]]] = {
+        nm: [(opt.name, opt.node_id) for opt in opts]
+        for nm, opts in asc_info.choice_options_by_notable.items()
+    }
+    alt_notable_paths = active_tree.all_shortest_paths(detail.name)
+    small_nodes = active_tree.connected_small_nodes(detail.class_name, count=60)
     skill_name, base_items, _ = _template_items_and_skill(
         tpl_kind,
         live_bases,
@@ -886,21 +677,13 @@ def probe_ascendancy_day0(
     # 1. Unascended class baseline (same gear + 60 small tree nodes, NO unlocked slots/runes)
     base_st = eval_nodes([], "None", 0, "", [])
 
-    # 2. Per-notable marginal probe (shortest connected BFS path)
-    free_entry_notables = [n for n in detail.notables if n.is_free_entry]
-    free_entry_skills: set[int] = {
-        notable_paths[n.name][-1]
-        for n in free_entry_notables
-        if n.name in notable_paths and notable_paths[n.name]
-    }
+    # 2. Per-notable marginal probe (all shortest connected paths from PassiveTree)
     deltas: list[NotableProbeDelta] = []
-    best_opt_skill: dict[str, tuple[str | None, list[int]]] = {}
+    best_opt_choice: dict[str, tuple[str | None, int | None, set[int]]] = {}
     inflation_warnings: list[str] = []
 
     for n in detail.notables:
-        cand_paths = alt_notable_paths.get(n.name) or (
-            [notable_paths[n.name]] if n.name in notable_paths else []
-        )
+        cand_paths = alt_notable_paths.get(n.name) or []
         if not cand_paths:
             continue
         path = cand_paths[0]
@@ -908,8 +691,9 @@ def probe_ascendancy_day0(
         pts = 0 if n.is_free_entry else max(1, len(paid_in_path))
         opts = choice_opts.get(n.name) or []
         chosen_opt_name: str | None = None
+        chosen_opt_sk: int | None = None
         best_st: BuildStats | None = None
-        best_nodes: list[int] = path
+        best_path_nodes: set[int] = set(path)
         active_nms = [*n.prereq_notables, n.name]
 
         def _score(st_val: BuildStats) -> float:
@@ -926,16 +710,17 @@ def probe_ascendancy_day0(
                     if best_st is None or _score(st) > _score(best_st):
                         best_st = st
                         chosen_opt_name = opt_nm
-                        best_nodes = cand_nodes
+                        chosen_opt_sk = opt_sk
+                        best_path_nodes = set(p_cand)
         else:
             for p_cand in cand_paths:
                 st = eval_nodes(p_cand, detail.name, asc_idx, asc_internal, active_nms)
                 if best_st is None or _score(st) > _score(best_st):
                     best_st = st
-                    best_nodes = p_cand
+                    best_path_nodes = set(p_cand)
 
         assert best_st is not None
-        best_opt_skill[n.name] = (chosen_opt_name, best_nodes)
+        best_opt_choice[n.name] = (chosen_opt_name, chosen_opt_sk, best_path_nodes)
         dps_m = _safe_ratio(best_st.effective_dps, base_st.effective_dps)
         ehp_m = _safe_ratio(best_st.total_ehp, base_st.total_ehp)
         pm_m = _safe_ratio(best_st.phys_max_hit, base_st.phys_max_hit)
@@ -974,70 +759,62 @@ def probe_ascendancy_day0(
             )
         )
 
-    # 3. Greedy legal <=8-pt joint Offensive & Defensive combos
-    all_opt_ids = {sk for opts in choice_opts.values() for _, sk in opts}
-
-    def build_greedy_combo(metric: Literal["dps", "ehp"]) -> ComboProbeResult:
-        # Dampen stack-inflated single notables slightly during greedy sort so real synergies shine
-        ranked = sorted(
-            deltas,
-            key=lambda d: (
-                -(
-                    (min(d.dps_mult, 1.55) if d.inflation_warning else d.dps_mult)
-                    if metric == "dps"
-                    else max(d.ehp_mult, d.fire_max_mult, d.phys_max_mult)
-                ),
-                d.min_points,
-                d.notable_name,
-            ),
-        )
-        chosen_nodes: set[int] = {start_skill, *free_entry_skills}
-        chosen_names: list[str] = [n.name for n in free_entry_notables]
-        raw_names: list[str] = [n.name for n in free_entry_notables]
-        free_names_set = set(raw_names)
-        for d in ranked:
-            if d.notable_name in free_names_set:
-                continue
-            _, pnodes = best_opt_skill[d.notable_name]
-            cand_union = chosen_nodes | set(pnodes)
-            spent = len(
-                [
-                    x
-                    for x in cand_union
-                    if x != start_skill and x not in free_entry_skills and x not in all_opt_ids
-                ]
+    # 3. Exact branch-and-bound legal <=8-pt joint Offensive & Defensive combos via PassiveTree
+    def build_optimal_combo(metric: Literal["dps", "ehp"]) -> ComboProbeResult:
+        # Log-multiplicative per-notable score (dampening inflated single-notable stacks)
+        scores: dict[str, float] = {}
+        for d in deltas:
+            raw_m = (
+                (min(d.dps_mult, 1.55) if d.inflation_warning else d.dps_mult)
+                if metric == "dps"
+                else max(d.ehp_mult, d.fire_max_mult, d.phys_max_mult)
             )
-            if spent <= 8:
-                chosen_nodes = cand_union
-                raw_names.append(d.notable_name)
-                label_nm = (
-                    f"{d.notable_name} [{d.choice_option}]"
-                    if d.choice_option
-                    else d.notable_name
-                )
-                chosen_names.append(label_nm)
-            if (
-                len(
-                    [
-                        x
-                        for x in chosen_nodes
-                        if x != start_skill
-                        and x not in free_entry_skills
-                        and x not in all_opt_ids
-                    ]
-                )
-                >= 8
-            ):
-                break
+            scores[d.notable_name] = max(0.0, math.log(max(raw_m, 1.0))) + 1e-4
 
-        pts_spent = len(
-            [
-                x
-                for x in chosen_nodes
-                if x != start_skill and x not in free_entry_skills and x not in all_opt_ids
-            ]
+        legal_paths = active_tree.enumerate_legal_ascendancy_paths(
+            detail.name,
+            max_points=8,
+            notable_scores=scores,
+            top_k=6,
+            require_maximal=True,
         )
-        st = eval_nodes(sorted(chosen_nodes), detail.name, asc_idx, asc_internal, raw_names)
+        if not legal_paths:
+            chosen_node_ids = sorted({start_skill, *free_entry_skills})
+            raw_names: list[str] = []
+            pts_spent = 0
+        else:
+            # Among tied top-scoring paths (e.g. parallel entry bridges), prefer nodes matching
+            # the per-notable probe's winning bridge paths.
+            best_score = legal_paths[0].score
+            tied_top = [p for p in legal_paths if abs(p.score - best_score) <= 1e-6]
+            best_path = max(
+                tied_top,
+                key=lambda p: (
+                    sum(
+                        len(set(p.node_ids) & best_opt_choice[nm][2])
+                        for nm in p.notable_names
+                        if nm in best_opt_choice
+                    ),
+                    len(p.notable_names),
+                    -p.points_spent,
+                ),
+            )
+            raw_names = list(best_path.notable_names)
+            node_set = set(best_path.node_ids)
+            for nm in raw_names:
+                opt_entry = best_opt_choice.get(nm)
+                if opt_entry is not None and opt_entry[1] is not None:
+                    node_set.add(opt_entry[1])
+            chosen_node_ids = sorted(node_set)
+            pts_spent = best_path.points_spent
+
+        chosen_names = [
+            f"{nm} [{best_opt_choice[nm][0]}]"
+            if (nm in best_opt_choice and best_opt_choice[nm][0])
+            else nm
+            for nm in raw_names
+        ]
+        st = eval_nodes(chosen_node_ids, detail.name, asc_idx, asc_internal, raw_names)
         return ComboProbeResult(
             label=f"best_8pt_{metric}",
             notables=chosen_names,
@@ -1058,8 +835,8 @@ def probe_ascendancy_day0(
             mana_cost=round(st.mana_cost, 1),
         )
 
-    best_dps = build_greedy_combo("dps") if deltas else None
-    best_ehp = build_greedy_combo("ehp") if deltas else None
+    best_dps = build_optimal_combo("dps") if deltas else None
+    best_ehp = build_optimal_combo("ehp") if deltas else None
 
     # 4. Structured HC Tail-Risk Vector (purely from notable + small passive text + PoB2 EHP)
     small_passive_text = " ".join(s.lower() for sp in detail.small_passives for s in sp.stats)
@@ -1126,8 +903,8 @@ def run_day0_probe_suite(
     """Run geared L90 Day-0 PoB2 probes across all (or selected) ascendancies."""
     ms = MetaService()
     bs = BuildService()
-    td = ms._resolve_tree_data_dict()
-    ver = _latest_tree_version()
+    active_tree = ms.get_tree()
+    ver = active_tree.tree_version
     bases = _pick_live_bases()
     targets = ascendancies or [s.name for s in ms.list_ascendancies(blind=True)]
     probes = [
@@ -1136,7 +913,7 @@ def run_day0_probe_suite(
             template_override=template_override,
             meta_service=ms,
             build_service=bs,
-            tree_data=td,
+            tree=active_tree,
             bases=bases,
             tree_version=ver,
         )

@@ -153,7 +153,7 @@ def test_ritualist_parallel_entry_bridges_annotated_and_enumerated() -> None:
 
     from poe2brain.pob.day0_probe import _all_shortest_notable_paths
 
-    paths = _all_shortest_notable_paths(svc._resolve_tree_data_dict(), "Ritualist")
+    paths = _all_shortest_notable_paths(svc.get_tree(), "Ritualist")
     assert len(paths["Unfurled Finger"]) == 3
     assert len(paths["Mystic Attunement"]) == 3
 

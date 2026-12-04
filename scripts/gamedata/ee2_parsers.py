@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import gzip
 import json
 import re
@@ -299,6 +301,39 @@ def gen_type_id_to_side(gen_type_id: int, repo_gen_type: str | None, pool_name: 
     return repo_gen_type or pool_name
 
 
+def extract_icon_dds_and_leaf(icon_url: str | None) -> tuple[str | None, str | None]:
+    """Decode `(dds_file, art_leaf)` from a GGG/EE2 `/gen/image/` URL (ignoring %NOT_FOUND%)."""
+    if not icon_url or "%NOT_FOUND%" in icon_url:
+        return None, None
+    leaf = icon_url.rsplit("/", 1)[-1].removesuffix(".png").strip() or None
+    m = re.search(r"/gen/image/([^/]+)/", icon_url)
+    if not m:
+        return None, leaf
+    try:
+        raw_b64 = m.group(1)
+        raw_b64 += "=" * (-len(raw_b64) % 4)
+        decoded = json.loads(base64.urlsafe_b64decode(raw_b64))
+        if isinstance(decoded, list) and len(decoded) >= 3 and isinstance(decoded[2], dict):
+            f_path = str(decoded[2].get("f") or "").strip() or None
+            if f_path:
+                f_path = f_path.removeprefix("Art/").removesuffix(".dds")
+            return f_path, leaf
+    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return None, leaf
+    return None, leaf
+
+
+def normalize_repoe_dds(dds_path: str | None) -> tuple[str | None, str | None]:
+    """Normalize RePoE `visual_identity.dds_file` (`Art/.../Foo.dds`) into `(dds, leaf)`."""
+    if not dds_path:
+        return None, None
+    norm = str(dds_path).strip().removeprefix("Art/").removesuffix(".dds").strip()
+    if not norm:
+        return None, None
+    leaf = norm.rsplit("/", 1)[-1].strip() or None
+    return norm, leaf
+
+
 def load_ee2_live_index(ee2_data_dir: Path) -> tuple[set[str], dict[str, dict[str, Any]]]:
     ee2_items_path = ee2_data_dir / "en" / "items.ndjson"
     live_names: set[str] = set()
@@ -313,6 +348,32 @@ def load_ee2_live_index(ee2_data_dir: Path) -> tuple[set[str], dict[str, dict[st
                 live_names.add(val)
                 ee2_by_name[val] = obj
     return live_names, ee2_by_name
+
+
+def extract_ee2_icon_maps(
+    ee2_data_dir: Path,
+) -> dict[str, dict[str, tuple[str | None, str | None]]]:
+    """Build namespace-scoped `{namespace: {name: (dds_file, art_leaf)}}` from EE2 items.ndjson."""
+    ee2_items_path = ee2_data_dir / "en" / "items.ndjson"
+    out: dict[str, dict[str, tuple[str | None, str | None]]] = {}
+    if not ee2_items_path.is_file():
+        return out
+    for line in ee2_items_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        obj = json.loads(line)
+        ns = str(obj.get("namespace") or "").upper()
+        if not ns:
+            continue
+        dds_file, art_leaf = extract_icon_dds_and_leaf(obj.get("icon"))
+        if not dds_file and not art_leaf:
+            continue
+        ns_map = out.setdefault(ns, {})
+        for key in ("name", "refName"):
+            val = (obj.get(key) or "").strip()
+            if val and val not in ns_map:
+                ns_map[val] = (dds_file, art_leaf)
+    return out
 
 
 def build_keyword_rows(
@@ -373,11 +434,16 @@ def build_gem_rows(
     skill_gems_raw: dict[str, Any],
     live_names: set[str],
     ee2_by_name: dict[str, dict[str, Any]],
+    *,
+    base_items_raw: dict[str, Any] | None = None,
+    ee2_gem_icons: dict[str, tuple[str | None, str | None]] | None = None,
 ) -> tuple[list[tuple], list[tuple[str, str, str, str, str]]]:
     all_gem_ids = sorted(set(pob_gems.keys()) | set(skill_gems_raw.keys()))
     gem_rows: list[tuple] = []
     fts_rows: list[tuple[str, str, str, str, str]] = []
     seen_gem_names: set[str] = set()
+    bi_map = base_items_raw or {}
+    gem_icons = ee2_gem_icons or {}
     for gid in all_gem_ids:
         pg = pob_gems.get(gid) or {}
         rg = skill_gems_raw.get(gid) or {}
@@ -440,6 +506,17 @@ def build_gem_rows(
         if ps and not q_stats and is_support and ps.get("constant_stats"):
             q_stats = list(ps["constant_stats"])
         aq_stats = list((ps or {}).get("alt_quality_stats") or [])
+
+        raw_dds = (
+            ((bi_map.get(gid) or {}).get("visual_identity") or {}).get("dds_file")
+            or ((bitem.get("visual_identity") or {}).get("dds_file"))
+        )
+        dds_file, art_leaf = normalize_repoe_dds(raw_dds)
+        if not dds_file and not art_leaf:
+            dds_file, art_leaf = gem_icons.get(name, (None, None))
+        if not dds_file and not art_leaf and ee2_entry.get("icon"):
+            dds_file, art_leaf = extract_icon_dds_and_leaf(ee2_entry.get("icon"))
+
         gem_rows.append(
             (
                 gid,
@@ -455,6 +532,8 @@ def build_gem_rows(
                 json.dumps(q_stats, ensure_ascii=False),
                 json.dumps(aq_stats, ensure_ascii=False),
                 is_live,
+                dds_file,
+                art_leaf,
             )
         )
         if name not in seen_gem_names:
@@ -589,6 +668,9 @@ def build_augment_rows(
                 bonded_effects[slot_key] = bt
 
         is_live = 1 if name in live_names else 0
+        dds_file, art_leaf = normalize_repoe_dds(
+            (binfo.get("visual_identity") or {}).get("dds_file")
+        )
         aug_rows.append(
             (
                 aid,
@@ -604,6 +686,8 @@ def build_augment_rows(
                 json.dumps(bonded_effects, ensure_ascii=False),
                 desc,
                 is_live,
+                dds_file,
+                art_leaf,
             )
         )
         eff_summary = " | ".join(f"{k}: {', '.join(v)}" for k, v in slot_effects.items())

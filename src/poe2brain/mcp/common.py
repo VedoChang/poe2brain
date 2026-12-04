@@ -132,22 +132,14 @@ def get_mcp_server(profile: str = "full") -> Any:
         "poe2brain",
         instructions=(
             f"{ATTRIBUTION}. License: {LICENSE_SUMMARY}. "
-            "Never answer PoE2 mechanics, gem links, crafting steps, or prices from pretrained "
-            "memory — always call poe2_* tools first. "
-            "Check poe2_status first; if game_realm is null, ask the player to choose "
-            "国服 (cn) or 国际服 (international) and call poe2_init. "
-            "If poe2_status.update.patch_outdated is true, warn immediately before quoting "
-            "mechanics/stats that local gamedata targets an older PoE2 patch and give "
-            "poe2_status.update.upgrade_command (plus mcp_reload_hint); if update_available "
-            "and should_notify are true, briefly mention the update. "
-            "For Chinese conversations pass lang='zh' to PoB/character tools and use names_zh "
-            "(keeping source names for unlisted terms). When translating foreign build guides "
-            "into zh-CN or zh-TW, look up passive/skill/unique names via poe2_search_knowledge "
-            "(metadata.locales) instead of guessing translations. "
-            "On build audits, upgrades, or Lv60+ leveling plans, always enforce a survival "
-            "budget (75% elemental resist caps under -60% endgame penalty + life/ES floor) "
-            "and inspect skill_group_mismatch, skill_weapon_sets (Set 1 vs Set 2 Spirit/auras), "
-            "and unselected_quest_rewards before recommending pure damage."
+            "Use poe2_* tools as the sole PoE2 source of truth — never answer mechanics, "
+            "gems, crafting steps, or prices from memory. "
+            "Honor any `_runtime_notices` on tool results (e.g. unset game_realm -> ask "
+            "国服/国际服 and call poe2_init; patch_outdated -> warn before quoting stats). "
+            "For Chinese replies use `names_zh` and verify game terms via "
+            "poe2_search_knowledge (`metadata.locales`). "
+            "On Lv60+ build audits/upgrades, verify 75% elemental resists, Spirit, and life/ES "
+            "before recommending pure damage."
         ),
         website_url=REPO_URL,
     )
@@ -600,11 +592,56 @@ def format_domain_error(
     }
 
 
+def collect_runtime_notices() -> list[dict[str, Any]]:
+    """Return compact actionable runtime notices (empty when realm is set and patch is fresh)."""
+    from poe2brain.setup_tools import get_update_status
+
+    notices: list[dict[str, Any]] = []
+    if get_game_realm() is None:
+        notices.append(
+            {
+                "code": "game_realm_unset",
+                "message": (
+                    "Game realm is unset. Ask whether the player plays 国服 (cn) or "
+                    "国际服 (international), then call poe2_init "
+                    "(or `poe2 init <cn|international>`)."
+                ),
+                "action": "poe2_init",
+            }
+        )
+    upd = get_update_status(cached_only=True)
+    if upd.patch_outdated:
+        live = upd.live_poe2_patch or upd.latest_poe2_patch
+        notices.append(
+            {
+                "code": "patch_outdated",
+                "message": (
+                    f"PoE2 {live} is live (local gamedata targets {POE2_PATCH}). "
+                    "Warn the player before quoting mechanics or stats."
+                ),
+                "local_patch": POE2_PATCH,
+                "live_patch": live,
+                "upgrade_command": upd.upgrade_command,
+                "mcp_reload_hint": upd.mcp_reload_hint,
+            }
+        )
+    return notices
+
+
+def attach_runtime_notices(payload: dict[str, Any]) -> dict[str, Any]:
+    """Attach `_runtime_notices` to a dict payload only when actionable notices exist."""
+    notices = collect_runtime_notices()
+    if not notices:
+        return payload
+    return {**payload, "_runtime_notices": notices}
+
+
 def _safe_tool_call(
     fn: Callable[[], dict[str, Any]],
     *,
     lang: BuildLanguage | None = None,
     open_browser: bool | None = None,
+    include_runtime_notices: bool = True,
 ) -> dict[str, Any]:
     from poe2brain.i18n.resolver import _normalize_locale, is_zh_language
 
@@ -612,7 +649,9 @@ def _safe_tool_call(
     try:
         result = fn()
         if is_zh_language(eff_lang) and isinstance(result, dict):
-            return chinese_build_report(result, locale=_normalize_locale(eff_lang))
+            result = chinese_build_report(result, locale=_normalize_locale(eff_lang))
+        if include_runtime_notices and isinstance(result, dict):
+            result = attach_runtime_notices(result)
         return result
     except Exception as exc:
         return format_domain_error(exc, lang=eff_lang, open_browser=open_browser)
@@ -764,20 +803,24 @@ def run_with_service_cleanup(entry_fn: Callable[[], Any]) -> None:
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
+    from poe2brain.setup_tools import CORE_MCP_TOOL_NAMES
+
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:
                 pass
+    full_count = len(_MCP_TOOL_REGISTRY)
+    core_count = len(CORE_MCP_TOOL_NAMES)
     parser = argparse.ArgumentParser(prog="poe2brain-mcp")
     parser.add_argument(
         "--profile",
         choices=("full", "core"),
         default=os.environ.get("POE2BRAIN_MCP_PROFILE", "full").strip().lower() or "full",
         help=(
-            "MCP tool profile: 'full' (all 48 tools) or 'core' "
-            "(a smaller tool set for DeepSeek/Qwen/small models)."
+            f"MCP tool profile: 'full' (all {full_count} tools) or 'core' "
+            f"({core_count} core tools for DeepSeek/Qwen/small models)."
         ),
     )
     parsed = parser.parse_args(argv)

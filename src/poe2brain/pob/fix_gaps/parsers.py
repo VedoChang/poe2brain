@@ -7,11 +7,14 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from poe2brain.models.builds import BuildStats
 from poe2brain.pob.fix_gaps.models import BuildDeficits, GapFixCategory
 from poe2brain.pob.stats import _elemental_resistances
+
+if TYPE_CHECKING:
+    from poe2brain.knowledge.service import KnowledgeService
 
 _POB_TAG_PREFIX_RE = re.compile(r"^(?:\{[^}]*\})+")
 _HEADER_PREFIXES = (
@@ -95,25 +98,18 @@ _CATALYST_TRIGGERS_BY_KIND: dict[str, tuple[str, ...]] = {
     kind: triggers for _name, kind, triggers in _CATALYST_SPECS
 }
 
-_ELE_RUNE_SPECS: tuple[tuple[str, str, float, str], ...] = (
-    ("fire", "Greater Desert Rune", 18.0, "+18% to Fire Resistance"),
-    ("cold", "Greater Glacial Rune", 18.0, "+18% to Cold Resistance"),
-    ("lightning", "Greater Storm Rune", 18.0, "+18% to Lightning Resistance"),
+_ELE_RUNE_NAMES: tuple[tuple[str, str], ...] = (
+    ("fire", "Greater Desert Rune"),
+    ("cold", "Greater Glacial Rune"),
+    ("lightning", "Greater Storm Rune"),
 )
 
-_ATTR_RUNE_SPECS: dict[str, tuple[tuple[str, int, str], tuple[str, int, str]]] = {
-    "str": (
-        ("Greater Robust Rune", 12, "+12 to Strength"),
-        ("Perfect Robust Rune", 15, "+15 to Strength"),
-    ),
-    "dex": (
-        ("Greater Adept Rune", 12, "+12 to Dexterity"),
-        ("Perfect Adept Rune", 15, "+15 to Dexterity"),
-    ),
-    "int": (
-        ("Greater Resolve Rune", 12, "+12 to Intelligence"),
-        ("Perfect Resolve Rune", 15, "+15 to Intelligence"),
-    ),
+_CHAOS_RUNE_NAME: str = "Soul Core of Tacati"
+
+_ATTR_RUNE_NAMES: dict[str, tuple[str, str]] = {
+    "str": ("Greater Robust Rune", "Perfect Robust Rune"),
+    "dex": ("Greater Adept Rune", "Perfect Adept Rune"),
+    "int": ("Greater Resolve Rune", "Perfect Resolve Rune"),
 }
 
 _PASSIVE_QUERY_BY_KEY: dict[str, str] = {
@@ -125,6 +121,78 @@ _PASSIVE_QUERY_BY_KEY: dict[str, str] = {
     "dex": "Dexterity",
     "int": "Intelligence",
 }
+
+
+class AugmentSlotCatalog:
+    """SQLite-backed augment slot effect & overwritability resolver shared by PoB2 solvers."""
+
+    def __init__(self, ks: KnowledgeService) -> None:
+        self._ks = ks
+        self._cache: dict[str, tuple[dict[str, list[str]], bool]] = {}
+
+    def lookup(self, aug_name: str) -> tuple[dict[str, list[str]], bool]:
+        if aug_name not in self._cache:
+            eff_map: dict[str, list[str]] = {}
+            overwritable = True
+            for hit in self._ks.inspect_augment(aug_name, limit=6):
+                if hit.name.lower() == aug_name.lower():
+                    eff_map = {
+                        str(k): [str(x) for x in v] for k, v in (hit.slot_effects or {}).items()
+                    }
+                    overwritable = hit.can_overwrite_in_socket and (not hit.is_socket_bound)
+                    break
+            self._cache[aug_name] = (eff_map, overwritable)
+        return self._cache[aug_name]
+
+    def slot_effect_line(
+        self,
+        aug_name: str,
+        slot_keys: tuple[str, ...],
+        *,
+        fallback: str = "",
+    ) -> tuple[str, bool]:
+        eff_map, overwritable = self.lookup(aug_name)
+        for sk in slot_keys:
+            vals = eff_map.get(sk)
+            if vals:
+                return str(vals[0]), overwritable
+        return fallback, overwritable
+
+    def slot_effect(
+        self,
+        aug_name: str,
+        slot_keys: tuple[str, ...],
+        *,
+        fallback: str = "",
+    ) -> tuple[str, dict[str, float], dict[str, int], bool]:
+        line, overwritable = self.slot_effect_line(aug_name, slot_keys, fallback=fallback)
+        r_g, a_g = _parse_stat_gains(line)
+        return line, r_g, a_g, overwritable
+
+    def ele_resist_specs(self) -> list[tuple[str, str, float, str]]:
+        specs: list[tuple[str, str, float, str]] = []
+        for elem_key, rune_name in _ELE_RUNE_NAMES:
+            line, r_g, _a_g, _overw = self.slot_effect(rune_name, ("Armour", "All"))
+            gain = float(r_g.get(elem_key, 0.0))
+            if gain > 0.0 and line:
+                specs.append((elem_key, rune_name, gain, line))
+        return specs
+
+    def chaos_resist_spec(self) -> tuple[str, float, str]:
+        line, r_g, _a_g, _overw = self.slot_effect(_CHAOS_RUNE_NAME, ("Armour", "All"))
+        gain = float(r_g.get("chaos", 0.0))
+        return _CHAOS_RUNE_NAME, gain, line
+
+    def attr_rune_specs(
+        self, attr_key: str
+    ) -> tuple[tuple[str, int, str], tuple[str, int, str]]:
+        greater_name, perfect_name = _ATTR_RUNE_NAMES[attr_key]
+        g_line, _rg, g_ag, _ = self.slot_effect(greater_name, ("All", "Armour"))
+        p_line, _rg2, p_ag, _ = self.slot_effect(perfect_name, ("All", "Armour"))
+        return (
+            (greater_name, int(g_ag.get(attr_key, 0)), g_line),
+            (perfect_name, int(p_ag.get(attr_key, 0)), p_line),
+        )
 
 
 def _clean_mod_line(line: str) -> str:

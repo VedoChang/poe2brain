@@ -48,8 +48,11 @@ CREATE TABLE gems (
     description TEXT,
     quality_stats_json TEXT NOT NULL,
     alt_quality_stats_json TEXT NOT NULL,
-    is_live_poe2 INTEGER NOT NULL
+    is_live_poe2 INTEGER NOT NULL,
+    dds_file TEXT,
+    art_leaf TEXT
 );
+CREATE INDEX idx_gems_dds ON gems(lower(dds_file));
 
 CREATE TABLE uniques (
     id TEXT PRIMARY KEY,
@@ -59,8 +62,12 @@ CREATE TABLE uniques (
     req_level INTEGER,
     implicits_json TEXT NOT NULL,
     explicits_json TEXT NOT NULL,
-    is_live_poe2 INTEGER NOT NULL
+    is_live_poe2 INTEGER NOT NULL,
+    dds_file TEXT,
+    art_leaf TEXT
 );
+CREATE INDEX idx_uniques_dds ON uniques(lower(dds_file));
+CREATE INDEX idx_uniques_leaf ON uniques(lower(art_leaf));
 
 CREATE TABLE base_items (
     id TEXT PRIMARY KEY,
@@ -89,8 +96,11 @@ CREATE TABLE augments (
     slot_effects_json TEXT NOT NULL,
     bonded_effects_json TEXT NOT NULL,
     description TEXT NOT NULL,
-    is_live_poe2 INTEGER NOT NULL
+    is_live_poe2 INTEGER NOT NULL,
+    dds_file TEXT,
+    art_leaf TEXT
 );
+CREATE INDEX idx_augments_dds ON augments(lower(dds_file));
 
 CREATE TABLE mod_tiers (
     row_id TEXT PRIMARY KEY,
@@ -188,6 +198,18 @@ CREATE TABLE skill_mechanics (
     stat_sets_json TEXT NOT NULL
 );
 CREATE INDEX idx_skill_mechanics_name ON skill_mechanics(lower(name));
+
+CREATE TABLE granted_skills (
+    skill_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    description TEXT NOT NULL,
+    base_effectiveness REAL,
+    base_multiplier_l20 REAL,
+    cooldown REAL,
+    constant_stats_json TEXT NOT NULL
+);
+CREATE INDEX idx_granted_skills_name ON granted_skills(lower(name));
 
 CREATE TABLE spectres (
     id TEXT PRIMARY KEY,

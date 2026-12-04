@@ -346,12 +346,12 @@ SORTED_ZH_TERMS: tuple[tuple[str, str], ...] = tuple(
     sorted(ZH_TO_EN_ALIASES.items(), key=lambda kv: len(kv[0]), reverse=True)
 )
 
-# Mainland CN client Unique names that diverge from Taiwan/PoE2DB translations.
+# Mainland CN client Unique names absent from upstream Taiwan/PoE2DB `entity_names`
+# (text-only prose/SRT lookup; icon-backed WeGame uniques resolve via SQLite `uniques.dds_file`).
 MAINLAND_UNIQUE_NAMES: dict[str, str] = {
     "流丝之沙": "Sands of Silk",
     "法师之血": "Mageblood",
     "新生希望": "Nascent Hope",
-    "为了乌托邦": "For Utopia",
     "乌崔德圣杯": "Uhtred's Chalice",
     "贝拉的苦楚": "Beira's Anguish",
     "欧罗什的决心": "Olroth's Resolve",
@@ -364,13 +364,10 @@ MAINLAND_UNIQUE_NAMES: dict[str, str] = {
     "可控变形": "Controlled Metamorphosis",
     "泉井之心": "Heart of the Well",
     "信念的棱镜": "Prism of Belief",
-    "英雄的悲歌": "Heroic Tragedy",
     "无生之辱": "Morior Invictus",
     "收缩指令": "Constricting Command",
-    "均衡之符": "Astramentis",
     "遗孀之雹": "Widowhail",
     "阿兹里的统治": "Atziri's Rule",
-    "阿兹里的蔑视": "Atziri's Disdain",
     "神圣之火": "Sacred Flame",
     "浮华": "The Adorned",
     "拉维安加之灵": "Lavianga's Spirits",
@@ -394,19 +391,10 @@ JEWEL_BASE_ZH_TO_EN: dict[str, str] = {
     "红宝石": "Ruby",
 }
 
-# Icon asset leaf overrides where GGG internal art filenames differ from Unique display names.
+# Minimal fallback ONLY for uniques whose upstream EE2 icon is `%NOT_FOUND%`;
+# all other 437+ uniques resolve directly from SQLite `uniques.dds_file` / `art_leaf`.
 UNIQUE_ICON_LEAF_MAP: dict[str, str] = {
     "runicdiviner": "Runeseeker's Call",
-    "uhtredslegacy": "Uhtred's Chalice",
-    "thawinguniquecharm": "Nascent Hope",
-    "stoneuniquecharm": "For Utopia",
-    "dousinguniquecharm": "Beira's Anguish",
-    "mirrorring": "Kalandra's Touch",
-    "deliriumjewel": "Megalomaniac",
-    "ritualjewel": "From Nothing",
-    "vivisection": "Flesh Crucible",
-    "brassdome": "The Brass Dome",
-    "alphashowl": "Alpha's Howl",
 }
 
 ZH_ITEM_CLASS_MAP: dict[str, str] = {

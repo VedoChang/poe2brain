@@ -17,13 +17,20 @@ from poe2brain.cli.common import (
     console,
     set_open_browser,
 )
-from poe2brain.config import GameRealm, get_preferred_language, set_preferred_language
+from poe2brain.config import (
+    GameRealm,
+    get_preferred_language,
+    normalize_language_code,
+    set_preferred_language,
+)
 from poe2brain.mcp_server import (
+    _MCP_TOOL_REGISTRY,
     collect_engine_status,
     poe2_init,
     run_bootstrap_script,
     run_sync_gamedata,
 )
+from poe2brain.setup_tools import CORE_MCP_TOOL_NAMES
 
 auth_app = typer.Typer(
     help="Official GGG OAuth 2.1 PKCE login for private/Day-1 PoE2 character imports.",
@@ -40,24 +47,29 @@ def init_cmd(
     realm: Annotated[
         GameRealm | None, typer.Argument(help="Game realm: cn (国服) or international (国际服).")
     ] = None,
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", help="Optional preferred language (en, zh-CN, zh-TW)."),
+    ] = None,
     json_output: JsonOpt = False,
 ) -> None:
     """Choose or switch the game realm shared by the CLI and MCP."""
     if realm is None:
         if not sys.stdin.isatty() or json_output:
             raise typer.BadParameter("Specify cn (国服) or international (国际服).")
-        cli_pkg = sys.modules.get('poe2brain.cli')
+        cli_pkg = sys.modules.get("poe2brain.cli")
         prompt_fn = (
-            getattr(cli_pkg, '_prompt_realm', _prompt_realm)
+            getattr(cli_pkg, "_prompt_realm", _prompt_realm)
             if cli_pkg is not None
             else _prompt_realm
         )
         realm = prompt_fn()
-    result = poe2_init(realm)
+    norm_lang = normalize_language_code(lang) if lang is not None else None
+    result = poe2_init(realm, lang=norm_lang) if norm_lang is not None else poe2_init(realm)
     if json_output:
         _emit_json(result)
     else:
-        typer.echo(f"Game realm / 游戏服务器: {realm.value}")
+        typer.echo(f"Game realm / 游戏服务器: {realm.value} (lang: {result['language']})")
 
 
 def _version_flag_callback(value: bool) -> None:
@@ -152,7 +164,13 @@ def version_cmd(json_output: JsonOpt = False) -> None:
         if cli_pkg is not None
         else collect_engine_status
     )
-    _run_cli(json_output, status_fn, _render, suppress_update_notice=True)
+    _run_cli(
+        json_output,
+        status_fn,
+        _render,
+        suppress_update_notice=True,
+        include_runtime_notices=False,
+    )
 
 
 @auth_app.command("login")
@@ -427,6 +445,7 @@ def doctor_cmd(
         lambda: run_doctor(check_network=network),
         _render,
         suppress_update_notice=True,
+        include_runtime_notices=False,
     )
 
 
@@ -443,7 +462,10 @@ def setup_mcp_cmd(
         str,
         typer.Option(
             "--profile",
-            help="MCP profile: 'full' (55 tools) or 'core' (smaller set for DeepSeek/Qwen).",
+            help=(
+                f"MCP profile: 'full' ({len(_MCP_TOOL_REGISTRY)} tools) or 'core' "
+                f"({len(CORE_MCP_TOOL_NAMES)} core tools for DeepSeek/Qwen)."
+            ),
         ),
     ] = "full",
     copy: Annotated[
@@ -542,6 +564,7 @@ def update_cmd(
         lambda: run_update(cn=cn, mirror=mirror, force_pob2=force_pob2),
         _render,
         suppress_update_notice=True,
+        include_runtime_notices=False,
     )
 
 
@@ -579,6 +602,7 @@ def uninstall_cmd(
         ),
         _render,
         suppress_update_notice=True,
+        include_runtime_notices=False,
     )
 
 

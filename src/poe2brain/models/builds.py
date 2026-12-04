@@ -550,12 +550,17 @@ class ItemUpgradeDiff(Poe2Model):
     es_delta: float = 0.0
     mana_delta: float = 0.0
     spirit_unreserved_delta: int = 0
+    spirit_unreserved_after: int | None = None
+    breaks_spirit: bool = False
+    uncaps_resists: bool = False
+    is_brick: bool = False
     phys_max_hit_delta: float = 0.0
     elemental_max_hit_delta: float = 0.0
     chaos_max_hit_delta: float = 0.0
     resist_deltas: dict[str, float] = Field(default_factory=dict)
     dps_per_exalted: float | None = None
     ehp_per_exalted: float | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 class StatWeightEntry(Poe2Model):

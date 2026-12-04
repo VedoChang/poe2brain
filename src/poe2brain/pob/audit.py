@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
+from poe2brain.knowledge.db import GamedataDB
 from poe2brain.models.builds import (
     ActiveSkillTelemetry,
     BuildStats,
@@ -213,21 +215,123 @@ def _detect_unmodeled_poe2_mechanics(
     return out
 
 
+@lru_cache(maxsize=1)
+def _load_lineage_support_index() -> tuple[dict[str, str], dict[str, str]]:
+    """Return `(by_id_lower -> canonical_name, by_name_lower -> canonical_name)` for SQLite
+    Lineage Support gems (`max_copies_per_char = 1`).
+    """
+    by_id: dict[str, str] = {}
+    by_name: dict[str, str] = {}
+    with GamedataDB() as db:
+        rows = db.query_all(
+            "SELECT id, name FROM gems "
+            "WHERE max_copies_per_char = 1 OR gem_kind = 'lineage_support'"
+        )
+    for row in rows:
+        canonical = str(row["name"] or "").strip()
+        if not canonical:
+            continue
+        gid = str(row["id"] or "").strip().lower()
+        if gid:
+            by_id[gid] = canonical
+        by_name[canonical.lower()] = canonical
+    return by_id, by_name
+
+
+def _detect_duplicate_lineage_supports(
+    skills_block: Mapping[str, Any] | None,
+) -> list[tuple[str, list[str]]]:
+    """Detect PoE2 Lineage Support gems (`max_copies_per_char = 1`) equipped more than once."""
+    if not isinstance(skills_block, Mapping):
+        return []
+    by_id, by_name = _load_lineage_support_index()
+    occurrences: dict[str, list[str]] = {}
+    for grp in skills_block.get("socketGroups") or []:
+        if not isinstance(grp, Mapping) or not grp.get("enabled", True):
+            continue
+        g_idx = grp.get("index")
+        grp_label = str(grp.get("mainActiveSkillName") or "").strip()
+        if not grp_label:
+            for g in grp.get("gems") or []:
+                if isinstance(g, Mapping) and g.get("enabled", True) and not g.get("isSupport"):
+                    grp_label = str(g.get("name") or g.get("nameSpec") or "").strip()
+                    if grp_label:
+                        break
+        if not grp_label:
+            grp_label = str(grp.get("label") or f"Group #{g_idx or '?'}").strip()
+        loc_tag = f"#{g_idx} {grp_label}" if g_idx is not None else grp_label
+
+        for gem in grp.get("gems") or []:
+            if not isinstance(gem, Mapping) or not gem.get("enabled", True):
+                continue
+            canonical: str | None = None
+            for id_key in ("gemId", "gameId", "skillId"):
+                raw_id = str(gem.get(id_key) or "").strip().lower()
+                if raw_id and raw_id in by_id:
+                    canonical = by_id[raw_id]
+                    break
+            if canonical is None:
+                for nm_key in ("name", "nameSpec"):
+                    raw_nm = str(gem.get(nm_key) or "").strip().lower()
+                    if raw_nm and raw_nm in by_name:
+                        canonical = by_name[raw_nm]
+                        break
+            if canonical is None and gem.get("isLineage"):
+                raw_nm = str(gem.get("name") or gem.get("nameSpec") or "").strip()
+                if raw_nm:
+                    canonical = raw_nm
+            if canonical is not None:
+                occurrences.setdefault(canonical, []).append(loc_tag)
+
+    return [
+        (name, locs)
+        for name, locs in sorted(occurrences.items())
+        if len(locs) >= 2
+    ]
+
+
 def audit_build(
     service: BuildService,
     slot: str = "main",
     *,
     apply_dewater: bool = False,
     keep: Sequence[str] | None = None,
+    skill_group: int | None = None,
 ) -> DewateredAudit:
     params: dict[str, Any] = {"slot": slot, "apply": apply_dewater}
     if keep:
         params["keep"] = list(keep)
-    res = service.bridge.call(
-        "audit_build",
-        params,
-        timeout=max(service.bridge.request_timeout, 120.0),
-    )
+    timeout_s = max(service.bridge.request_timeout, 120.0)
+    if skill_group is not None:
+        sg_int = int(skill_group)
+        if apply_dewater:
+            exported = service.bridge.call("export_build_xml", {"slot": slot})
+            service.bridge.call(
+                "load_build_xml",
+                {"slot": slot, "xml": exported["xml"], "skillGroup": sg_int},
+            )
+            res = service.bridge.call("audit_build", params, timeout=timeout_s)
+        else:
+            active_slot = slot
+            try:
+                active_slot = str(service.list_slots().get("activeSlot") or slot)
+            except Exception:
+                active_slot = slot
+            with service._scratch_slot(
+                slot, prefix="audit_sg", restore_slot=active_slot
+            ) as work_slot:
+                exported = service.bridge.call("export_build_xml", {"slot": work_slot})
+                service.bridge.call(
+                    "load_build_xml",
+                    {"slot": work_slot, "xml": exported["xml"], "skillGroup": sg_int},
+                )
+                res = service.bridge.call(
+                    "audit_build",
+                    {**params, "slot": work_slot},
+                    timeout=timeout_s,
+                )
+    else:
+        res = service.bridge.call("audit_build", params, timeout=timeout_s)
 
     char_info = res.get("character")
     skills_info = res.get("skills")
@@ -346,11 +450,21 @@ def audit_build(
     )
     if needs_skill_confirmation:
         warning_codes.append("skill_group_mismatch")
+        if not any("skill_group_mismatch" in w for w in warnings):
+            warnings.append(
+                f"The saved build selected skill group #{sust_stats.source_skill_group} "
+                f"({sust_stats.source_main_skill}). PoB2 used group "
+                f"#{sust_stats.calculated_skill_group} ({sust_stats.main_skill}). "
+                "Confirm the intended skill before choosing upgrades."
+            )
+
+    duplicate_lineages = _detect_duplicate_lineage_supports(skills_info)
+    for lineage_name, locations in duplicate_lineages:
+        warning_codes.append("duplicate_lineage_support")
         warnings.append(
-            f"The saved build selected skill group #{sust_stats.source_skill_group} "
-            f"({sust_stats.source_main_skill}). PoB2 used group "
-            f"#{sust_stats.calculated_skill_group} ({sust_stats.main_skill}). "
-            "Confirm the intended skill before choosing upgrades."
+            f"Duplicate Lineage Support '{lineage_name}' (max 1 copy per character) socketed "
+            f"in {len(locations)} groups ({', '.join(locations)}) — PoE2 forbids equipping "
+            "more than one copy of the same Lineage Support gem per character."
         )
     total_dps_inf = float(res.get("totalDpsInflationPct") or 0.0)
     total_ehp_inf = float(res.get("totalEhpInflationPct") or 0.0)
@@ -539,6 +653,13 @@ def audit_build(
 
     bottlenecks: list[str] = []
     bottleneck_codes: list[str] = []
+    if duplicate_lineages:
+        first_lin, first_locs = duplicate_lineages[0]
+        bottleneck_codes.append("duplicate_lineage_support")
+        bottlenecks.append(
+            f"Illegal duplicate Lineage Support '{first_lin}' across {', '.join(first_locs)} "
+            "(max 1 copy per character in PoE2)."
+        )
     if weapon_swap_audit and weapon_swap_audit.swap_warnings:
         bottleneck_codes.append("weapon_swap_trap")
         bottlenecks.append(f"Weapon Swap Trap: {weapon_swap_audit.swap_warnings[0]}")

@@ -65,6 +65,7 @@ from gamedata.ee2_parsers import (  # noqa: E402
     build_mod_tier_rows,
     build_reference_price_rows,
     build_remnant_recipe_rows,
+    extract_ee2_icon_maps,
     load_ee2_live_index,
     load_zh_localization_rows,
 )
@@ -91,6 +92,9 @@ from gamedata.pob_parsers import (  # noqa: E402
 )
 from gamedata.pob_parsers import (  # noqa: E402
     parse_pob_gems as parse_pob_gems,
+)
+from gamedata.pob_parsers import (  # noqa: E402
+    parse_pob_granted_skills as parse_pob_granted_skills,
 )
 from gamedata.pob_parsers import (  # noqa: E402
     parse_pob_quest_rewards as parse_pob_quest_rewards,
@@ -135,6 +139,7 @@ def build_database(
     mechanics_facts = json.loads((bundled_dir / "mechanics_facts.json").read_text(encoding="utf-8"))
 
     live_names, ee2_by_name = load_ee2_live_index(ee2_data_dir)
+    ee2_icons = extract_ee2_icon_maps(ee2_data_dir)
 
     out_sqlite.parent.mkdir(parents=True, exist_ok=True)
     if out_sqlite.exists():
@@ -161,14 +166,26 @@ def build_database(
     pob_gems = parse_pob_gems(pob_data_dir / "Gems.lua")
     pob_skills = parse_pob_skills(pob_data_dir / "Skills")
     gem_rows, gem_fts = build_gem_rows(
-        pob_gems, pob_skills, skill_gems_raw, live_names, ee2_by_name
+        pob_gems,
+        pob_skills,
+        skill_gems_raw,
+        live_names,
+        ee2_by_name,
+        base_items_raw=base_items_raw,
+        ee2_gem_icons=ee2_icons.get("GEM"),
     )
     fts_rows.extend(gem_fts)
-    cur.executemany("INSERT INTO gems VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", gem_rows)
+    cur.executemany(
+        "INSERT INTO gems VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", gem_rows
+    )
 
-    unique_rows = parse_pob_uniques(pob_data_dir / "Uniques", live_names)
-    cur.executemany("INSERT INTO uniques VALUES (?, ?, ?, ?, ?, ?, ?, ?)", unique_rows)
-    for uid, uname, btype, scat, _rl, imps, exps, _is_live in unique_rows:
+    unique_rows = parse_pob_uniques(
+        pob_data_dir / "Uniques",
+        live_names,
+        ee2_unique_icons=ee2_icons.get("UNIQUE"),
+    )
+    cur.executemany("INSERT INTO uniques VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", unique_rows)
+    for uid, uname, btype, scat, _rl, imps, exps, _is_live, _dds, _leaf in unique_rows:
         exp_text = "; ".join(json.loads(exps))
         imp_text = "; ".join(json.loads(imps))
         fts_rows.append(
@@ -186,7 +203,9 @@ def build_database(
         augments_raw, base_items_raw, live_names, pob_augment_meta=pob_aug_meta
     )
     fts_rows.extend(aug_fts)
-    cur.executemany("INSERT INTO augments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", aug_rows)
+    cur.executemany(
+        "INSERT INTO augments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", aug_rows
+    )
 
     mod_tier_rows, essence_forced_by_currency, alloy_forced_by_currency = build_mod_tier_rows(
         modsview, mods_raw, overrides
@@ -238,6 +257,12 @@ def build_database(
     cur.executemany(
         "INSERT OR REPLACE INTO skill_mechanics VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         skill_mech_rows,
+    )
+
+    granted_skill_rows = parse_pob_granted_skills(pob_data_dir / "Skills")
+    cur.executemany(
+        "INSERT OR REPLACE INTO granted_skills VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        granted_skill_rows,
     )
 
     spectre_rows = parse_pob_spectres(pob_data_dir / "Spectres.lua")
@@ -309,6 +334,7 @@ def build_database(
         "crafting_levers_count": str(len(lever_rows)),
         "runeforge_recipes_count": str(len(rf_rows)),
         "skill_mechanics_count": str(len(skill_mech_rows)),
+        "granted_skills_count": str(len(granted_skill_rows)),
         "spectres_count": str(len(spectre_rows)),
         "quest_rewards_count": str(len(quest_rows)),
         "zh_build_names_count": str(len(zh_name_rows)),

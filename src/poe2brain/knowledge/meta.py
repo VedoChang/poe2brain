@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import difflib
 import json
-import re
 import time
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -22,6 +21,7 @@ from poe2brain.config import (
     get_pob2_paths,
 )
 from poe2brain.http import Poe2HttpClient, get_cached_json
+from poe2brain.knowledge.db import GamedataDB
 from poe2brain.knowledge.meta_catalog import (
     _ASCENDANCY_PROFILES as _ASCENDANCY_PROFILES,
 )
@@ -52,6 +52,16 @@ from poe2brain.knowledge.meta_catalog import (
 from poe2brain.knowledge.meta_catalog import (
     _norm_key as _norm_key,
 )
+from poe2brain.knowledge.tree import (
+    PassiveTree,
+    extract_granted_skill_fields,
+    load_passive_tree,
+    parse_lua_skill_entries,
+    resolve_tree_source,
+)
+from poe2brain.knowledge.tree import (
+    parse_lua_table as parse_lua_table,
+)
 from poe2brain.models.common import Poe2Model
 from poe2brain.trade.economy import (
     POE2SCOUT_UNIQUE_CATEGORIES,
@@ -62,128 +72,6 @@ DEFAULT_META_TTL_SECONDS: float = 1800.0  # 30 minutes
 GGG_LADDER_BASE_URL: str = "https://www.pathofexile.com/api/ladders"
 GGG_OAUTH_API_BASE_URL: str = "https://api.pathofexile.com"
 POENINJA_BUILD_INDEX_URL: str = f"{POENINJA_POE2_BASE_URL}/data/build-index-state"
-
-
-# ---------------------------------------------------------------------------
-# Pure-Python Lua Table Literal Parser (for standalone `tree.lua` support)
-# ---------------------------------------------------------------------------
-
-_LUA_TOKEN_RE = re.compile(
-    r"""
-    \s*(?:
-        --[^\n]*                              | # line comment
-        (?P<str>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*') |
-        (?P<num>-?(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)) |
-        (?P<ident>[A-Za-z_][A-Za-z0-9_]*)     |
-        (?P<sym>[{}\[\]=,])
-    )
-    """,
-    re.VERBOSE,
-)
-
-
-def parse_lua_table(lua_text: str) -> Any:
-    """Parse a deterministic PoB2 `return { ... }` Lua data table into Python dicts/lists."""
-    tokens: list[tuple[str, str]] = []
-    pos = 0
-    n = len(lua_text)
-    while pos < n:
-        m = _LUA_TOKEN_RE.match(lua_text, pos)
-        if not m:
-            if lua_text[pos:].strip() == "":
-                break
-            snippet = lua_text[pos : pos + 40]
-            raise ValueError(f"Unexpected Lua token at offset {pos}: {snippet!r}")
-        pos = m.end()
-        if m.lastgroup:
-            tokens.append((m.lastgroup, m.group(m.lastgroup)))
-
-    idx = 0
-    total = len(tokens)
-    if idx < total and tokens[idx] == ("ident", "return"):
-        idx += 1
-
-    def _unescape_lua_str(raw: str) -> str:
-        inner = raw[1:-1]
-        if "\\" not in inner:
-            return inner
-        return (
-            inner.replace('\\"', '"')
-            .replace("\\'", "'")
-            .replace("\\n", "\n")
-            .replace("\\r", "\r")
-            .replace("\\t", "\t")
-            .replace("\\\\", "\\")
-        )
-
-    def _parse_val() -> Any:
-        nonlocal idx
-        if idx >= total:
-            raise ValueError("Unexpected EOF while parsing Lua table")
-        kind, tok = tokens[idx]
-        if kind == "sym" and tok == "{":
-            return _parse_tbl()
-        idx += 1
-        if kind == "str":
-            return _unescape_lua_str(tok)
-        if kind == "num":
-            if tok.startswith(("0x", "-0x")):
-                return int(tok, 16)
-            return float(tok) if ("." in tok or "e" in tok or "E" in tok) else int(tok)
-        if kind == "ident":
-            if tok == "true":
-                return True
-            if tok == "false":
-                return False
-            if tok == "nil":
-                return None
-            return tok
-        raise ValueError(f"Unexpected Lua value token {(kind, tok)!r}")
-
-    def _parse_tbl() -> Any:
-        nonlocal idx
-        idx += 1  # consume '{'
-        entries: dict[Any, Any] = {}
-        auto_i = 1
-        while idx < total:
-            kind, tok = tokens[idx]
-            if kind == "sym" and tok == "}":
-                idx += 1
-                break
-            if (
-                kind == "sym"
-                and tok == "["
-                and idx + 3 < total
-                and tokens[idx + 2] == ("sym", "]")
-                and tokens[idx + 3] == ("sym", "=")
-            ):
-                idx += 1  # '['
-                key = _parse_val()
-                idx += 2  # ']' '='
-                val = _parse_val()
-                entries[key] = val
-            elif kind == "ident" and idx + 1 < total and tokens[idx + 1] == ("sym", "="):
-                key = tok
-                idx += 2
-                val = _parse_val()
-                entries[key] = val
-            else:
-                val = _parse_val()
-                entries[auto_i] = val
-                auto_i += 1
-            if idx < total and tokens[idx] == ("sym", ","):
-                idx += 1
-
-        if not entries:
-            return {}
-        if all(isinstance(k, int) for k in entries):
-            int_keys = sorted(entries.keys())
-            if int_keys == list(range(1, len(int_keys) + 1)):
-                return [entries[k] for k in int_keys]
-            return {str(k): v for k, v in entries.items()}
-        return {str(k): v for k, v in entries.items()}
-
-    return _parse_val()
 
 
 # ---------------------------------------------------------------------------
@@ -479,6 +367,7 @@ class MetaService:
         self._now_fn = now_fn
 
         self._loaded_tree: bool = False
+        self._passive_tree: PassiveTree | None = None
         self._classes_by_name: dict[str, ClassSummary] = {}
         self._asc_details_by_name: dict[str, AscendancyDetail] = {}
         self._asc_to_class: dict[str, str] = {}
@@ -498,341 +387,125 @@ class MetaService:
         self.close()
 
     # ------------------------------------------------------------------
-    # 1. TreeData/0_5 Class & Ascendancy Parsing
+    # 1. Version-Agnostic PassiveTree Class & Ascendancy Parsing
     # ------------------------------------------------------------------
 
-    def _resolve_tree_data_dict(self) -> dict[str, Any]:
-        target = self._tree_path
-        if target is None:
-            target = get_pob2_paths().src_dir / "TreeData" / "0_5"
+    @property
+    def tree_version(self) -> str:
+        self._ensure_tree_loaded()
+        return self._passive_tree.tree_version if self._passive_tree is not None else "unknown"
 
-        if target.is_dir():
-            json_file = target / "tree.json"
-            lua_file = target / "tree.lua"
-            if json_file.is_file():
-                return dict(json.loads(json_file.read_text(encoding="utf-8")))
-            if lua_file.is_file():
-                return dict(parse_lua_table(lua_file.read_text(encoding="utf-8")))
-            raise FileNotFoundError(f"Neither tree.json nor tree.lua found in {target}")
-
-        if not target.is_file():
-            raise FileNotFoundError(f"PoB2 tree file does not exist: {target}")
-
-        if target.suffix.lower() == ".json":
-            return dict(json.loads(target.read_text(encoding="utf-8")))
-
-        if target.suffix.lower() == ".lua":
-            sibling_json = target.with_suffix(".json")
-            if sibling_json.is_file() and target.name == "tree.lua":
-                return dict(json.loads(sibling_json.read_text(encoding="utf-8")))
-            return dict(parse_lua_table(target.read_text(encoding="utf-8")))
-
-        raise ValueError(f"Unsupported PoB2 tree file format: {target}")
+    def get_tree(self) -> PassiveTree:
+        """Return the loaded version-agnostic `PassiveTree`."""
+        self._ensure_tree_loaded()
+        assert self._passive_tree is not None
+        return self._passive_tree
 
     def _ensure_tree_loaded(self) -> None:
         if self._loaded_tree:
             return
 
-        raw_tree = self._resolve_tree_data_dict()
-        raw_classes = raw_tree.get("classes") or []
-        raw_nodes_obj = raw_tree.get("nodes") or {}
-        nodes_by_id: dict[str, dict[str, Any]] = {
-            str(k): v for k, v in raw_nodes_obj.items() if isinstance(v, dict)
-        }
-
-        # Pre-index multiple-choice option nodes by both forward and reverse connections
-        mc_options_for_parent: dict[str, dict[int, dict[str, Any]]] = defaultdict(dict)
-        for nid, node in nodes_by_id.items():
-            if not node.get("isMultipleChoiceOption"):
-                continue
-            opt_skill = int(node.get("skill") or nid)
-            for conn in node.get("connections") or []:
-                parent_id = str(conn.get("id") if isinstance(conn, Mapping) else conn)
-                mc_options_for_parent[parent_id][opt_skill] = node
-
-        for nid, node in nodes_by_id.items():
-            if node.get("isMultipleChoiceOption") or not node.get("ascendancyName"):
-                continue
-            for conn in node.get("connections") or []:
-                cid = str(conn.get("id") if isinstance(conn, Mapping) else conn)
-                cand = nodes_by_id.get(cid)
-                if cand is not None and cand.get("isMultipleChoiceOption"):
-                    opt_skill = int(cand.get("skill") or cid)
-                    mc_options_for_parent[nid][opt_skill] = cand
-
-        nodes_by_asc: dict[str, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
-        for nid, node in nodes_by_id.items():
-            asc_name = node.get("ascendancyName")
-            if isinstance(asc_name, str) and asc_name:
-                nodes_by_asc[asc_name].append((nid, node))
+        tree = load_passive_tree(self._tree_path)
+        self._passive_tree = tree
 
         classes_out: dict[str, ClassSummary] = {}
         details_out: dict[str, AscendancyDetail] = {}
         asc_to_class: dict[str, str] = {}
 
-        for idx, c_entry in enumerate(raw_classes):
-            if not isinstance(c_entry, Mapping):
-                continue
-            cname = str(c_entry.get("name") or "").strip()
-            if not cname:
-                continue
-            cid = int(c_entry.get("integerId", idx))
-            b_str = int(c_entry.get("base_str", 7))
-            b_dex = int(c_entry.get("base_dex", 7))
-            b_int = int(c_entry.get("base_int", 7))
-
+        for cinfo in tree.classes.values():
             asc_summaries: list[AscendancySummary] = []
-            for a_entry in c_entry.get("ascendancies") or []:
-                if not isinstance(a_entry, Mapping):
-                    continue
-                aname = str(a_entry.get("name") or "").strip()
-                if not aname:
-                    continue
-                internal_id = str(a_entry.get("internalId") or a_entry.get("id") or "") or None
-                replaces = str(a_entry["replace"]) if a_entry.get("replace") else None
-                replaced_by = str(a_entry["replaceBy"]) if a_entry.get("replaceBy") else None
-
-                # Resolve nodes directly or via `replace` (e.g. Abyssal Lich on Lich nodes)
-                raw_asc_nodes = list(nodes_by_asc.get(aname, ()))
-                use_override_from = replaces if (not raw_asc_nodes and replaces) else None
-                if use_override_from:
-                    raw_asc_nodes = list(nodes_by_asc.get(use_override_from, ()))
-
-                # Build undirected ascendancy sub-graph for BFS prereq_notables & min_points
-                asc_node_map: dict[str, dict[str, Any]] = {
-                    nid: bnode
-                    for nid, bnode in raw_asc_nodes
-                    if not bnode.get("isMultipleChoiceOption")
-                }
-                eff_name_by_nid: dict[str, str] = {}
-                asc_adj: dict[str, set[str]] = {nid: set() for nid in asc_node_map}
-                asc_starts: list[str] = []
-                for nid, bnode in asc_node_map.items():
-                    ov_map = (
-                        bnode.get("options") if isinstance(bnode.get("options"), Mapping) else {}
-                    )
-                    ov_i = (
-                        ov_map.get(aname)
-                        if (use_override_from and isinstance(ov_map, Mapping))
-                        else None
-                    )
-                    eff_name_by_nid[nid] = str(
-                        (ov_i.get("name") if isinstance(ov_i, Mapping) else None)
-                        or bnode.get("name")
-                        or ""
-                    ).strip()
-                    if bnode.get("isAscendancyStart"):
-                        asc_starts.append(nid)
-                    for conn in bnode.get("connections") or []:
-                        cid_str = str(conn.get("id") if isinstance(conn, Mapping) else conn)
-                        if cid_str in asc_node_map:
-                            asc_adj[nid].add(cid_str)
-                            asc_adj[cid_str].add(nid)
-
-                # Detect 0-point free entry notables (e.g. Blood Mage's Sanguimancy:
-                # the sole direct neighbor of isAscendancyStart is a Notable).
-                free_entry_nids: set[str] = set()
-                bfs_dist: dict[str, int] = {}
-                bfs_parent: dict[str, str | None] = {}
-                bfs_q: deque[str] = deque()
-                for st in asc_starts:
-                    bfs_dist[st] = 0
-                    bfs_parent[st] = None
-                    if len(asc_adj[st]) == 1:
-                        sole_nb = next(iter(asc_adj[st]))
-                        if asc_node_map[sole_nb].get("isNotable"):
-                            free_entry_nids.add(sole_nb)
-                            bfs_dist[sole_nb] = 0
-                            bfs_parent[sole_nb] = st
-                            bfs_q.append(sole_nb)
-                            continue
-                    bfs_q.append(st)
-                while bfs_q:
-                    u = bfs_q.popleft()
-                    for v in asc_adj[u]:
-                        if v not in bfs_dist:
-                            bfs_dist[v] = bfs_dist[u] + 1
-                            bfs_parent[v] = u
-                            bfs_q.append(v)
-
-                # Detect mutually-exclusive parallel small-passive entry bridges into a Notable
-                # (e.g. Ritualist's 3-way penalty bridges into Unfurled Finger: pick 1 of 3).
-                entry_choices_by_notable: dict[str, list[str]] = {}
-                exclusive_entry_by_small: dict[str, str] = {}
-                for nid, bnode in asc_node_map.items():
-                    if not bnode.get("isNotable") or nid not in bfs_dist:
-                        continue
-                    target_dist = bfs_dist[nid]
-                    small_preds = [
-                        p
-                        for p in sorted(asc_adj[nid])
-                        if bfs_dist.get(p) == target_dist - 1
-                        and not asc_node_map[p].get("isNotable")
-                        and not asc_node_map[p].get("isAscendancyStart")
-                    ]
-                    if len(small_preds) < 2:
-                        continue
-                    pred_stats_sigs = {
-                        tuple(
-                            str(s).strip()
-                            for s in (asc_node_map[p].get("stats") or [])
-                            if str(s).strip()
-                        )
-                        for p in small_preds
-                    }
-                    if len(pred_stats_sigs) < 2:
-                        continue
-                    n_label = eff_name_by_nid.get(nid, "")
-                    labels: list[str] = []
-                    for p in small_preds:
-                        p_stats = [
-                            str(s).strip()
-                            for s in (asc_node_map[p].get("stats") or [])
-                            if str(s).strip()
-                        ]
-                        p_nm = eff_name_by_nid.get(p, "")
-                        labels.append(
-                            f"{p_nm} ({'; '.join(p_stats)})" if p_stats else p_nm
-                        )
-                        if n_label:
-                            exclusive_entry_by_small[p] = n_label
-                    entry_choices_by_notable[nid] = sorted(labels)
-
+            for ainfo in cinfo.ascendancies:
                 notables: list[AscendancyNotable] = []
                 smalls: list[AscendancySmallPassive] = []
                 total_choice_opts = 0
                 all_granted_skills: list[str] = []
 
-                for nid, base_node in raw_asc_nodes:
-                    if base_node.get("isAscendancyStart") or base_node.get(
-                        "isMultipleChoiceOption"
-                    ):
+                for nview in ainfo.nodes.values():
+                    if nview.is_start:
                         continue
-
-                    override_map = (
-                        base_node.get("options")
-                        if isinstance(base_node.get("options"), Mapping)
-                        else {}
-                    )
-                    ov = (
-                        override_map.get(aname)
-                        if (use_override_from and isinstance(override_map, Mapping))
-                        else None
-                    )
-                    if not isinstance(ov, Mapping):
-                        ov = {}
-
-                    eff_id = int(ov.get("id") or base_node.get("skill") or nid)
-                    eff_name = str(ov.get("name") or base_node.get("name") or "").strip()
-                    raw_stats = ov["stats"] if "stats" in ov else (base_node.get("stats") or [])
-                    eff_stats = [str(s) for s in raw_stats if str(s).strip()]
-
-                    if base_node.get("isNotable"):
-                        raw_opts = sorted(
-                            mc_options_for_parent.get(nid, {}).values(),
-                            key=lambda o: str(o.get("name") or ""),
-                        )
+                    if nview.is_notable:
                         choice_opts: list[AscendancyChoiceOption] = []
-                        for opt in raw_opts:
-                            opt_stats = [str(s) for s in (opt.get("stats") or []) if str(s).strip()]
+                        for opt in nview.choice_options:
+                            opt_stats = list(opt.stats)
                             opt_skills = _extract_granted_skills(opt_stats)
                             for sk in opt_skills:
                                 if sk not in all_granted_skills:
                                     all_granted_skills.append(sk)
                             choice_opts.append(
                                 AscendancyChoiceOption(
-                                    node_id=int(opt.get("skill") or 0),
-                                    name=str(opt.get("name") or ""),
+                                    node_id=opt.node_id,
+                                    name=opt.name,
                                     stats=opt_stats,
                                     granted_skills=opt_skills,
                                 )
                             )
                         total_choice_opts += len(choice_opts)
 
-                        if not eff_stats and choice_opts:
-                            opt_labels = ", ".join(o.name for o in choice_opts)
-                            eff_stats = [f"Choose one: {opt_labels}"]
-
+                        eff_stats = list(nview.stats)
                         g_skills = _extract_granted_skills(eff_stats)
                         for sk in g_skills:
                             if sk not in all_granted_skills:
                                 all_granted_skills.append(sk)
 
-                        flav = [
-                            str(f) for f in (base_node.get("flavourText") or []) if str(f).strip()
-                        ]
-                        prereqs: list[str] = []
-                        cur_p = bfs_parent.get(nid)
-                        while cur_p is not None:
-                            pnode = asc_node_map.get(cur_p)
-                            if pnode is not None and pnode.get("isNotable"):
-                                pname = eff_name_by_nid.get(cur_p, "")
-                                if pname:
-                                    prereqs.append(pname)
-                            cur_p = bfs_parent.get(cur_p)
-                        prereqs.reverse()
-
                         notables.append(
                             AscendancyNotable(
-                                node_id=eff_id,
-                                name=eff_name,
+                                node_id=nview.effective_id,
+                                name=nview.name,
                                 stats=eff_stats,
                                 granted_skills=g_skills,
-                                is_multiple_choice=bool(
-                                    base_node.get("isMultipleChoice") or choice_opts
-                                ),
-                                is_free_entry=nid in free_entry_nids,
+                                is_multiple_choice=nview.is_multiple_choice,
+                                is_free_entry=nview.is_free_entry,
                                 choice_options=choice_opts,
-                                entry_small_choices=entry_choices_by_notable.get(nid, []),
-                                prereq_notables=prereqs,
-                                min_points=bfs_dist.get(nid),
-                                flavour_text=flav,
+                                entry_small_choices=list(nview.entry_small_choices),
+                                prereq_notables=list(nview.prereq_notables),
+                                min_points=nview.min_points,
+                                flavour_text=list(nview.flavour_text),
                             )
                         )
                     else:
                         smalls.append(
                             AscendancySmallPassive(
-                                node_id=eff_id,
-                                name=eff_name,
-                                stats=eff_stats,
-                                exclusive_entry_for=exclusive_entry_by_small.get(nid),
+                                node_id=nview.effective_id,
+                                name=nview.name,
+                                stats=list(nview.stats),
+                                exclusive_entry_for=nview.exclusive_entry_for,
                             )
                         )
 
                 notables.sort(key=lambda n: n.name)
                 smalls.sort(key=lambda s: (s.name, s.node_id))
 
-                profile = _ASCENDANCY_PROFILES.get(aname, {})
+                profile = _ASCENDANCY_PROFILES.get(ainfo.name, {})
                 detail = AscendancyDetail(
-                    name=aname,
-                    class_name=cname,
-                    class_id=cid,
-                    internal_id=internal_id,
-                    replaces_ascendancy=replaces,
-                    replaced_by_ascendancy=replaced_by,
+                    name=ainfo.name,
+                    class_name=cinfo.name,
+                    class_id=cinfo.class_id,
+                    internal_id=ainfo.internal_id,
+                    replaces_ascendancy=ainfo.replaces,
+                    replaced_by_ascendancy=ainfo.replaced_by,
                     notable_count=len(notables),
                     small_passive_count=len(smalls),
                     choice_option_count=total_choice_opts,
                     notable_names=[n.name for n in notables],
                     granted_skills=all_granted_skills,
                     archetype_summary=str(profile.get("summary") or ""),
-                    base_str=b_str,
-                    base_dex=b_dex,
-                    base_int=b_int,
+                    base_str=cinfo.base_str,
+                    base_dex=cinfo.base_dex,
+                    base_int=cinfo.base_int,
                     meta_archetypes=list(profile.get("archetypes") or []),
                     notables=notables,
                     small_passives=smalls,
                 )
-                details_out[aname] = detail
-                asc_to_class[aname] = cname
+                details_out[ainfo.name] = detail
+                asc_to_class[ainfo.name] = cinfo.name
                 asc_summaries.append(AscendancySummary.model_validate(detail.model_dump()))
 
-            classes_out[cname] = ClassSummary(
-                class_id=cid,
-                name=cname,
-                base_str=b_str,
-                base_dex=b_dex,
-                base_int=b_int,
+            classes_out[cinfo.name] = ClassSummary(
+                class_id=cinfo.class_id,
+                name=cinfo.name,
+                base_str=cinfo.base_str,
+                base_dex=cinfo.base_dex,
+                base_int=cinfo.base_int,
                 ascendancy_count=len(asc_summaries),
                 ascendancies=asc_summaries,
             )
@@ -853,8 +526,44 @@ class MetaService:
         cached = getattr(self, "_granted_skill_index", None)
         if cached is not None:
             return cached
-        skills_dir = get_pob2_paths().src_dir / "Data" / "Skills"
         out: dict[str, GrantedSkillDetail] = {}
+
+        # Primary: read pre-parsed `granted_skills` from SQLite gamedata (sub-millisecond).
+        try:
+            with GamedataDB(auto_sync=False) as db:
+                has_tbl = db.query_one(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='granted_skills'"
+                )
+                if has_tbl is not None:
+                    for row in db.query_all(
+                        "SELECT skill_id, name, source, description, base_effectiveness, "
+                        "base_multiplier_l20, cooldown, constant_stats_json FROM granted_skills"
+                    ):
+                        name = str(row["name"]).strip()
+                        key = name.lower()
+                        if not name or key in out:
+                            continue
+                        out[key] = GrantedSkillDetail(
+                            name=name,
+                            skill_id=str(row["skill_id"]),
+                            source=str(row["source"]),
+                            description=str(row["description"] or ""),
+                            base_effectiveness=row["base_effectiveness"],
+                            base_multiplier_l20=row["base_multiplier_l20"],
+                            cooldown=row["cooldown"],
+                            constant_stats=list(
+                                json.loads(str(row["constant_stats_json"] or "[]"))
+                            ),
+                        )
+        except (FileNotFoundError, OSError, ValueError):
+            out = {}
+
+        if out:
+            self._granted_skill_index = out
+            return out
+
+        # Fallback when SQLite table is absent: structured Lua table parser (zero regex).
+        skills_dir = get_pob2_paths().src_dir / "Data" / "Skills"
         if not skills_dir.is_dir():
             self._granted_skill_index = out
             return out
@@ -863,62 +572,25 @@ class MetaService:
             fpath = skills_dir / fname
             if not fpath.is_file():
                 continue
-            txt = fpath.read_text(encoding="utf-8", errors="ignore")
-            starts = list(re.finditer(r'skills\["([^"]+)"\]\s*=\s*\{', txt))
-            for i, m in enumerate(starts):
-                sk_id = m.group(1)
-                end = starts[i + 1].start() if i + 1 < len(starts) else len(txt)
-                blk = txt[m.start() : end]
-                nm = re.search(r'\bname\s*=\s*"([^"]+)"', blk)
-                if not nm:
+            parsed = parse_lua_skill_entries(fpath.read_text(encoding="utf-8", errors="ignore"))
+            for sk_id, entry in parsed.items():
+                rec = extract_granted_skill_fields(
+                    sk_id, entry, fname, skip_const_stats=self._SKIP_CONST_STATS
+                )
+                if rec is None:
                     continue
-                name = nm.group(1).strip()
-                if not name or name.startswith("Command:"):
-                    continue
-                key = name.lower()
+                key = rec["name"].lower()
                 if key in out:
                     continue
-                dm = re.search(r'\bdescription\s*=\s*"([^"]+)"', blk)
-                desc = dm.group(1).strip() if dm else ""
-                effs = [
-                    round(float(x), 4)
-                    for x in re.findall(r"baseEffectiveness\s*=\s*([0-9.]+)", blk)
-                    if float(x) > 0
-                ]
-                l20_blocks = re.findall(r"\[20\]\s*=\s*\{([^\n]+)\}", blk)
-                mults = [
-                    round(float(mm.group(1)), 4)
-                    for l20 in l20_blocks
-                    for mm in [re.search(r"baseMultiplier\s*=\s*([0-9.]+)", l20)]
-                    if mm
-                ]
-                cd: float | None = None
-                for l20 in l20_blocks:
-                    cm = re.search(r"cooldown\s*=\s*([0-9.]+)", l20)
-                    if cm:
-                        cd = round(float(cm.group(1)), 4)
-                        break
-                if cd is None:
-                    cm = re.search(r"cooldown\s*=\s*([0-9.]+)", blk[:1200])
-                    if cm:
-                        cd = round(float(cm.group(1)), 4)
-                cstats: list[str] = []
-                for cs_blk in re.findall(r"constantStats\s*=\s*\{(.*?)\n\t\t\},", blk, re.S):
-                    for st_k, st_v in re.findall(r'\{\s*"([^"]+)"\s*,\s*([-0-9.]+)\s*\}', cs_blk):
-                        if st_k in self._SKIP_CONST_STATS:
-                            continue
-                        pair = f"{st_k}={st_v}"
-                        if pair not in cstats:
-                            cstats.append(pair)
                 out[key] = GrantedSkillDetail(
-                    name=name,
-                    skill_id=sk_id,
-                    source=fname,
-                    description=desc,
-                    base_effectiveness=max(effs) if effs else None,
-                    base_multiplier_l20=max(mults) if mults else None,
-                    cooldown=cd,
-                    constant_stats=cstats[:12],
+                    name=rec["name"],
+                    skill_id=rec["skill_id"],
+                    source=rec["source"],
+                    description=rec["description"],
+                    base_effectiveness=rec["base_effectiveness"],
+                    base_multiplier_l20=rec["base_multiplier_l20"],
+                    cooldown=rec["cooldown"],
+                    constant_stats=rec["constant_stats"],
                 )
         self._granted_skill_index = out
         return out
@@ -956,21 +628,14 @@ class MetaService:
         cand = Path(raw)
         if cand.exists():
             return cand
-        ver = raw.replace(".", "_")
-        roots: list[Path] = []
         if self._tree_path is not None:
-            tp = self._tree_path
-            roots.append(tp.parent if tp.is_dir() else tp.parent.parent)
-        roots.append(get_pob2_paths().src_dir / "TreeData")
-        for r in roots:
-            sub = r / ver
-            if (sub / "tree.lua").is_file():
-                return sub / "tree.lua"
-            if (sub / "tree.json").is_file():
-                return sub / "tree.json"
-        raise FileNotFoundError(
-            f"Previous TreeData version {diff_from!r} not found under {[str(r) for r in roots]}."
-        )
+            try:
+                _, resolved = resolve_tree_source(self._tree_path, version=raw)
+                return resolved
+            except FileNotFoundError:
+                pass
+        _, resolved = resolve_tree_source(version=raw)
+        return resolved
 
     def _attach_patch_diff(
         self,

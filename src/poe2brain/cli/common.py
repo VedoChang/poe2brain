@@ -13,7 +13,12 @@ from rich.console import Console
 from poe2brain.config import GameRealm, get_game_realm, get_preferred_language
 from poe2brain.i18n.resolver import _normalize_locale, is_zh_language
 from poe2brain.knowledge.zh_aliases import BuildLanguage, chinese_build_report
-from poe2brain.mcp_server import close_pob_services, format_domain_error, poe2_init
+from poe2brain.mcp_server import (
+    attach_runtime_notices,
+    close_pob_services,
+    format_domain_error,
+    poe2_init,
+)
 from poe2brain.output_guard import serialize_json_payload
 
 console = Console()
@@ -68,6 +73,7 @@ def _run_cli(
     *,
     lang: BuildLanguage | None = None,
     suppress_update_notice: bool = False,
+    include_runtime_notices: bool = True,
 ) -> None:
     global _CLI_OPEN_BROWSER
     eff_lang: BuildLanguage = lang if lang is not None else get_preferred_language()
@@ -112,10 +118,12 @@ def _run_cli(
             raise typer.Exit(code=1) from None
 
         if json_output:
-            if hasattr(result, "model_dump"):
-                _emit_json(result.model_dump(mode="json"))
-            else:
-                _emit_json(result)
+            out_payload = (
+                result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+            )
+            if include_runtime_notices and isinstance(out_payload, dict):
+                out_payload = attach_runtime_notices(out_payload)
+            _emit_json(out_payload)
         else:
             render_fn(result)
             if not suppress_update_notice and sys.stderr.isatty():

@@ -925,7 +925,7 @@ class NeverSinkAdapter:
         sound_pack: SoundPackManifest | None = None,
         require_custom_sounds: bool = False,
         inject_055_overrides: bool = True,
-        base_only: bool = False,
+        base_only: bool = True,
         league: str = DEFAULT_LEAGUE,
         use_live_economy: bool = False,
         pob_code: str | None = None,
@@ -936,7 +936,18 @@ class NeverSinkAdapter:
         build_contexts: Sequence[BuildFilterContext] | None = None,
         filter_name: str = "poe2brain_neversink_healed",
         output_path: Path | None = None,
+        overwrite: bool = False,
     ) -> FilterCompileResult:
+        if (
+            source_filter_path is not None
+            and output_path is not None
+            and not overwrite
+            and source_filter_path.expanduser().resolve() == output_path.expanduser().resolve()
+        ):
+            raise ValueError(
+                f"Refusing to overwrite source filter in place ({output_path}). "
+                "Write to a separate output path or pass overwrite=True."
+            )
         strict_tier = StrictnessTier(strictness) if isinstance(strictness, str) else strictness
         if source_filter_text is not None:
             raw_text = source_filter_text
@@ -1036,18 +1047,33 @@ class NeverSinkAdapter:
             compiled_text = raw_text
 
         out_dir: Path | None = None
+        if output_path is not None:
+            cand_dir = output_path.parent
+            if sound_pack is not None and not (cand_dir / sound_pack.pack_id).is_dir():
+                out_dir = Path(sound_pack.pack_dir).parent
+            else:
+                out_dir = cand_dir
+        elif sound_pack is not None:
+            out_dir = Path(sound_pack.pack_dir).parent
+        elif source_filter_path is not None:
+            out_dir = source_filter_path.parent
+
+        report = self.validator.validate_text(compiled_text, filter_dir=out_dir)
+        if not report.valid:
+            first_err = next(
+                (d for d in report.diagnostics if d.severity == "error"),
+                report.diagnostics[0],
+            )
+            raise RuntimeError(
+                f"Restyled filter failed validation at L{first_err.line} "
+                f"({first_err.code}): {first_err.message}"
+            )
+
         written_path_str: str | None = None
         if output_path is not None:
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text(compiled_text, encoding="utf-8")
-            out_dir = output_path.parent
-            if sound_pack is not None and not (out_dir / sound_pack.pack_id).is_dir():
-                out_dir = Path(sound_pack.pack_dir).parent
             written_path_str = str(output_path)
-        elif sound_pack is not None:
-            out_dir = Path(sound_pack.pack_dir).parent
-
-        report = self.validator.validate_text(compiled_text, filter_dir=out_dir)
 
         return FilterCompileResult(
             filter_name=filter_name,

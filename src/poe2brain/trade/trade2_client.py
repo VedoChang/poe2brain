@@ -452,10 +452,13 @@ def summarize_price_check(
 
     sec_min_ex = _quantile(securable_prices, 0.0)
     sec_med_ex = _quantile(securable_prices, 0.50)
+    sec_fees = [float(item.fee) for item in securable if item.fee is not None and item.fee >= 0]
+    sec_med_fee_raw = _quantile(sec_fees, 0.50)
+    sec_med_gold_fee = int(round(sec_med_fee_raw)) if sec_med_fee_raw is not None else None
 
     # Detect fake whisper lowballs undercutting executable Gold-fee Instant Buyout floor
     filtered_for_estimate = list(deduped_prices)
-    if sec_min_ex is not None and len(securable_prices) >= 2 and whisper_prices:
+    if sec_min_ex is not None and len(securable_prices) >= 1 and whisper_prices:
         lowballs = [p for p in whisper_prices if p < 0.5 * sec_min_ex]
         if lowballs:
             warnings.append(
@@ -483,6 +486,18 @@ def summarize_price_check(
                 filtered_for_estimate = trimmed
 
     iqr_ex = _iqr_mean(filtered_for_estimate)
+    if len(securable_prices) >= 2 and sec_med_ex is not None:
+        recommended_market_value_ex = sec_med_ex
+        price_basis = "securable_median"
+    elif len(securable_prices) == 1 and sec_min_ex is not None:
+        recommended_market_value_ex = sec_min_ex
+        price_basis = "securable_single"
+    elif iqr_ex is not None:
+        recommended_market_value_ex = iqr_ex
+        price_basis = "whisper_iqr_mean"
+    else:
+        recommended_market_value_ex = None
+        price_basis = "none"
 
     def _to_div(val: float | None) -> float | None:
         if val is None or divine_exalted is None or divine_exalted <= 0:
@@ -500,6 +515,7 @@ def summarize_price_check(
         p75_exalted=p75_ex,
         securable_min_exalted=sec_min_ex,
         securable_median_exalted=sec_med_ex,
+        securable_median_gold_fee=sec_med_gold_fee,
     )
 
     return DetailedPriceCheckResult(
@@ -509,6 +525,9 @@ def summarize_price_check(
         total_matches=total_matches if total_matches is not None else count_total,
         estimated_exalted=iqr_ex,
         estimated_divine=_to_div(iqr_ex),
+        recommended_market_value_exalted=recommended_market_value_ex,
+        price_basis=price_basis,
+        securable_median_gold_fee=sec_med_gold_fee,
         distribution=dist,
         listings=deduped,
         fixer_warnings=warnings,

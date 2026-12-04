@@ -6,7 +6,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
+
+from poe2brain.knowledge.meta_catalog import _SKIP_CONST_STATS
+from poe2brain.knowledge.tree import extract_granted_skill_fields, parse_lua_skill_entries
 
 GENERATED_UNIQUE_SPECS: list[tuple[str, str, str, list[str], list[str]]] = [
     (
@@ -114,13 +118,19 @@ GENERATED_UNIQUE_SPECS: list[tuple[str, str, str, list[str], list[str]]] = [
 ]
 
 
-def parse_pob_uniques(uniques_dir: Path, live_names: set[str]) -> list[tuple]:
+def parse_pob_uniques(
+    uniques_dir: Path,
+    live_names: set[str],
+    *,
+    ee2_unique_icons: Mapping[str, tuple[str | None, str | None]] | None = None,
+) -> list[tuple]:
     rows: list[tuple] = []
     if not uniques_dir.exists():
         return rows
     block_re = re.compile(r"\[\[(.*?)\]\]", re.S)
     variant_tag_re = re.compile(r"^\{variant:([0-9,]+)\}")
     tags_prefix_re = re.compile(r"\{tags:[^}]+\}")
+    icon_map = ee2_unique_icons or {}
 
     seen_ids: set[str] = set()
     for lua_file in sorted(uniques_dir.rglob("*.lua")):
@@ -188,6 +198,7 @@ def parse_pob_uniques(uniques_dir: Path, live_names: set[str]) -> list[tuple]:
                 continue
             seen_ids.add(uid)
             is_live = 1 if name in live_names else 0
+            dds_file, art_leaf = icon_map.get(name, (None, None))
             rows.append(
                 (
                     uid,
@@ -198,6 +209,8 @@ def parse_pob_uniques(uniques_dir: Path, live_names: set[str]) -> list[tuple]:
                     json.dumps(implicits, ensure_ascii=False),
                     json.dumps(explicits, ensure_ascii=False),
                     is_live,
+                    dds_file,
+                    art_leaf,
                 )
             )
 
@@ -213,6 +226,7 @@ def parse_pob_uniques(uniques_dir: Path, live_names: set[str]) -> list[tuple]:
                 continue
             seen_ids.add(uid)
             is_live = 1 if (g_name in live_names or g_slot == "jewel") else 0
+            dds_file, art_leaf = icon_map.get(g_name, (None, None))
             rows.append(
                 (
                     uid,
@@ -223,6 +237,8 @@ def parse_pob_uniques(uniques_dir: Path, live_names: set[str]) -> list[tuple]:
                     json.dumps(g_imp, ensure_ascii=False),
                     json.dumps(g_exp, ensure_ascii=False),
                     is_live,
+                    dds_file,
+                    art_leaf,
                 )
             )
     return rows
@@ -595,3 +611,39 @@ def parse_pob_augment_meta(mod_runes_lua: Path) -> dict[str, dict[str, object]]:
             "socket_rules": rules,
         }
     return meta
+
+
+def parse_pob_granted_skills(skills_dir: Path) -> list[tuple]:
+    """Parse ascendancy/item granted skills from `other.lua` and `minion.lua` via Lua parser."""
+    rows: list[tuple] = []
+    if not skills_dir.is_dir():
+        return rows
+    seen_names: set[str] = set()
+    for fname in ("other.lua", "minion.lua"):
+        fpath = skills_dir / fname
+        if not fpath.is_file():
+            continue
+        parsed = parse_lua_skill_entries(fpath.read_text(encoding="utf-8", errors="ignore"))
+        for skill_id, entry in parsed.items():
+            rec = extract_granted_skill_fields(
+                skill_id, entry, fname, skip_const_stats=_SKIP_CONST_STATS
+            )
+            if rec is None:
+                continue
+            key = rec["name"].lower()
+            if key in seen_names:
+                continue
+            seen_names.add(key)
+            rows.append(
+                (
+                    rec["skill_id"],
+                    rec["name"],
+                    rec["source"],
+                    rec["description"],
+                    rec["base_effectiveness"],
+                    rec["base_multiplier_l20"],
+                    rec["cooldown"],
+                    json.dumps(rec["constant_stats"], ensure_ascii=False),
+                )
+            )
+    return rows

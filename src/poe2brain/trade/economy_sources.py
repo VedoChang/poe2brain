@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from poe2brain.http import Poe2HttpClient
 
 DEFAULT_ECONOMY_TTL_SECONDS: float = 900.0
+MIN_TRUSTED_EXCHANGE_VOLUME_DIV: float = 0.08
 
 POENINJA_EXCHANGE_TYPES: tuple[str, ...] = (
     "Currency",
@@ -982,42 +983,87 @@ def _pick_exalted_price(
     return None, "poe2scout"
 
 
-def sanitize_bulk_crafting_prices(snap: _LeagueSnapshot) -> dict[str, CurrencyQuote | None]:
-    """Return `{currency_slug: CurrencyQuote | None}` for the crafting engine.
+def sanitize_crafting_quotes(
+    quotes: Mapping[str, CurrencyQuote | None],
+    *,
+    rates: ReferenceRates | None = None,
+    reference_prices: Mapping[str, float] | None = None,
+    scout_fallbacks: Mapping[str, float] | None = None,
+    anomalies: list[str] | None = None,
+    include_required_slugs: bool = True,
+) -> dict[str, CurrencyQuote | None]:
+    """Canonical market-price sanitizer for PoE2 crafting currencies (`{slug: Quote | None}`).
 
     Invariants:
     - `exalted` is always `1.0`.
     - Unpriced (`<= 0`) or unavailable/removed crafting orbs are NEVER returned as `0`;
       they are explicitly mapped to `None`.
-    - Thin-volume (`< 0.08 Div`) dust/RMT outliers are floored/capped and Basic <= Greater
-      <= Perfect orb monotonicity is enforced.
+    - Thin-volume (`< 0.08 Div`) dust lowballs and RMT spikes are floored/capped (against
+      `reference_prices` when supplied and category floors for Boss Omens, Alloys, and Perfect
+      Essences), illiquid lesser/normal essences & runes are capped below their greater tier,
+      and Basic <= Greater <= Perfect orb monotonicity is enforced.
     """
-    rates = snap.rates
     bulk: dict[str, CurrencyQuote | None] = {}
+    ref_lookup: dict[str, float] = {}
+    if reference_prices:
+        for rk, rv in reference_prices.items():
+            if rv is not None and float(rv) > 0:
+                ref_lookup[rk] = float(rv)
+                ref_lookup[normalize_market_slug(rk)] = float(rv)
+
+    def _record(msg: str) -> None:
+        if anomalies is not None:
+            anomalies.append(msg)
 
     def _reprice(q: CurrencyQuote, new_ex: float) -> CurrencyQuote:
-        return _build_quote(
-            item_id=q.id,
-            name=q.name,
-            category=q.category,
-            league=q.league,
-            exalted_val=round(new_ex, 6),
-            rates=rates,
-            volume_primary=q.volume_primary,
-            change_7d_pct=q.change_7d_pct,
-            source=q.source,
+        rounded = round(float(new_ex), 6)
+        if rates is not None:
+            return _build_quote(
+                item_id=q.id,
+                name=q.name,
+                category=q.category,
+                league=q.league,
+                exalted_val=rounded,
+                rates=rates,
+                volume_primary=q.volume_primary,
+                change_7d_pct=q.change_7d_pct,
+                source=q.source,
+            )
+        scale = rounded / q.exalted if q.exalted > 0 else 1.0
+        return q.model_copy(
+            update={
+                "exalted": rounded,
+                "chaos": round(q.chaos * scale, 6) if q.chaos is not None else None,
+                "divine": round(q.divine * scale, 6) if q.divine is not None else None,
+            }
         )
 
-    for entry in snap.entries_by_id.values():
-        if entry.category not in CRAFTING_CATEGORIES:
-            continue
-        val = entry.quote if (entry.quote is not None and entry.quote.exalted > 0) else None
+    by_id: dict[str, CurrencyQuote | None] = {}
+    for key, raw_q in quotes.items():
+        if raw_q is not None and raw_q.exalted > 0:
+            cid = normalize_market_slug(raw_q.id) or normalize_market_slug(key)
+            by_id.setdefault(cid, raw_q)
+        else:
+            cid = normalize_market_slug(key)
+            by_id.setdefault(cid, None)
+
+    for cid, orig_val in by_id.items():
+        val = orig_val
         if val is not None:
-            vol = entry.volume_divine
-            is_thin = vol is None or vol < 0.08
+            if cid == "exalted" and val.exalted != 1.0:
+                val = _reprice(val, 1.0)
+            vol = val.volume_primary
+            is_thin = vol is None or vol < MIN_TRUSTED_EXCHANGE_VOLUME_DIV
+            ref_ex = ref_lookup.get(val.name) or ref_lookup.get(cid)
             if is_thin:
-                if (
-                    entry.id
+                if ref_ex is not None and val.exalted < 0.25 * ref_ex:
+                    _record(
+                        f"Floored illiquid lowball {val.name}: {val.exalted:.2f} Ex "
+                        f"(vol={vol} Div) -> {ref_ex:.2f} Ex"
+                    )
+                    val = _reprice(val, ref_ex)
+                elif (
+                    cid
                     in (
                         "omen-of-the-liege",
                         "omen-of-the-blackblooded",
@@ -1025,21 +1071,39 @@ def sanitize_bulk_crafting_prices(snap: _LeagueSnapshot) -> dict[str, CurrencyQu
                     )
                     and val.exalted < 25.0
                 ):
+                    _record(
+                        f"Floored illiquid boss omen {val.name}: {val.exalted:.2f} Ex "
+                        f"(vol={vol} Div) -> 25.00 Ex"
+                    )
                     val = _reprice(val, 25.0)
-                elif entry.id.endswith("-alloy") and val.exalted < 25.0:
+                elif cid.endswith("-alloy") and val.exalted < 25.0:
+                    _record(
+                        f"Floored illiquid alloy {val.name}: {val.exalted:.2f} Ex "
+                        f"(vol={vol} Div) -> 25.00 Ex"
+                    )
                     val = _reprice(val, 25.0)
-                elif entry.id.startswith("perfect-essence-of-") and val.exalted < 15.0:
+                elif cid.startswith("perfect-essence-of-") and val.exalted < 15.0:
+                    _record(
+                        f"Floored illiquid perfect essence {val.name}: {val.exalted:.2f} Ex "
+                        f"(vol={vol} Div) -> 15.00 Ex"
+                    )
                     val = _reprice(val, 15.0)
+                elif ref_ex is not None and val.exalted > 8.0 * ref_ex and ref_ex <= 10.0:
+                    _record(
+                        f"Capped illiquid spike {val.name}: {val.exalted:.2f} Ex "
+                        f"(vol={vol} Div) -> {ref_ex:.2f} Ex"
+                    )
+                    val = _reprice(val, ref_ex)
 
             # Cap illiquid lesser/normal essences & runes that exceed their greater counterpart
             if vol is None or vol < 0.25:
                 g_slug: str | None = None
                 cap_mult = 0.8
-                if entry.id.startswith("lesser-essence-of-"):
-                    g_slug = "greater-" + entry.id.removeprefix("lesser-")
+                if cid.startswith("lesser-essence-of-"):
+                    g_slug = "greater-" + cid.removeprefix("lesser-")
                     cap_mult = 0.5
-                elif entry.id.startswith("essence-of-"):
-                    rest = entry.id.removeprefix("essence-of-")
+                elif cid.startswith("essence-of-"):
+                    rest = cid.removeprefix("essence-of-")
                     if rest not in (
                         "delirium",
                         "horror",
@@ -1049,23 +1113,28 @@ def sanitize_bulk_crafting_prices(snap: _LeagueSnapshot) -> dict[str, CurrencyQu
                         "the-abyss",
                     ):
                         g_slug = f"greater-essence-of-{rest}"
-                elif entry.id.startswith("lesser-") and entry.id.endswith("-rune"):
-                    g_slug = "greater-" + entry.id.removeprefix("lesser-")
+                elif cid.startswith("lesser-") and cid.endswith("-rune"):
+                    g_slug = "greater-" + cid.removeprefix("lesser-")
                     cap_mult = 0.5
                 if g_slug:
-                    g_entry = snap.entries_by_id.get(g_slug)
+                    g_quote = by_id.get(g_slug)
                     if (
-                        g_entry
-                        and g_entry.quote
-                        and g_entry.quote.exalted > 0
-                        and val.exalted > g_entry.quote.exalted
+                        g_quote is not None
+                        and g_quote.exalted > 0
+                        and val.exalted > g_quote.exalted
                     ):
-                        val = _reprice(val, max(0.5, g_entry.quote.exalted * cap_mult))
+                        capped = max(0.5, g_quote.exalted * cap_mult)
+                        _record(
+                            f"Capped illiquid lower tier {val.name}: {val.exalted:.2f} Ex "
+                            f"> {g_quote.name} ({g_quote.exalted:.2f} Ex) -> {capped:.2f} Ex"
+                        )
+                        val = _reprice(val, capped)
 
-        bulk[entry.id] = val
-        name_slug = normalize_market_slug(entry.name)
-        if name_slug and name_slug not in bulk:
-            bulk[name_slug] = val
+        bulk[cid] = val
+        if val is not None:
+            name_slug = normalize_market_slug(val.name)
+            if name_slug and name_slug not in bulk:
+                bulk[name_slug] = val
 
     # Bridge canonical slugs <-> full-name aliases before tier monotonicity checks
     for alias_key, target_slug in DIRECT_SLUG_ALIASES.items():
@@ -1084,13 +1153,18 @@ def sanitize_bulk_crafting_prices(snap: _LeagueSnapshot) -> dict[str, CurrencyQu
         if q_low is not None and q_mid is not None and q_mid.exalted < q_low.exalted:
             mid_vol = q_mid.volume_primary
             if mid_vol is None or mid_vol < 0.5:
-                mid_entry = snap.entries_by_id.get(mid_s)
-                scout_mid = mid_entry.scout_exalted if mid_entry else None
+                scout_mid = scout_fallbacks.get(mid_s) if scout_fallbacks else None
                 upper_bound = q_high.exalted if q_high else q_low.exalted * 25.0
-                fixed_mid = (
-                    scout_mid
-                    if (scout_mid is not None and q_low.exalted <= scout_mid <= upper_bound)
-                    else q_low.exalted * 1.25
+                ref_mid = ref_lookup.get(q_mid.name) or ref_lookup.get(mid_s)
+                if scout_mid is not None and q_low.exalted <= scout_mid <= upper_bound:
+                    fixed_mid = scout_mid
+                elif ref_mid is not None and q_low.exalted <= ref_mid <= upper_bound:
+                    fixed_mid = ref_mid
+                else:
+                    fixed_mid = q_low.exalted * 1.25
+                _record(
+                    f"Monotonicity fix {q_mid.name}: {q_mid.exalted:.2f} Ex < {q_low.name} "
+                    f"({q_low.exalted:.2f} Ex, vol={mid_vol}) -> {fixed_mid:.2f} Ex"
                 )
                 q_mid = _reprice(q_mid, fixed_mid)
                 bulk[mid_s] = q_mid
@@ -1098,18 +1172,27 @@ def sanitize_bulk_crafting_prices(snap: _LeagueSnapshot) -> dict[str, CurrencyQu
         if q_mid is not None and q_high is not None and q_high.exalted < q_mid.exalted:
             high_vol = q_high.volume_primary
             if high_vol is None or high_vol < 0.5:
-                q_high = _reprice(q_high, q_mid.exalted * 1.5)
+                ref_high = ref_lookup.get(q_high.name) or ref_lookup.get(high_s)
+                fixed_high = (
+                    max(q_mid.exalted * 1.5, ref_high)
+                    if ref_high is not None
+                    else q_mid.exalted * 1.5
+                )
+                _record(
+                    f"Monotonicity fix {q_high.name}: {q_high.exalted:.2f} Ex < {q_mid.name} "
+                    f"({q_mid.exalted:.2f} Ex, vol={high_vol}) -> {fixed_high:.2f} Ex"
+                )
+                q_high = _reprice(q_high, fixed_high)
                 bulk[high_s] = q_high
                 bulk[normalize_market_slug(q_high.name)] = q_high
 
-    for required_slug in REQUIRED_CRAFTING_SLUGS:
-        if required_slug not in bulk:
-            entry = snap.entries_by_id.get(required_slug)
-            bulk[required_slug] = (
-                entry.quote
-                if (entry is not None and entry.quote is not None and entry.quote.exalted > 0)
-                else None
-            )
+    if include_required_slugs:
+        for required_slug in REQUIRED_CRAFTING_SLUGS:
+            if required_slug not in bulk:
+                q_req = by_id.get(required_slug)
+                bulk[required_slug] = (
+                    q_req if (q_req is not None and q_req.exalted > 0) else None
+                )
 
     # Register clean crafting lever / full-name aliases without clobbering priced entries
     for alias_key, target_slug in DIRECT_SLUG_ALIASES.items():
@@ -1121,6 +1204,43 @@ def sanitize_bulk_crafting_prices(snap: _LeagueSnapshot) -> dict[str, CurrencyQu
             bulk[alias_key] = None
 
     return bulk
+
+
+def sanitize_bulk_crafting_prices(
+    snap: _LeagueSnapshot,
+    *,
+    reference_prices: Mapping[str, float] | None = None,
+    anomalies: list[str] | None = None,
+) -> dict[str, CurrencyQuote | None]:
+    """Return `{currency_slug: CurrencyQuote | None}` for the crafting engine."""
+    raw_quotes: dict[str, CurrencyQuote | None] = {}
+    scout_fallbacks: dict[str, float] = {}
+    for entry in snap.entries_by_id.values():
+        if entry.category not in CRAFTING_CATEGORIES:
+            continue
+        raw_quotes[entry.id] = (
+            entry.quote if (entry.quote is not None and entry.quote.exalted > 0) else None
+        )
+        if entry.scout_exalted is not None and entry.scout_exalted > 0:
+            scout_fallbacks[entry.id] = entry.scout_exalted
+
+    for required_slug in REQUIRED_CRAFTING_SLUGS:
+        if required_slug not in raw_quotes:
+            entry = snap.entries_by_id.get(required_slug)
+            raw_quotes[required_slug] = (
+                entry.quote
+                if (entry is not None and entry.quote is not None and entry.quote.exalted > 0)
+                else None
+            )
+
+    return sanitize_crafting_quotes(
+        raw_quotes,
+        rates=snap.rates,
+        reference_prices=reference_prices,
+        scout_fallbacks=scout_fallbacks,
+        anomalies=anomalies,
+        include_required_slugs=True,
+    )
 
 
 def _build_league_snapshot(

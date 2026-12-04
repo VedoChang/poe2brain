@@ -450,3 +450,41 @@ def test_win_luajit_uses_loadbuffer_for_unicode_paths(
     assert buf == b"\nreturn 42\n"
     assert sz == len(b"\nreturn 42\n")
     assert name == f"@{script_path.resolve()}".encode()
+
+
+def test_default_build_service_attaches_to_auto_daemon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from poe2brain.pob import daemon as pob_daemon
+    from poe2brain.pob.service import BuildService
+
+    daemon = Pob2SocketDaemon(socket_path=tmp_path / "auto_daemon.json")
+    daemon._use_tcp = True
+    monkeypatch.setattr(daemon.bridge, "call", Mock(return_value={"ok": True, "auto_daemon": True}))
+
+    monkeypatch.delenv("POE2BRAIN_POB_SOCKET", raising=False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setenv("POE2BRAIN_POB_AUTO_DAEMON", "1")
+    monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("POE2BRAIN_POB2_DIR", raising=False)
+
+    ensure_calls: list[int] = []
+
+    def fake_ensure_daemon() -> Path:
+        ensure_calls.append(1)
+        return daemon.socket_path
+
+    monkeypatch.setattr(pob_daemon, "ensure_background_daemon", fake_ensure_daemon)
+    close_default_pob2_bridge()
+
+    with daemon:
+        try:
+            svc = BuildService()
+            assert svc.bridge.socket_path == daemon.socket_path
+            assert ensure_calls == [1]
+            assert svc.bridge.ping() == {"ok": True, "auto_daemon": True}
+
+            custom_bridge = Pob2Bridge(pob2_dir=tmp_path / "custom_non_default_runtime")
+            assert custom_bridge.socket_path is None
+        finally:
+            close_default_pob2_bridge()

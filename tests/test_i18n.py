@@ -312,3 +312,52 @@ def test_trade_item_labels_and_check_gaps_cli() -> None:
     assert "augments" in proc.stdout
     assert "gems" in proc.stdout
     assert "%" in proc.stdout
+
+
+def test_sqlite_dds_file_and_art_leaf_resolution_without_slang_hotfix() -> None:
+    from poe2brain.i18n.resolver import get_jewel_radius_defaults
+    from poe2brain.i18n.slang import UNIQUE_ICON_LEAF_MAP
+    from poe2brain.knowledge.db import GamedataDB
+
+    # Verify build-time dds_file/art_leaf ingestion in SQLite
+    with GamedataDB(auto_sync=False) as db:
+        u_cnt = int(
+            db.query_one("SELECT COUNT(*) AS n FROM uniques WHERE dds_file IS NOT NULL")["n"]
+        )
+        g_cnt = int(
+            db.query_one("SELECT COUNT(*) AS n FROM gems WHERE dds_file IS NOT NULL")["n"]
+        )
+        a_cnt = int(
+            db.query_one("SELECT COUNT(*) AS n FROM augments WHERE dds_file IS NOT NULL")["n"]
+        )
+    assert u_cnt >= 400
+    assert g_cnt >= 1500
+    assert a_cnt >= 300
+
+    # Per-unique hotfix map pruned down to only upstream %NOT_FOUND% fallback
+    assert "uhtredslegacy" not in UNIQUE_ICON_LEAF_MAP
+    assert "ritualjewel" not in UNIQUE_ICON_LEAF_MAP
+    assert "courtlydiscord" not in UNIQUE_ICON_LEAF_MAP
+
+    # Resolve unknown CN unique labels purely from SQLite dds_file / art_leaf
+    uhtred_icon = _make_icon_url("2DItems/Flasks/Uniques/UhtredsLegacy", "UhtredsLegacy")
+    assert resolve_entity("未知圣杯", category="unique", icon_url=uhtred_icon) == "Uhtred's Chalice"
+
+    from_nothing_icon = _make_icon_url("2DItems/Jewels/RitualJewel", "RitualJewel")
+    assert (
+        resolve_entity("未知宝钻", category="unique", icon_url=from_nothing_icon) == "From Nothing"
+    )
+
+    adonia_icon = _make_icon_url(
+        "2DItems/Weapons/OneHandWeapons/Wands/Uniques/CourtlyDiscord", "CourtlyDiscord"
+    )
+    assert resolve_entity("未知法杖", category="unique", icon_url=adonia_icon) == "Adonia's Ego"
+
+    # Unique & base jewel radii come directly from SQLite
+    unique_radii, base_radii = get_jewel_radius_defaults()
+    assert unique_radii["From Nothing"] == "Small"
+    assert unique_radii["Against the Darkness"] == "Small"
+    assert unique_radii["Controlled Metamorphosis"] == "Variable"
+    assert unique_radii["Heroic Tragedy"] == "Very Large"
+    assert unique_radii["Undying Hate"] == "Very Large"
+    assert base_radii["Time-Lost Diamond"] == "Small"

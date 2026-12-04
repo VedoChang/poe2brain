@@ -10,7 +10,8 @@ import typer
 from rich.table import Table
 
 from poe2brain.cli.common import BuildLangOpt, JsonOpt, _run_cli, console
-from poe2brain.config import DEFAULT_LEAGUE
+from poe2brain.config import DEFAULT_LEAGUE, get_preferred_language
+from poe2brain.i18n.resolver import is_zh_language
 from poe2brain.mcp_server import ensure_pob_slot_loaded, get_build_service
 from poe2brain.upgrade_auditor import (
     UpgradeAuditReport,
@@ -88,10 +89,13 @@ def register_web_commands(app: typer.Typer) -> None:
             bool,
             typer.Option("--open", help="Open the generated HTML card in the default browser."),
         ] = False,
-        lang: BuildLangOpt = "en",
+        lang: BuildLangOpt = None,
         json_output: JsonOpt = False,
     ) -> None:
         """Audit a PoB2 build for ranked Top 3 DPS/EHP-per-Divine upgrades & HTML share card."""
+        eff_lang = lang if lang is not None else get_preferred_language()
+        zh = is_zh_language(eff_lang)
+        card_lang = "zh" if zh else "en"
 
         def _compute() -> dict[str, Any]:
             resolved_budget = parse_divine_budget(budget)
@@ -112,7 +116,7 @@ def register_web_commands(app: typer.Typer) -> None:
             )
             payload = report.model_dump(mode="json")
             if out is not None:
-                card_html = render_upgrade_card_html(report, lang=lang)
+                card_html = render_upgrade_card_html(report, lang=card_lang)
                 out_path = out.expanduser().resolve()
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 out_path.write_text(card_html, encoding="utf-8")
@@ -123,7 +127,6 @@ def register_web_commands(app: typer.Typer) -> None:
 
         def _render(data: dict[str, Any]) -> None:
             rep = UpgradeAuditReport.model_validate(data)
-            zh = lang == "zh"
             asc = (rep.ascendancy_name_zh if zh else rep.ascendancy_name) or (
                 rep.class_name_zh if zh else rep.class_name
             )
@@ -199,22 +202,24 @@ def register_web_commands(app: typer.Typer) -> None:
             bool,
             typer.Option("--open/--no-open", help="Open the web UI in the default browser."),
         ] = False,
-        lang: BuildLangOpt = "en",
+        lang: BuildLangOpt = None,
     ) -> None:
         """Launch the local interactive PoE2 Build Upgrade Auditor web studio ('GET /')."""
         if not 0 <= port <= 65535:
             raise typer.BadParameter(f"--port must be between 0 and 65535 (got {port}).")
 
+        eff_lang = lang if lang is not None else get_preferred_language()
+        zh = is_zh_language(eff_lang)
         srv = create_audit_http_server(
             host=host,
             port=port,
             default_league=league,
-            default_lang=lang,
+            default_lang="zh" if zh else "en",
             default_live_trade=live_trade,
         )
         bound_host, bound_port = srv.server_address[:2]
         display_host = "127.0.0.1" if bound_host in ("0.0.0.0", "::") else str(bound_host)
-        url = f"http://{display_host}:{bound_port}/" + ("?lang=zh" if lang == "zh" else "")
+        url = f"http://{display_host}:{bound_port}/" + ("?lang=zh" if zh else "")
 
         console.print(
             f"[bold yellow]poe2brain Upgrade Auditor Web Studio[/bold yellow] listening at "

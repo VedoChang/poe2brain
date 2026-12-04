@@ -212,6 +212,8 @@ def get_preferred_language() -> LanguageCode:
             return normalize_language_code(raw)
     except (FileNotFoundError, ValueError):
         pass
+    if get_game_realm() == GameRealm.CN:
+        return "zh-CN"
     return "en"
 
 

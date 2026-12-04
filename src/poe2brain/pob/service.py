@@ -463,6 +463,7 @@ class BuildService:
             character=summary.get("character"),
             skills=summary.get("skills"),
             tree=summary.get("tree"),
+            config=summary.get("config"),
         )
 
     def inspect_build(
@@ -480,6 +481,7 @@ class BuildService:
             character=raw.get("character"),
             skills=raw.get("skills"),
             tree=raw.get("tree"),
+            config=raw.get("config"),
         )
         return {
             "slot": raw.get("slot", slot),
@@ -678,8 +680,15 @@ class BuildService:
         *,
         apply_dewater: bool = False,
         keep: Sequence[str] | None = None,
+        skill_group: int | None = None,
     ) -> DewateredAudit:
-        return _audit_build(self, slot=slot, apply_dewater=apply_dewater, keep=keep)
+        return _audit_build(
+            self,
+            slot=slot,
+            apply_dewater=apply_dewater,
+            keep=keep,
+            skill_group=skill_group,
+        )
 
     def audit_hc_rip_risks(
         self,

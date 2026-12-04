@@ -492,6 +492,95 @@ def test_find_craft_sweetspot_gemini_bow_exemption_and_unlock_validation(
         )
 
 
+def test_bellman_mdp_bow_cases_unified_craft_next_and_essence_warning(
+    engine: ModPoolEngine,
+    planner: CraftingPlanner,
+) -> None:
+    import time
+
+    # 1. Gemini Bow Cold + T3 Crit: exact Bellman rolls T1 Cold first then finishes via
+    # Greater Essence of Seeking at p=1.0 (~20.88 Ex, p50 ~15.6 Ex, NOT 41,058+ Ex!) in <50ms.
+    engine.get_mod_tiers("Bows")
+    t0 = time.perf_counter()
+    bow_plan = planner.plan_craft(
+        base="Gemini Bow",
+        ilvl=82,
+        target_mods=["ColdDamage", "t3 CriticalStrikeChanceIncrease"],
+        n_sims=1000,
+        seed=42,
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert bow_plan.expected_cost_exalted < 30.0
+    assert bow_plan.p50_cost_exalted < 25.0
+    assert elapsed_ms < 50.0, f"plan_craft took {elapsed_ms:.1f} ms (budget < 50 ms)"
+    assert any(
+        s.recommended_action == "Greater Essence of Seeking" and s.transition_probability == 1.0
+        for s in bow_plan.policy_steps
+    )
+
+    bow_magic_cold = """Item Class: Bows
+Rarity: Magic
+Frostbite Gemini Bow
+--------
+Item Level: 82
+--------
+Adds 75 to 115 Cold Damage
+"""
+
+    # 2. 1-mod Magic T1 Cold Gemini Bow -> t3 CriticalStrikeChanceIncrease:
+    # craft_next ranks Greater Essence of Seeking #1 ahead of Orb of Augmentation,
+    # explicitly pricing Augmentation's miss/block cost, and agrees 100% with plan_craft!
+    rep_t3 = recommend_craft_next(
+        engine,
+        planner,
+        item_text=bow_magic_cold,
+        target_mods=["t3 CriticalStrikeChanceIncrease"],
+        offline_prices=True,
+    )
+    assert rep_t3.stop_loss_verdict == "continue"
+    assert rep_t3.recommended_option is not None
+    assert rep_t3.recommended_option.lever_name == "Greater Essence of Seeking"
+    assert rep_t3.recommended_option.hit_probability == pytest.approx(1.0)
+    assert rep_t3.recommended_option.miss_cost_ex == pytest.approx(0.0)
+    assert rep_t3.recommended_option.expected_total_cost_ex == pytest.approx(3.5, abs=0.01)
+
+    aug_t3 = next(o for o in rep_t3.options if o.lever_name == "Orb of Augmentation")
+    assert aug_t3.miss_cost_ex is not None and aug_t3.miss_cost_ex > 0.0
+    assert aug_t3.expected_total_cost_ex is not None
+    assert rep_t3.recommended_option.expected_total_cost_ex < aug_t3.expected_total_cost_ex
+
+    # 3. 1-mod Magic T1 Cold Gemini Bow -> unqualified CriticalStrikeChanceIncrease (defaults <=T1):
+    # craft_next ranks Perfect/Greater Orb of Augmentation ahead of basic Orb of Augmentation
+    # once reacquisition/miss cost is priced, AND emits the T3 Greater Essence of Seeking warning!
+    rep_t1 = recommend_craft_next(
+        engine,
+        planner,
+        item_text=bow_magic_cold,
+        target_mods=["CriticalStrikeChanceIncrease"],
+        offline_prices=True,
+    )
+    assert rep_t1.stop_loss_verdict == "continue"
+    assert rep_t1.recommended_option is not None
+    assert rep_t1.recommended_option.lever_name in (
+        "Perfect Orb of Augmentation",
+        "Greater Orb of Augmentation",
+    )
+    opt_names = [o.lever_name for o in rep_t1.options]
+    assert opt_names.index("Perfect Orb of Augmentation") < opt_names.index("Orb of Augmentation")
+    assert opt_names.index("Greater Orb of Augmentation") < opt_names.index("Orb of Augmentation")
+    assert any("Greater Essence of Seeking" in w and "T3" in w for w in rep_t1.warnings)
+
+    # plan_craft also surfaces the T3 Greater Essence of Seeking warning on unqualified Bow Crit
+    bow_t1_plan = planner.plan_craft(
+        base="Gemini Bow",
+        ilvl=82,
+        target_mods=["ColdDamage", "CriticalStrikeChanceIncrease"],
+        n_sims=500,
+        seed=42,
+    )
+    assert any("Greater Essence of Seeking" in w and "T3" in w for w in bow_t1_plan.warnings)
+
+
 def test_next_step_cold_import_and_spdx_header() -> None:
     proc = subprocess.run(
         [sys.executable, "-c", "import poe2brain.crafting.next_step"],

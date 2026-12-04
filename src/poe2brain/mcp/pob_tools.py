@@ -19,7 +19,7 @@ def poe2_pob_load(
     source: str,
     slot: str = "main",
     level: int | None = None,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
     skill_group: int | None = None,
     open_browser: bool = False,
 ) -> dict[str, Any]:
@@ -40,7 +40,7 @@ def poe2_pob_load(
 
 
 @common._mcp_tool
-def poe2_pob_stats(slot: str = "main", lang: BuildLanguage = "en") -> dict[str, Any]:
+def poe2_pob_stats(slot: str = "main", lang: BuildLanguage | None = None) -> dict[str, Any]:
     """Extract FullDPS, TotalEHP, Life/ES/Mana, Spirit, resists, Block, Deflection, and Armour."""
 
     def _run() -> dict[str, Any]:
@@ -58,19 +58,24 @@ def poe2_pob_audit(
     source: str | None = None,
     slot: str = "main",
     apply_dewater: bool = False,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
     open_browser: bool = False,
+    skill_group: int | None = None,
 ) -> dict[str, Any]:
     """Dewatering audit: strip PoB-warrior config inflation vs sustainable Pinnacle stats."""
 
     def _run() -> dict[str, Any]:
         svc = common.get_build_service()
         if source:
-            svc.load_build(source, slot=slot)
+            svc.load_build(source, slot=slot, skill_group=skill_group)
             common.save_pob_slot_snapshot(svc, slot)
         else:
             common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
-        audit = svc.audit_build(slot=slot, apply_dewater=apply_dewater)
+        audit = svc.audit_build(
+            slot=slot,
+            apply_dewater=apply_dewater,
+            skill_group=skill_group,
+        )
         if apply_dewater:
             common.save_pob_slot_snapshot(svc, slot)
         return audit.model_dump(mode="json")
@@ -143,7 +148,7 @@ def poe2_pob_suggest_nodes(
     max_exalted: float | None = None,
     securable_only: bool = True,
     league: str = DEFAULT_LEAGUE,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Rank reachable notables, anoints, Megalomaniac combos, or search/path the passive tree."""
 
@@ -287,7 +292,7 @@ def poe2_pob_compare(
     slot_a: str = "early",
     slot_b: str = "main",
     dewater: bool = False,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Compare two loaded PoB2 slots across DPS/EHP, gear, skills, passives, and Gold respec."""
     return common._safe_tool_call(
@@ -306,7 +311,7 @@ def poe2_pob_hc_audit(
     slot: str = "main",
     top_nodes: int = 5,
     apply_dewater: bool = False,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Audit Hardcore Pinnacle Boss one-shot Max Hits, Bleed/Poison ES bypass, & Gold respecs."""
     return common._safe_tool_call(
@@ -454,7 +459,7 @@ def poe2_pob_calc_breakdown(
     slot: str = "main",
     skill_group: int | None = None,
     max_mods: int = 40,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Explain exact PoB2 calculation formulas & modifier provenance (BASE/INC/MORE/FLAG)."""
     return common._safe_tool_call(
@@ -480,7 +485,7 @@ def poe2_pob_supports(
     include_lineage: bool = True,
     exclude_lineage_conflicts: bool = False,
     top_n: int = 15,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Rank compatible PoE2 0.5.5 Support Gems (Tier I-III + Lineage) with Mana/Spirit checks."""
     return common._safe_tool_call(
@@ -657,7 +662,7 @@ def poe2_pob_import_local(
     builds_dir: str | None = None,
     slot: str = "main",
     list_only: bool = False,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Discover or load saved local Path of Building (PoE2) .xml builds without OAuth."""
     return common._safe_tool_call(
@@ -677,7 +682,7 @@ def poe2_pob_import_character(
     realm: str = "poe2",
     slot: str = "main",
     list_only: bool = False,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
     oauth_action: Literal["status", "start", "complete"] | None = None,
     oauth_callback: str | None = None,
     open_browser: bool = False,
@@ -752,7 +757,7 @@ def poe2_pob_fix_gaps(
     attr_buffer: int = 0,
     max_passive_points: int = 3,
     verify_in_pob: bool = True,
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Solve resistance & attribute gaps via quest rewards, runes, catalysts, and nearby nodes."""
     return common._safe_tool_call(
@@ -804,7 +809,7 @@ def poe2_pob_spirit(
     exclude_skills: list[str] | str | None = None,
     candidate_skills: list[str] | str | None = None,
     objective: Literal["balanced", "dps", "ehp"] = "balanced",
-    lang: BuildLanguage = "en",
+    lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Audit Weapon Set 1/2 Spirit pools and solve exact 0/1 knapsack Spirit reservations."""
     return common._safe_tool_call(

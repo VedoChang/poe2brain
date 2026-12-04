@@ -38,6 +38,7 @@ class BudgetOffer(BudgetPick):
 class BudgetPlan(Poe2Model):
     budget_exalted: float
     spent_exalted: float
+    total_gold_fee: int = 0
     picks: list[BudgetPick]
     effective_dps: float
     total_ehp: float
@@ -71,6 +72,7 @@ class BudgetPlanReport(Poe2Model):
     )
     baseline: BuildStats
     plans: list[BudgetPlan]
+    warnings: list[str] = Field(default_factory=list)
 
 
 def _assignments(
@@ -170,7 +172,17 @@ def plan_budget_upgrades(
     secondary = "total_ehp" if objective == "dps" else "effective_dps"
     active_slot = svc.list_slots()["activeSlot"]
     with svc._scratch_slot(slot, prefix="budget", restore_slot=active_slot) as scratch:
-        baseline = svc.get_stats(slot=scratch)
+        baseline_summary = svc.bridge.call(
+            "get_build_summary", {"slot": scratch, "includeItemRaw": False}
+        )
+        baseline_config = baseline_summary.get("config")
+        baseline = _to_build_stats(
+            baseline_summary.get("stats") or {},
+            character=baseline_summary.get("character"),
+            skills=baseline_summary.get("skills"),
+            tree=baseline_summary.get("tree"),
+            config=baseline_config,
+        )
         feasible: list[tuple[Fraction, list[BudgetPick], BuildStats]] = [
             (Fraction(0), [], baseline)
         ]
@@ -202,6 +214,7 @@ def plan_budget_upgrades(
                 character=result["character"],
                 skills=result["skills"],
                 tree=result["tree"],
+                config=baseline_config,
             )
             if reason := _rejection(baseline, after):
                 rejected[reason] += 1
@@ -272,6 +285,7 @@ def plan_budget_upgrades(
             BudgetPlan(
                 budget_exalted=float(ceiling),
                 spent_exalted=float(spent),
+                total_gold_fee=sum(pick.gold_fee or 0 for pick in picks),
                 picks=picks,
                 effective_dps=after.effective_dps,
                 total_ehp=after.total_ehp,
@@ -280,6 +294,14 @@ def plan_budget_upgrades(
                 after_stats=after,
                 feasible_combinations=len(affordable),
             )
+        )
+    report_warnings: list[str] = []
+    if baseline.unresolved_equipment_slots:
+        report_warnings.append(
+            f"Partial build warning: unresolved equipment slots "
+            f"({', '.join(baseline.unresolved_equipment_slots)}) are empty in PoB2 — "
+            "budget upgrade DPS/EHP and resistance constraints may be inaccurate until "
+            "all equipped slots have valid item text."
         )
     return BudgetPlanReport(
         slot=slot,
@@ -290,4 +312,5 @@ def plan_budget_upgrades(
         combinations_evaluated=evaluated_count,
         rejection_counts=dict(rejected),
         plans=plans,
+        warnings=report_warnings,
     )
