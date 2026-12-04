@@ -76,7 +76,7 @@
 > uv run python benchmarks/run_benchmark.py score benchmarks/results/codex_0_5_5.json
 > ```
 >
-> **多模型智能体实战执行基准（`PoE-Bench`）：** 除单轮问答外，我们还开源了独立的 Terminal-Bench 风格多步执行评测 **[`lifan-builds/poe-bench`](https://github.com/lifan-builds/poe-bench)**（[在线排行榜](https://poe2brain.clifan.com/bench/)），包含 **22 个 100% 离线确定性任务**（横跨 **Gemini 4、Claude 5.5、GPT-6** 三大家族、累计 `497` 次实测）。未接入 `poe2brain` 时三大家族旗舰均 **`0/30（0.0%）`**，接入后全部可达成 **`100%`**（实测工具增益 **`+83–100 pp`**）。
+> **多模型智能体实战执行基准（`PoE-Bench`）：** 除单轮问答外，我们还开源了独立的 Terminal-Bench 风格多步执行评测 **[`lifan-builds/poe-bench`](https://github.com/lifan-builds/poe-bench)**（[在线排行榜](https://poe2brain.clifan.com/bench/)），包含 **22 个 100% 离线确定性任务**（横跨 **Gemini 4、Claude 5.5、GPT-6** 三大家族、累计 `506` 次实测）。未接入 `poe2brain` 时三大家族旗舰均 **`0/30（0.0%）`**，接入后全部可达成 **`100%`**（实测工具增益 **`+83–100 pp`**）。
 
 ---
 
