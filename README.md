@@ -79,6 +79,8 @@ To measure accuracy objectively, we built **[`PoE2Bench-0.5.5`](benchmarks/READM
 > ```bash
 > uv run python benchmarks/run_benchmark.py score benchmarks/results/codex_0_5_5.json
 > ```
+>
+> **Multi-Model Agentic Execution Benchmark (`PoE-Bench`):** Beyond single-turn Q&A, we also publish **[`lifan-builds/poe-bench`](https://github.com/lifan-builds/poe-bench)** ([live leaderboard](https://poe2brain.clifan.com/bench/)) — a standalone, Terminal-Bench-style **22-task offline execution benchmark** (`497` verified trials across **Gemini 4, Claude 5.5, and GPT-6**) with zero CLI spoilers and deterministic engine grading. Without `poe2brain`, all three frontier families score **`0/30 (0.0% Pass@1)`**; with `poe2brain`, top models across every family reach **`100%`** (`+83–100 pp` verified tool lift).
 
 ---
 
