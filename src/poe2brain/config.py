@@ -333,9 +333,14 @@ def _gamedata_db_sort_key(path: Path) -> tuple[int, tuple[int, ...], str]:
     return (1, tuple(int(part) for part in match.group(1).split(".")), path.name)
 
 
+def get_target_gamedata_db_path(patch: str | None = None) -> Path:
+    """Return the exact SQLite DB path for writing `patch` (no fallback to older patch DBs)."""
+    target_patch = (patch or os.environ.get("POE2BRAIN_PATCH", "")).strip() or POE2_PATCH
+    return BUNDLED_DATA_DIR / f"poe2_{target_patch}.sqlite"
+
+
 def get_gamedata_db_path() -> Path:
-    patch = os.environ.get("POE2BRAIN_PATCH", "").strip() or POE2_PATCH
-    exact = BUNDLED_DATA_DIR / f"poe2_{patch}.sqlite"
+    exact = get_target_gamedata_db_path()
     if exact.is_file():
         return exact
     candidates = sorted(

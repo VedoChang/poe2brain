@@ -26,8 +26,8 @@ from poe2brain.config import (
     BUNDLED_DATA_DIR,
     POE2_PATCH,
     get_cache_dir,
-    get_gamedata_db_path,
     get_pob2_paths,
+    get_target_gamedata_db_path,
 )
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
@@ -246,8 +246,9 @@ def build_database(
     rf_rows.extend(build_remnant_recipe_rows(ee2_data_dir / "remnants.json"))
     cur.executemany("INSERT OR REPLACE INTO runeforge_recipes VALUES (?, ?, ?, ?)", rf_rows)
 
+    zh_seed = _resolve_zh_localization_seed(bundled_dir)
     zh_name_rows, entity_alias_rows, zh_by_en_lower, zh_mod_rows = load_zh_localization_rows(
-        bundled_dir / f"zh_localization_{POE2_PATCH}.json.gz"
+        zh_seed
     )
     cur.executemany("INSERT OR REPLACE INTO zh_build_names VALUES (?, ?, ?)", zh_name_rows)
     cur.executemany("INSERT OR REPLACE INTO entity_names VALUES (?, ?, ?, ?)", entity_alias_rows)
@@ -351,16 +352,65 @@ def build_database(
     return counts
 
 
+_ZH_SEED_VERSION_RE = re.compile(r"^zh_localization_(\d+(?:\.\d+)*)\.json\.gz$")
+
+
+def _zh_seed_sort_key(path: Path) -> tuple[int, tuple[int, ...], str]:
+    match = _ZH_SEED_VERSION_RE.match(path.name)
+    if match is None:
+        return (0, (), path.name)
+    return (1, tuple(int(part) for part in match.group(1).split(".")), path.name)
+
+
+def _resolve_zh_localization_seed(bundled_dir: Path, patch: str = POE2_PATCH) -> Path:
+    exact = bundled_dir / f"zh_localization_{patch}.json.gz"
+    if exact.is_file():
+        return exact
+    unversioned = bundled_dir / "zh_localization.json.gz"
+    if unversioned.is_file():
+        return unversioned
+    candidates = sorted(
+        (p for p in bundled_dir.glob("zh_localization_*.json.gz") if p.is_file()),
+        key=_zh_seed_sort_key,
+        reverse=True,
+    )
+    if candidates:
+        print(
+            f"[sync_gamedata] WARNING: {exact.name} not found; falling back to "
+            f"{candidates[0].name}. Run scripts/sync_build_names_zh.py for patch {patch}.",
+            file=sys.stderr,
+        )
+        return candidates[0]
+    return exact
+
+
+def _prune_stale_gamedata_dbs(out_path: Path) -> list[Path]:
+    """Remove older sibling `poe2_*.sqlite` DBs when writing a new patch DB into data/."""
+    removed: list[Path] = []
+    if not re.match(r"^poe2_\d+(?:\.\d+)*\.sqlite$", out_path.name):
+        return removed
+    for sib in sorted(out_path.parent.glob("poe2_*.sqlite")):
+        if sib.resolve() == out_path.resolve() or not sib.is_file():
+            continue
+        if re.match(r"^poe2_\d+(?:\.\d+)*\.sqlite$", sib.name):
+            sib.unlink()
+            removed.append(sib)
+    return removed
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build PoE2 0.5.5 SQLite + FTS5 database")
+    parser = argparse.ArgumentParser(description=f"Build PoE2 {POE2_PATCH} SQLite + FTS5 database")
     parser.add_argument("--bundled-dir", type=Path, default=BUNDLED_DATA_DIR)
     parser.add_argument("--cache-dir", type=Path, default=get_cache_dir() / "gamedata_upstream")
     parser.add_argument("--pob-data-dir", type=Path, default=get_pob2_paths().src_dir / "Data")
-    parser.add_argument("--out", type=Path, default=get_gamedata_db_path())
+    parser.add_argument("--out", type=Path, default=get_target_gamedata_db_path())
     args = parser.parse_args()
 
     repoe_dir, ee2_data_dir = ensure_upstream_cache(args.cache_dir)
     counts = build_database(repoe_dir, ee2_data_dir, args.pob_data_dir, args.bundled_dir, args.out)
+    pruned = _prune_stale_gamedata_dbs(args.out)
+    if pruned:
+        print(f"Pruned stale gamedata DBs: {', '.join(p.name for p in pruned)}")
     print(f"Built {args.out} ({args.out.stat().st_size:,} bytes)")
     for k, v in counts.items():
         print(f"  {k:26s}: {v}")

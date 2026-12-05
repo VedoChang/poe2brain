@@ -84,13 +84,21 @@ jobs:
               --generate-notes
           fi
 
-          NOTES="$(gh release view "${RELEASE_TAG}" --json body --jq '.body // ""')"
-          uv run python scripts/publish_gitcode_release.py \
-            --tag "${RELEASE_TAG}" \
-            --title "poe2brain ${RELEASE_TAG}" \
-            --notes "${NOTES}" \
-            --skip-if-no-token \
-            dist/* release-assets/*
+          if [ -n "${GITCODE_TOKEN}" ]; then
+            git fetch --unshallow origin 2>/dev/null || true
+            git remote remove gitcode 2>/dev/null || true
+            git remote add gitcode "https://oauth2:${GITCODE_TOKEN}@gitcode.com/lifan-builds/poe2brain.git"
+            git push gitcode "HEAD:refs/heads/main" --force-with-lease || git push gitcode "HEAD:refs/heads/main" || true
+            git push gitcode "refs/tags/${RELEASE_TAG}" --force
+            NOTES="$(gh release view "${RELEASE_TAG}" --json body --jq '.body // ""')"
+            uv run python scripts/publish_gitcode_release.py \
+              --tag "${RELEASE_TAG}" \
+              --title "poe2brain ${RELEASE_TAG}" \
+              --notes "${NOTES}" \
+              dist/* release-assets/*
+          else
+            echo "GITCODE_TOKEN unset; skipping GitCode release mirror."
+          fi
 
       - name: Dispatch release sync to poe2brain-web (when WEB_SYNC_PAT is configured)
         env:

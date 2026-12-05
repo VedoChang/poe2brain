@@ -10,7 +10,7 @@ param(
     [string]$InstallDir = "C:\dev\poe2brain",
     [string]$CnGitRepoUrl = "https://gitcode.com/lifan-builds/poe2brain.git",
     [string]$GitRepoUrl = "https://github.com/lifan-builds/poe2brain.git",
-    [string]$GitHubMirror = "https://ghfast.top/",
+    [string]$GitHubMirror = "https://gh-proxy.com/",
     [string]$PyPiMirror = "https://mirrors.aliyun.com/pypi/simple/",
     [string]$PythonMirror = "https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone/",
     [switch]$NoWriteUvToml
@@ -38,7 +38,9 @@ Write-Host "============================================================" -Foreg
 Write-Step "1/5 配置国内镜像源（阿里云 PyPI + 南京大学 Python 运行时）"
 $env:UV_INDEX_URL = $PyPiMirror
 $env:UV_PYTHON_INSTALL_MIRROR = $PythonMirror
-$env:POE2BRAIN_GITHUB_MIRROR = $GitHubMirror
+if ($PSBoundParameters.ContainsKey('GitHubMirror')) {
+    $env:POE2BRAIN_GITHUB_MIRROR = $GitHubMirror
+}
 
 if (-not $NoWriteUvToml) {
     $uvConfigDir = Join-Path $env:APPDATA "uv"
@@ -90,8 +92,9 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
         $uvCandidates = @(
             "$($GitHubMirror.TrimEnd('/'))/$uvRawUrl",
             "https://gh-proxy.com/$uvRawUrl",
+            "https://ghfast.top/$uvRawUrl",
             $uvRawUrl
-        )
+        ) | Select-Object -Unique
         foreach ($u in $uvCandidates) {
             try {
                 Write-Host "正在下载 uv：$u" -ForegroundColor Gray
@@ -200,11 +203,19 @@ if ($existingInstall) {
     }
 
     if (-not $fetched) {
-        Write-Host "未检测到 Git 或 clone 失败，改用镜像下载源码 ZIP..." -ForegroundColor Yellow
+        Write-Host "未检测到 Git 或 clone 失败，改用国内镜像下载源码 ZIP..." -ForegroundColor Yellow
         $zipRaw = "https://github.com/lifan-builds/poe2brain/archive/refs/heads/main.zip"
+        $cnZip = "https://gitcode.com/lifan-builds/poe2brain/-/archive/main/poe2brain-main.zip"
         $zipFile = Join-Path $env:TEMP "poe2brain-main.zip"
         $extractDir = Join-Path $env:TEMP "poe2brain-extract"
-        foreach ($zUrl in @("$($GitHubMirror.TrimEnd('/'))/$zipRaw", "https://gh-proxy.com/$zipRaw", $zipRaw)) {
+        $freshZipCandidates = @(
+            $cnZip,
+            "$($GitHubMirror.TrimEnd('/'))/$zipRaw",
+            "https://gh-proxy.com/$zipRaw",
+            "https://ghfast.top/$zipRaw",
+            $zipRaw
+        ) | Select-Object -Unique
+        foreach ($zUrl in $freshZipCandidates) {
             try {
                 Invoke-WebRequest -Uri $zUrl -OutFile $zipFile -UseBasicParsing -TimeoutSec 120
                 if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }

@@ -172,9 +172,34 @@ class FilterGamedataIndex:
     uniques_by_basetype: dict[str, tuple[str, ...]]
 
 
+_FILTER_META_VERSION_RE = re.compile(r"^item_classes_(\d+(?:\.\d+)*)\.json$")
+
+
+def _filter_meta_sort_key(path: Path) -> tuple[int, tuple[int, ...], str]:
+    match = _FILTER_META_VERSION_RE.match(path.name)
+    if match is None:
+        return (0, (), path.name)
+    return (1, tuple(int(part) for part in match.group(1).split(".")), path.name)
+
+
 def _load_filter_metadata_json() -> dict:
-    meta_path = BUNDLED_DATA_DIR / "filter" / f"item_classes_{POE2_PATCH}.json"
-    return json.loads(meta_path.read_text(encoding="utf-8"))
+    filter_dir = BUNDLED_DATA_DIR / "filter"
+    exact = filter_dir / f"item_classes_{POE2_PATCH}.json"
+    if exact.is_file():
+        return json.loads(exact.read_text(encoding="utf-8"))
+    unversioned = filter_dir / "item_classes.json"
+    if unversioned.is_file():
+        return json.loads(unversioned.read_text(encoding="utf-8"))
+    candidates = sorted(
+        (p for p in filter_dir.glob("item_classes_*.json") if p.is_file()),
+        key=_filter_meta_sort_key,
+        reverse=True,
+    )
+    if candidates:
+        return json.loads(candidates[0].read_text(encoding="utf-8"))
+    raise FileNotFoundError(
+        f"Missing filter item-class metadata in {filter_dir} (expected {exact.name})."
+    )
 
 
 @lru_cache(maxsize=2)

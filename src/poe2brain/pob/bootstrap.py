@@ -281,8 +281,9 @@ def _candidate_github_urls(
         urls.append(_prefixed(explicit))
         if gitcode_url:
             urls.append(gitcode_url)
-        for m in CN_GITHUB_MIRRORS:
-            urls.append(_prefixed(m))
+        if cn:
+            for m in CN_GITHUB_MIRRORS:
+                urls.append(_prefixed(m))
         urls.append(raw_url)
     elif cn:
         for m in CN_GITHUB_MIRRORS:

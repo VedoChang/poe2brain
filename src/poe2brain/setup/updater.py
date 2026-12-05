@@ -411,19 +411,61 @@ def _refresh_archive_checkout(
         if not (src_root / "pyproject.toml").is_file() or not (src_root / "src").is_dir():
             raise RuntimeError(f"Downloaded archive from {used_url} is missing pyproject.toml/src")
 
-        for dname in _TRACKED_ARCHIVE_DIRS:
-            src_d = src_root / dname
-            if not src_d.is_dir():
-                continue
-            dst_d = root / dname
-            if dst_d.exists():
-                shutil.rmtree(dst_d)
-            shutil.copytree(src_d, dst_d)
+        swapped: list[tuple[Path, Path | None, Path | None]] = []
+        try:
+            for dname in _TRACKED_ARCHIVE_DIRS:
+                src_d = src_root / dname
+                if not src_d.is_dir():
+                    continue
+                dst_d = root / dname
+                stage_holder = Path(tempfile.mkdtemp(prefix=f".{dname}.stage.", dir=root))
+                staged_d = stage_holder / dname
+                shutil.copytree(src_d, staged_d)
+                backup_holder: Path | None = None
+                backup_d: Path | None = None
+                if dst_d.exists():
+                    backup_holder = Path(tempfile.mkdtemp(prefix=f".{dname}.bak.", dir=root))
+                    backup_d = backup_holder / dname
+                    dst_d.rename(backup_d)
+                staged_d.rename(dst_d)
+                shutil.rmtree(stage_holder, ignore_errors=True)
+                swapped.append((dst_d, backup_d, backup_holder))
 
-        for fname in _TRACKED_ARCHIVE_FILES:
-            src_f = src_root / fname
-            if src_f.is_file():
-                shutil.copy2(src_f, root / fname)
+            for fname in _TRACKED_ARCHIVE_FILES:
+                src_f = src_root / fname
+                if src_f.is_file():
+                    shutil.copy2(src_f, root / fname)
+        except PermissionError as exc:
+            for dst_d, backup_d, backup_holder in reversed(swapped):
+                try:
+                    if dst_d.exists():
+                        shutil.rmtree(dst_d, ignore_errors=True)
+                    if backup_d is not None and backup_d.exists():
+                        backup_d.rename(dst_d)
+                except OSError:
+                    pass
+                if backup_holder is not None:
+                    shutil.rmtree(backup_holder, ignore_errors=True)
+            raise RuntimeError(
+                f"File locked during upgrade ({exc}). Toggle off or restart the poe2brain "
+                "MCP server in Cherry Studio / Cursor / Trae, then re-run `uv run poe2 update`."
+            ) from exc
+        except BaseException:
+            for dst_d, backup_d, backup_holder in reversed(swapped):
+                try:
+                    if dst_d.exists():
+                        shutil.rmtree(dst_d, ignore_errors=True)
+                    if backup_d is not None and backup_d.exists():
+                        backup_d.rename(dst_d)
+                except OSError:
+                    pass
+                if backup_holder is not None:
+                    shutil.rmtree(backup_holder, ignore_errors=True)
+            raise
+        else:
+            for _dst_d, _backup_d, backup_holder in swapped:
+                if backup_holder is not None:
+                    shutil.rmtree(backup_holder, ignore_errors=True)
 
         return used_url
 
@@ -490,6 +532,13 @@ def run_update(
     root = (repo_dir or REPO_ROOT).resolve()
     use_cn = cn or (get_game_realm() == GameRealm.CN)
     steps: list[dict[str, Any]] = []
+
+    try:
+        from poe2brain.pob.daemon import stop_background_daemon
+
+        stop_background_daemon()
+    except Exception:
+        pass
 
     if (root / ".git").exists() and shutil.which("git"):
         ok_pull, out_pull, err_pull, dirty_files = _pull_git_checkout(

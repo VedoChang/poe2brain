@@ -227,6 +227,68 @@ def check_upstreams(
     }
 
 
+def _refresh_bundled_ee2(commit_sha: str, *, repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+    """Re-extract compact `data/ee2/` lookup files for `commit_sha` via `extract_ee2_bundle`."""
+    import tempfile
+
+    from poe2brain.trade.ee2_bundle import extract_ee2_bundle
+
+    out_dir = repo_root / "data" / "ee2"
+    raw_base = f"https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/{commit_sha}"
+    files = (
+        ("LICENSE", "LICENSE"),
+        ("renderer/public/data/en/stats.ndjson", "renderer/public/data/en/stats.ndjson"),
+        ("renderer/public/data/en/items.ndjson", "renderer/public/data/en/items.ndjson"),
+        ("renderer/public/data/remnants.json", "renderer/public/data/remnants.json"),
+        ("renderer/public/data/item-drop.json", "renderer/public/data/item-drop.json"),
+    )
+    with tempfile.TemporaryDirectory(prefix="p2b_ee2_") as td:
+        stage_root = Path(td)
+        with httpx.Client(
+            headers={"User-Agent": USER_AGENT},
+            timeout=60.0,
+            follow_redirects=True,
+        ) as client:
+            for remote_rel, local_rel in files:
+                dst = stage_root / local_rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                resp = client.get(f"{raw_base}/{remote_rel}")
+                if resp.status_code == 404 and remote_rel.endswith("item-drop.json"):
+                    continue
+                resp.raise_for_status()
+                dst.write_bytes(resp.content)
+
+            official_tmp: Path | None = None
+            try:
+                t_resp = client.get(
+                    "https://www.pathofexile.com/api/trade2/data/stats",
+                    timeout=20.0,
+                )
+                if t_resp.status_code == 200 and t_resp.content:
+                    official_tmp = stage_root / "trade2_official_stats_raw.json"
+                    official_tmp.write_bytes(t_resp.content)
+            except Exception:
+                official_tmp = None
+
+        manifest = extract_ee2_bundle(
+            stage_root,
+            out_dir=out_dir,
+            official_trade_stats_path=official_tmp,
+        )
+        manifest["commit"] = commit_sha
+        official_out = out_dir / "trade2_official_stats.json"
+        if official_tmp is None and official_out.is_file():
+            existing_official = json.loads(official_out.read_text(encoding="utf-8"))
+            manifest["official_trade2_stat_count"] = sum(
+                len(v) for v in existing_official.values() if isinstance(v, list)
+            )
+        (out_dir / "ee2_manifest.json").write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        return manifest
+
+
 def apply_upstream_updates(
     report: dict[str, Any],
     *,
@@ -260,18 +322,14 @@ def apply_upstream_updates(
     ee2_latest = str(report["upstreams"]["ee2"]["latest_sha"] or "").strip()
     ee2_manifest_path = repo_root / "data" / "ee2" / "ee2_manifest.json"
     if ee2_latest and report["upstreams"]["ee2"]["changed"] and ee2_manifest_path.is_file():
-        ee2_doc = json.loads(ee2_manifest_path.read_text(encoding="utf-8"))
-        ee2_doc["commit"] = ee2_latest
-        ee2_manifest_path.write_text(
-            json.dumps(ee2_doc, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        _refresh_bundled_ee2(ee2_latest, repo_root=repo_root)
 
     cache_root = get_cache_dir()
     for subdir in ("repoe", "ee2"):
-        target_cache = cache_root / subdir
-        if target_cache.is_dir():
-            shutil.rmtree(target_cache)
+        for base in (cache_root / "gamedata_upstream", cache_root):
+            target_cache = base / subdir
+            if target_cache.is_dir():
+                shutil.rmtree(target_cache)
 
     subprocess.run(
         [sys.executable, "-m", "poe2brain.cli", "bootstrap", "pob2", "--force", "--json"],

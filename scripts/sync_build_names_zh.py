@@ -305,6 +305,7 @@ def sync_all() -> None:
     ee2 = BUNDLED_DATA_DIR / "ee2"
     rev = json.loads((ee2 / "ee2_manifest.json").read_text())["commit"]
     base = f"https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/{rev}/renderer/public/data/cmn-Hant"
+    base_en = f"https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/{rev}/renderer/public/data/en"
     with closing(Poe2HttpClient()) as http:
         catalog = game_labels(http, "cn")
         tw_catalog = game_labels(http, "tw")
@@ -313,7 +314,10 @@ def sync_all() -> None:
         templates = trade_modifier_templates(http)
         ee2_items_raw = http.get_text(f"{base}/items.ndjson")
         chinese = http.get_text(f"{base}/stats.ndjson")
-    english = (ee2 / "ee2_stats.ndjson").read_text()
+        try:
+            english = http.get_text(f"{base_en}/stats.ndjson")
+        except Exception:
+            english = (ee2 / "ee2_stats.ndjson").read_text()
     en_stats, zh_stats = (
         {row["ref"]: row["matchers"] for row in map(json.loads, text.splitlines())}
         for text in (english, chinese)
@@ -352,10 +356,13 @@ def sync_all() -> None:
             skills,
         ),
     ):
-        zh_by_id = {row["value"]: row["string"] for row in zh_stats[ref]}
-        for row in en_stats[ref]:
+        zh_by_id = {row["value"]: row["string"] for row in zh_stats.get(ref, ())}
+        for row in en_stats.get(ref, ()):
+            zh_str = zh_by_id.get(row["value"])
+            if not zh_str:
+                continue
             en = re.fullmatch(en_pattern, row["string"])
-            zh = re.fullmatch(zh_pattern, zh_by_id[row["value"]])
+            zh = re.fullmatch(zh_pattern, zh_str)
             if en and zh:
                 target[en[1]] = converter.convert(zh[1])
     for ref, matchers in zh_stats.items():
@@ -376,10 +383,17 @@ def sync_all() -> None:
             )
     skills.update({en: next(iter(zh)) for en, zh in official_grants.items() if len(zh) == 1})
     passives.update(catalog["passive"])
+    from poe2brain.knowledge.tree import discover_latest_tree_version
+
     src = get_pob2_paths().src_dir
-    tree = json.loads((src / "TreeData" / "0_5" / "tree.json").read_text())
+    tree_ver = discover_latest_tree_version(src / "TreeData")
+    tree = json.loads((src / "TreeData" / tree_ver / "tree.json").read_text())
     classes = tree["classes"]
-    catalog["class"] = {c["name"]: catalog["class"][c["name"]] for c in classes}
+    catalog["class"] = {
+        c["name"]: catalog["class"][c["name"]]
+        for c in classes
+        if c.get("name") in catalog["class"]
+    }
     with closing(Poe2HttpClient()) as http:
         for node in (tree.get("nodes") or {}).values():
             if not isinstance(node, dict) or not node.get("ascendancyName"):
