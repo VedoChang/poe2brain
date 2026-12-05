@@ -247,7 +247,8 @@ return function(ctx)
 
 		local function runListValidSupports()
 			local build = ctx.build
-			local gIdx = tonumber(params and params.groupIndex) or build.mainSocketGroup or 1
+			local rawGroupIdx = params and params.groupIndex ~= nil and tonumber(params.groupIndex) or nil
+			local gIdx = (rawGroupIdx and rawGroupIdx >= 1) and math.floor(rawGroupIdx) or build.mainSocketGroup or 1
 			local group = build.skillsTab.socketGroupList[gIdx]
 			if not group then
 				error("Unknown socket group index " .. tostring(gIdx), 0)
@@ -267,13 +268,17 @@ return function(ctx)
 				}
 			end
 
-			local tierFilter = params and params.tier ~= nil and tonumber(params.tier) or nil
-			local maxTierFilter = params and params.maxTier ~= nil and tonumber(params.maxTier) or nil
+			local rawTier = params and params.tier ~= nil and tonumber(params.tier) or nil
+			local tierFilter = (rawTier and rawTier >= 1) and math.floor(rawTier) or nil
+			local rawMaxTier = params and params.maxTier ~= nil and tonumber(params.maxTier) or nil
+			local maxTierFilter = (rawMaxTier and rawMaxTier >= 1) and math.floor(rawMaxTier) or nil
 			local includeLineage = (params == nil or params.includeLineage ~= false)
 			local excludeLineageConflicts = (params and params.excludeLineageConflicts == true)
 			local rankByDps = (params and params.rankByDps == true)
-			local topN = params and params.topN ~= nil and tonumber(params.topN) or nil
-			local explicitGemSlot = params and params.gemSlot ~= nil and tonumber(params.gemSlot) or nil
+			local rawTopN = params and params.topN ~= nil and tonumber(params.topN) or nil
+			local topN = (rawTopN and rawTopN >= 1) and math.floor(rawTopN) or nil
+			local rawGemSlot = params and params.gemSlot ~= nil and tonumber(params.gemSlot) or nil
+			local explicitGemSlot = (rawGemSlot and rawGemSlot >= 1) and math.floor(rawGemSlot) or nil
 			local replaceGemQuery = (params and type(params.replaceGem) == "string" and params.replaceGem ~= "") and params.replaceGem:lower() or nil
 			local explicitUserReplace = (explicitGemSlot ~= nil) or (replaceGemQuery ~= nil)
 			local bestSwap = (params and params.bestSwap == true)
@@ -889,7 +894,15 @@ return function(ctx)
 					error(rankErr, 0)
 				end
 
+				local isSwapMode = (bestSwap or resolvedReplaceIdx ~= nil)
 				table.sort(supports, function(a, b)
+					if isSwapMode then
+						local aEq = a.alreadySocketed == true
+						local bEq = b.alreadySocketed == true
+						if aEq ~= bEq then
+							return not aEq
+						end
+					end
 					local aBlocked = a.spiritOverflow == true
 					local bBlocked = b.spiritOverflow == true
 					if aBlocked ~= bBlocked then

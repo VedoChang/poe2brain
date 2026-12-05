@@ -1032,6 +1032,21 @@ def test_rank_support_gems_tiers_and_lineage_conflicts(build_service: BuildServi
     assert abs(stats_after.effective_dps - stats_before.effective_dps) < 1e-2
     assert dw_rep.candidates[0].dps_before < stats_before.effective_dps
 
+    # Non-positive 1-based optional integers (e.g. LLM placeholder 0) normalize to defaults
+    zero_norm_rep = build_service.rank_support_gems(
+        slot="supp_test",
+        group_index=0,
+        replace_gem_slot=0,
+        max_tier=0,
+        best_swap=True,
+        dewater=True,
+        top_n=8,
+    )
+    assert zero_norm_rep.total_valid >= 25
+    assert zero_norm_rep.max_tier is None
+    assert len(zero_norm_rep.candidates) == 8
+    assert not zero_norm_rep.candidates[0].already_socketed
+
 
 def test_rank_radius_jewels_controlled_metamorphosis_and_against_darkness(
     build_service: BuildService,

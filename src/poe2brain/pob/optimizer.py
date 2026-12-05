@@ -394,6 +394,15 @@ def rank_support_gems(
     """Rank every compatible PoE2 0.5.5 Support Gem (Tier I-III + Lineage) for `group_index`,
     returning DPS/EHP deltas alongside Mana sustain, Spirit reservation, and Lineage conflicts.
     """
+    norm_group_index = (
+        int(group_index) if group_index is not None and int(group_index) >= 1 else None
+    )
+    norm_replace_slot = (
+        int(replace_gem_slot)
+        if replace_gem_slot is not None and int(replace_gem_slot) >= 1
+        else None
+    )
+    norm_max_tier = int(max_tier) if max_tier is not None and int(max_tier) >= 1 else None
     params: dict[str, Any] = {
         "slot": slot,
         "includeLineage": include_lineage,
@@ -401,16 +410,16 @@ def rank_support_gems(
         "bestSwap": best_swap,
         "dewater": dewater,
         "rankByDps": True,
-        "topN": top_n,
+        "topN": top_n if top_n and top_n >= 1 else 15,
     }
-    if group_index is not None:
-        params["groupIndex"] = int(group_index)
-    if replace_gem_slot is not None:
-        params["gemSlot"] = int(replace_gem_slot)
-    if replace_gem:
-        params["replaceGem"] = str(replace_gem)
-    if max_tier is not None:
-        params["maxTier"] = int(max_tier)
+    if norm_group_index is not None:
+        params["groupIndex"] = norm_group_index
+    if norm_replace_slot is not None:
+        params["gemSlot"] = norm_replace_slot
+    if replace_gem and str(replace_gem).strip():
+        params["replaceGem"] = str(replace_gem).strip()
+    if norm_max_tier is not None:
+        params["maxTier"] = norm_max_tier
 
     timeout_s = max(service.bridge.request_timeout, 120.0)
     res = service.bridge.call("list_valid_supports", params, timeout=timeout_s)
@@ -481,11 +490,11 @@ def rank_support_gems(
     )
     return SupportGemRankingReport(
         slot=slot,
-        group_index=int(res.get("groupIndex") or (group_index or 1)),
+        group_index=int(res.get("groupIndex") or (norm_group_index or 1)),
         replace_gem_slot=(
             int(res["replacedSupportSlot"])
             if isinstance(res.get("replacedSupportSlot"), (int, float))
-            else replace_gem_slot
+            else norm_replace_slot
         ),
         active_skill_label=str(res.get("activeSkillName") or ""),
         current_supports=current_supports,
@@ -495,7 +504,7 @@ def rank_support_gems(
         hypothetical_extra_socket=hypothetical_extra,
         best_swap=best_swap,
         dewatered=dewater,
-        max_tier=max_tier,
+        max_tier=norm_max_tier,
         include_lineage=include_lineage,
         total_valid=int(res.get("totalValid") or res.get("count") or len(cands)),
         candidates=cands,
