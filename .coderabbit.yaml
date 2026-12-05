@@ -1,0 +1,109 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+enable_free_tier: true
+
+tone_instructions: >
+  Be concise, direct, and mathematically rigorous. Focus on real logic bugs,
+  probability/MDP mismatches, PoE2 1.0 readiness, GGG ToS compliance, and
+  unwired shims — skip style bikeshedding already handled by ruff.
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  collapse_walkthrough: true
+  poem: false
+  in_progress_fortune: false
+  review_status: true
+  enable_prompt_for_ai_agents: true
+
+  slop_detection:
+    enabled: true
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+
+  path_filters:
+    - "!data/*.sqlite"
+    - "!data/*.json.gz"
+    - "!uv.lock"
+
+  path_instructions:
+    - path: "src/poe2brain/crafting/**"
+      instructions: |
+        Audit crafting math and MDP transitions rigorously:
+        1. Verify exact parity between concrete pool/kernel evaluation (`pool.py`)
+           and abstract Bellman MDP state transitions (`planner.py`) — especially
+           side-constrained omens (`Sinistral`/`Dextral` + `Whittling`, `Greater
+           Exaltation`, `Catalysing Exaltation`, `Necromancy`) and economic
+           dominance pruning cutoffs.
+        2. Check without-replacement / family-exclusion probability edge cases and
+           confirm any new `CraftingMod` or `CraftingState` field is populated by
+           `parse_state_from_item()` (no dead/programmatic-only fields).
+
+    - path: "src/poe2brain/trade/**"
+      instructions: |
+        Audit trade, pricing, and GGG ToS invariants:
+        1. Verify non-Exalted league base-currency scaling (`base_to_exalted`) is
+           applied consistently across snapshots, uniques, currency categories,
+           and item history endpoints.
+        2. Verify progressive Trade2 query relaxation (`price_plan.py`) never
+           re-injects dropped mods into pseudo filters, and triage rules handle
+           2-line hybrid mods properly.
+        3. Enforce strict structured gaps (`None` = unavailable quote, never `0.0`).
+        4. Strictly reject any `POESESSID` usage, raw `httpx.Client` bypassing
+           `Poe2HttpClient`, or `curl_cffi` targeting official GGG hosts.
+
+    - path: "scripts/gamedata/**"
+      instructions: |
+        Enforce evergreen PoE2 1.0 readiness:
+        1. Flag any unconditional hardcoded patch-specific allowlists or
+           blocklists (gems, uniques, levers) that would silently misclassify
+           items on a PoE2 1.0 rebuild — require deriving from upstream PoB2 /
+           RePoE2 metadata or explicitly keying overrides by `POE2_PATCH`.
+        2. Ensure SQLite rebuilds remain reproducible via `scripts/sync_gamedata.py`
+           with zero schema drift.
+
+    - path: "src/poe2brain/**"
+      instructions: |
+        Enforce repository principles:
+        1. Reject defensive `getattr` shims for nonexistent model fields,
+           half-wired parameters, speculative internal guards, or dead wrappers.
+        2. Keep `poe2brain` strictly out-of-game and read-only (no memory reads,
+           OCR, live input automation, or `POESESSID`).
+        3. Flag any third-party GPL/AGPL code copied without attribution or any
+           reference to private `promotion/` or runtime cache paths.
+
+    - path: "tests/**"
+      instructions: |
+        Verify tests isolate mutable caches (`tmp_path` / `POE2BRAIN_CACHE_DIR`),
+        never touch the user's real PoE2 filter folder, mock external network
+        calls unless marked `live`, and avoid monkey-patching nonexistent model
+        attributes via `__dict__`.
+
+  tools:
+    ruff:
+      enabled: true
+    gitleaks:
+      enabled: true
+    actionlint:
+      enabled: true
+    luacheck:
+      enabled: true
+
+knowledge_base:
+  opt_out: false
+  web_search:
+    enabled: true
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+  learnings:
+    scope: "local"
+
+chat:
+  auto_reply: true
