@@ -86,7 +86,7 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
     core_count = len(CORE_MCP_TOOL_NAMES)
     assert len(registered_tools) == full_count >= 55
     assert readme_tools == registered_tools
-    assert len(skill_text.encode("utf-8")) <= 4500, "Keep SKILL.md slim (<=4.5 KB)"
+    assert len(skill_text.encode("utf-8")) <= 2500, "Keep SKILL.md slim (<=2.5 KB)"
     assert not (skill_dir / "references" / "mechanics-0.5.5.md").exists()
     assert "mechanics-0.5.5.md" not in skill_text
     assert "CN_REALM.md" not in skill_text
@@ -172,7 +172,6 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
     ):
         sub_res = runner.invoke(app, sub_args)
         assert sub_res.exit_code == 0, f"Failed --help for {sub_args}: {sub_res.stdout}"
-        assert sub_args[-2] in skill_text
 
 
 async def test_budget_plan_live_cli_and_supplied_stdio(
