@@ -32,7 +32,16 @@ def test_mcp_configs_and_plugin_version_stay_in_sync() -> None:
 
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     plugin = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
+    claude_plugin = json.loads(
+        (REPO_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
+    )
+    claude_market = json.loads(
+        (REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
+    )
     assert plugin["version"] == pyproject["project"]["version"]
+    assert claude_plugin["version"] == pyproject["project"]["version"]
+    assert claude_market["metadata"]["version"] == pyproject["project"]["version"]
+    assert claude_market["plugins"][0]["version"] == pyproject["project"]["version"]
     assert all(
         a.get("name") == "lifan-builds" for a in pyproject["project"].get("authors", [])
     )

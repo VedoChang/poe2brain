@@ -139,11 +139,24 @@ def version_cmd(json_output: JsonOpt = False) -> None:
         console.print(f"  Cache dir    : {status.cache_dir}")
         upd = status.update
         if upd is not None:
+            auto_updated_to = getattr(upd, "auto_updated_to", None)
             if upd.patch_outdated:
                 live = upd.live_poe2_patch or upd.latest_poe2_patch
+                if auto_updated_to:
+                    console.print(
+                        f"  [bold yellow]! Update     : PoE2 {live} is live — "
+                        f"auto-updated to v{auto_updated_to} in background "
+                        f"({upd.mcp_reload_hint})[/bold yellow]"
+                    )
+                else:
+                    console.print(
+                        f"  [bold yellow]! Update     : PoE2 {live} is live — "
+                        f"run `{upd.upgrade_command}`[/bold yellow]"
+                    )
+            elif auto_updated_to:
                 console.print(
-                    f"  [bold yellow]! Update     : PoE2 {live} is live — "
-                    f"run `{upd.upgrade_command}`[/bold yellow]"
+                    f"  [green]Update       : auto-updated to v{auto_updated_to} "
+                    f"in background ({upd.mcp_reload_hint})[/green]"
                 )
             elif upd.update_available and upd.latest_version:
                 console.print(
@@ -420,7 +433,18 @@ def doctor_cmd(
         console.print(f"  PoB2 runtime : {pob_ok}")
         console.print(f"  Cache dir    : {d['cache_dir']} ({d['cache_size_mb']} MB)")
         upd = d.get("update") or {}
-        if upd.get("update_available") and upd.get("latest_version"):
+        auto_state = (
+            "[green]enabled[/green]"
+            if upd.get("auto_update_enabled")
+            else f"[dim]disabled ({upd.get('install_kind', 'unknown')})[/dim]"
+        )
+        console.print(f"  Auto-update  : {auto_state}")
+        if upd.get("auto_updated_to"):
+            console.print(
+                f"  Update       : [green]auto-updated to v{upd['auto_updated_to']} "
+                f"in background[/green] ({upd.get('mcp_reload_hint', '')})"
+            )
+        elif upd.get("update_available") and upd.get("latest_version"):
             console.print(
                 f"  Update       : [yellow]v{upd['latest_version']} available[/yellow] "
                 f"(`{upd['upgrade_command']}`)"

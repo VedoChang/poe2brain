@@ -594,7 +594,7 @@ def format_domain_error(
 
 def collect_runtime_notices() -> list[dict[str, Any]]:
     """Return compact actionable runtime notices (empty when realm is set and patch is fresh)."""
-    from poe2brain.setup_tools import get_update_status
+    from poe2brain.setup_tools import get_update_status, parse_version_tuple
 
     notices: list[dict[str, Any]] = []
     if get_game_realm() is None:
@@ -610,18 +610,37 @@ def collect_runtime_notices() -> list[dict[str, Any]]:
             }
         )
     upd = get_update_status(cached_only=True)
+    auto_updated_to = getattr(upd, "auto_updated_to", None)
+    has_auto_updated = bool(
+        auto_updated_to
+        and parse_version_tuple(auto_updated_to) > parse_version_tuple(__version__)
+    )
     if upd.patch_outdated:
         live = upd.live_poe2_patch or upd.latest_poe2_patch
+        notice: dict[str, Any] = {
+            "code": "patch_outdated",
+            "message": (
+                f"PoE2 {live} is live (local gamedata targets {POE2_PATCH}). "
+                "Warn the player before quoting mechanics or stats."
+            ),
+            "local_patch": POE2_PATCH,
+            "live_patch": live,
+            "upgrade_command": upd.upgrade_command,
+            "mcp_reload_hint": upd.mcp_reload_hint,
+        }
+        if has_auto_updated:
+            notice["auto_updated_to"] = auto_updated_to
+        notices.append(notice)
+    if has_auto_updated:
         notices.append(
             {
-                "code": "patch_outdated",
+                "code": "auto_updated",
                 "message": (
-                    f"PoE2 {live} is live (local gamedata targets {POE2_PATCH}). "
-                    "Warn the player before quoting mechanics or stats."
+                    f"poe2brain auto-updated to v{auto_updated_to} in the background "
+                    f"(running v{__version__}). {upd.mcp_reload_hint}"
                 ),
-                "local_patch": POE2_PATCH,
-                "live_patch": live,
-                "upgrade_command": upd.upgrade_command,
+                "current_version": __version__,
+                "auto_updated_to": auto_updated_to,
                 "mcp_reload_hint": upd.mcp_reload_hint,
             }
         )
@@ -800,6 +819,36 @@ def run_with_service_cleanup(entry_fn: Callable[[], Any]) -> None:
             signal.signal(signal.SIGTERM, prev_sigterm)
 
 
+def _start_mcp_background_updater() -> threading.Thread | None:
+    """Sync version-stamped skills/plugins and check/trigger background auto-update silently."""
+    from poe2brain.setup_tools import (
+        get_update_status,
+        is_update_check_disabled,
+        maybe_sync_installed_setup_on_version_change,
+        maybe_trigger_auto_update,
+    )
+
+    log = logging.getLogger(__name__)
+    try:
+        maybe_sync_installed_setup_on_version_change()
+    except (OSError, ValueError) as exc:
+        log.debug("Version-stamped setup sync skipped: %s", exc)
+
+    if is_update_check_disabled():
+        return None
+
+    def _worker() -> None:
+        try:
+            status = get_update_status()
+            maybe_trigger_auto_update(status)
+        except (OSError, ValueError, RuntimeError) as exc:
+            log.debug("Background auto-update check skipped: %s", exc)
+
+    thread = threading.Thread(target=_worker, daemon=True)
+    thread.start()
+    return thread
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
@@ -824,4 +873,5 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     parsed = parser.parse_args(argv)
+    _start_mcp_background_updater()
     run_with_service_cleanup(get_mcp_server(profile=parsed.profile).run)

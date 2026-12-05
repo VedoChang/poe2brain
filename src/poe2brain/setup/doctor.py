@@ -29,6 +29,7 @@ from poe2brain.setup.mcp_clients import detect_installed_clients, resolve_uv_exe
 from poe2brain.setup.updater import (
     CN_PYPI_INDEX_URL,
     CN_PYTHON_INSTALL_MIRROR,
+    detect_package_manager,
     format_upgrade_command,
     get_update_status,
 )
@@ -192,6 +193,9 @@ def run_doctor(
             "python_install": CN_PYTHON_INSTALL_MIRROR,
             "git_repo": f"{CN_REPO_URL}.git",
         },
+        "package_manager": (
+            detect_package_manager() if update_info.install_kind == "package" else None
+        ),
         "update": update_info.model_dump(mode="json"),
         "network": network,
         "issues": issues,

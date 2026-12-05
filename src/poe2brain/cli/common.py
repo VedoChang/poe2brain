@@ -2,6 +2,7 @@
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
 from __future__ import annotations
 
+import logging
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -57,17 +58,51 @@ def _emit_json(data: Any, *, full: bool = False) -> None:
         typer.echo(hint, err=True)
 
 
+_logger = logging.getLogger(__name__)
+
+
+def _background_check_and_auto_update() -> None:
+    from poe2brain.setup_tools import get_update_status, maybe_trigger_auto_update
+
+    try:
+        status = get_update_status()
+        maybe_trigger_auto_update(status)
+    except (OSError, ValueError, RuntimeError) as exc:
+        _logger.debug("Background auto-update check skipped: %s", exc)
+
+
 def _maybe_print_tty_update_notice() -> None:
     from poe2brain import __version__
     from poe2brain.config import POE2_PATCH
-    from poe2brain.setup_tools import get_update_status, mark_update_notified
+    from poe2brain.setup_tools import (
+        get_update_status,
+        mark_update_notified,
+        parse_version_tuple,
+    )
 
     upd = get_update_status(cached_only=True)
+    auto_updated_to = getattr(upd, "auto_updated_to", None)
+    has_auto_updated = bool(
+        auto_updated_to
+        and parse_version_tuple(auto_updated_to) > parse_version_tuple(__version__)
+    )
     if upd.patch_outdated:
         live = upd.live_poe2_patch or upd.latest_poe2_patch
+        if has_auto_updated:
+            err_console.print(
+                f"[bold yellow]PoE2 {live} is live (local data targets {POE2_PATCH}). "
+                f"poe2brain auto-updated to v{auto_updated_to} in the background.[/bold yellow] "
+                f"{upd.mcp_reload_hint}"
+            )
+        else:
+            err_console.print(
+                f"[bold yellow]PoE2 {live} is live (local data targets {POE2_PATCH}). "
+                f"Upgrade:[/bold yellow] {upd.upgrade_command}"
+            )
+    elif has_auto_updated:
         err_console.print(
-            f"[bold yellow]PoE2 {live} is live (local data targets {POE2_PATCH}). "
-            f"Upgrade:[/bold yellow] {upd.upgrade_command}"
+            f"[dim]poe2brain auto-updated to v{auto_updated_to} in the background "
+            f"(running v{__version__}). {upd.mcp_reload_hint}[/dim]"
         )
     elif upd.should_notify and upd.latest_version:
         err_console.print(
@@ -90,13 +125,22 @@ def _run_cli(
     global _CLI_OPEN_BROWSER
     eff_lang: BuildLanguage = lang if lang is not None else get_preferred_language()
     bg_update_thread: Any = None
-    if not json_output and not suppress_update_notice and sys.stderr.isatty():
+    if not suppress_update_notice:
         import threading
 
-        from poe2brain.setup_tools import get_update_status, is_update_check_disabled
+        from poe2brain.setup_tools import (
+            is_update_check_disabled,
+            maybe_sync_installed_setup_on_version_change,
+        )
 
+        try:
+            maybe_sync_installed_setup_on_version_change()
+        except (OSError, ValueError) as exc:
+            _logger.debug("Version-stamped setup sync skipped: %s", exc)
         if not is_update_check_disabled():
-            bg_update_thread = threading.Thread(target=get_update_status, daemon=True)
+            bg_update_thread = threading.Thread(
+                target=_background_check_and_auto_update, daemon=True
+            )
             bg_update_thread.start()
     try:
         try:

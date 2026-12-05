@@ -202,8 +202,9 @@ uv run poe2 version --json
 
 仓库已自带主流 AI 客户端配置，详细图文步骤见 **[docs/zh/AGENT_SETUP.md](docs/zh/AGENT_SETUP.md)**：
 
-- **Claude Code / Cursor：** 直接在项目目录打开（自动识别 [.mcp.json](.mcp.json)），或全局粘贴下方配置。
+- **Claude Code / Cursor：** 直接在项目目录打开（自动识别 [.mcp.json](.mcp.json)），或通过 Claude Code 原生插件市场清单 [.claude-plugin/marketplace.json](.claude-plugin/marketplace.json) / [.claude-plugin/plugin.json](.claude-plugin/plugin.json) 安装，也可全局粘贴下方配置。
 - **Antigravity：** 内置插件清单 [plugin.json](plugin.json) 与技能说明 [.agents/skills/poe2brain/SKILL.md](.agents/skills/poe2brain/SKILL.md)。
+- **后台自动更新（默认开启，零延迟）：** 通过包管理器（`uvx` / `uv tool` / `pipx` / 可写 `pip`）或压缩包安装的用户，CLI 与 MCP 每 12 小时后台静默检测并在独立子进程中自动拉取新版本（国服 `poe2 init cn` 自动走阿里云镜像，开发者的 `git` 仓库与 Homebrew 安装自动跳过），升级后首次启动自动同步已安装的 Skill/插件文件；如需关闭后台自动更新可设置环境变量 `DISABLE_AUTOUPDATER=1` 或 `POE2BRAIN_NO_AUTO_UPDATE=1`（完全关闭检测设 `POE2BRAIN_NO_UPDATE_CHECK=1`）。后台更新完成后重启或重开客户端 MCP 开关即可生效。
 - **Cherry Studio / Cline / 通用 MCP 客户端：**
 
 ```json

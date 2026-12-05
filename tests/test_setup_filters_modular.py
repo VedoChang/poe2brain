@@ -64,6 +64,9 @@ def test_setup_package_and_facade_symbol_identity() -> None:
         assert getattr(setup_tools, name) is getattr(mcp_clients, name)
 
     expected_from_updater = (
+        "AUTO_UPDATE_LOCK_FILENAME",
+        "AUTO_UPDATE_LOCK_STALE_SECONDS",
+        "AUTO_UPDATE_RETRY_COOLDOWN_SECONDS",
         "CN_GITHUB_MIRRORS",
         "CN_PYPI_FALLBACK_URL",
         "CN_PYPI_INDEX_URL",
@@ -74,11 +77,19 @@ def test_setup_package_and_facade_symbol_identity() -> None:
         "UPDATE_NOTIFY_SNOOZE_SECONDS",
         "clear_update_check_cache",
         "detect_install_kind",
+        "detect_package_manager",
         "format_upgrade_command",
+        "get_auto_update_lock_path",
         "get_update_status",
+        "is_auto_updatable_install_kind",
+        "is_auto_update_disabled",
         "is_update_check_disabled",
         "mark_update_notified",
+        "maybe_sync_installed_setup_on_version_change",
+        "maybe_trigger_auto_update",
         "parse_version_tuple",
+        "resolve_uvx_executable",
+        "run_background_auto_update",
         "run_update",
     )
     for name in expected_from_updater:

@@ -41,6 +41,8 @@ packages = ["src/poe2brain"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "data" = "poe2brain/_data"
+".agents/skills/poe2brain" = "poe2brain/_bundled/skills/poe2brain"
+"plugin.json" = "poe2brain/_bundled/plugin.json"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

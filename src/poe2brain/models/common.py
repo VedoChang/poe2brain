@@ -124,6 +124,9 @@ class UpdateStatus(Poe2Model):
     install_kind: str = "git"
     upgrade_command: str
     mcp_reload_hint: str
+    auto_update_enabled: bool = True
+    auto_updated_to: str | None = None
+    synced_setup_version: str | None = None
 
 
 class EngineStatus(Poe2Model):

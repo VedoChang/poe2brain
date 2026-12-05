@@ -9,11 +9,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,9 @@ CN_GITHUB_MIRRORS: tuple[str, ...] = (
 UPDATE_CHECK_TTL_SECONDS: float = 43200.0
 UPDATE_FAILURE_BACKOFF_SECONDS: float = 1800.0
 UPDATE_NOTIFY_SNOOZE_SECONDS: float = 86400.0
+AUTO_UPDATE_RETRY_COOLDOWN_SECONDS: float = 21600.0
+AUTO_UPDATE_LOCK_STALE_SECONDS: float = 900.0
+AUTO_UPDATE_LOCK_FILENAME: str = "auto-update.lock"
 MCP_RELOAD_HINT: str = (
     "Restart or toggle the poe2brain MCP server in your AI client so the updated version loads."
 )
@@ -61,6 +65,7 @@ _TRACKED_ARCHIVE_DIRS: tuple[str, ...] = (
     "docs",
     "benchmarks",
     ".agents",
+    ".claude-plugin",
     ".devin",
 )
 _TRACKED_ARCHIVE_FILES: tuple[str, ...] = (
@@ -96,6 +101,85 @@ def detect_install_kind(repo_dir: Path | None = None) -> str:
     return "package"
 
 
+def detect_package_manager(
+    executable: str | Path | None = None,
+    *,
+    prefix: str | Path | None = None,
+) -> str:
+    """Classify a package install as `uvx`, `uv_tool`, `pipx`, `homebrew`, or `pip`."""
+    exe_val = executable if executable is not None else sys.executable
+    exe_norm = str(exe_val).replace("\\", "/").lower()
+    prefix_val = prefix if prefix is not None else sys.prefix
+    prefix_norm = str(prefix_val).replace("\\", "/").lower()
+    combined = f"{exe_norm}\n{prefix_norm}"
+
+    if ("/uv/" in combined or "/uv-cache/" in combined) and (
+        "/archive-v" in combined or "/environments-v" in combined
+    ):
+        return "uvx"
+    if "/uv/tools/" in combined:
+        return "uv_tool"
+    if "/pipx/venvs/" in combined:
+        return "pipx"
+    if (
+        "/cellar/" in combined
+        or "/homebrew/" in prefix_norm
+        or "/linuxbrew/" in prefix_norm
+        or "/opt/homebrew/opt/" in prefix_norm
+    ):
+        return "homebrew"
+    return "pip"
+
+
+def _is_writable_prefix(prefix: str | Path | None = None) -> bool:
+    base = Path(prefix) if prefix is not None else Path(sys.prefix)
+    if not base.exists() or not os.access(base, os.W_OK):
+        return False
+    for sub in (base / "lib", base / "Lib" / "site-packages"):
+        if sub.exists():
+            return os.access(sub, os.W_OK)
+    return True
+
+
+def is_auto_updatable_install_kind(
+    repo_dir: Path | None = None,
+    *,
+    executable: str | Path | None = None,
+    prefix: str | Path | None = None,
+) -> bool:
+    """Return True when background auto-update is safe for this installation kind."""
+    kind = detect_install_kind(repo_dir)
+    if kind == "git":
+        return False
+    if kind == "archive":
+        root = (repo_dir or REPO_ROOT).resolve()
+        return root.is_dir() and os.access(root, os.W_OK)
+    if kind == "package":
+        pm = detect_package_manager(executable=executable, prefix=prefix)
+        if pm == "homebrew":
+            return False
+        if pm in {"uvx", "uv_tool", "pipx"}:
+            return True
+        if pm == "pip":
+            return _is_writable_prefix(prefix)
+    return False
+
+
+def resolve_uvx_executable(explicit: str | None = None) -> str:
+    """Resolve an executable path for `uvx`, checking alongside `uv` as a fallback."""
+    if explicit:
+        return explicit
+    found = shutil.which("uvx")
+    if found:
+        return Path(found).resolve().as_posix() if os.name != "nt" else str(Path(found).resolve())
+    uv_exe = resolve_uv_executable()
+    if uv_exe != "uv":
+        sibling = Path(uv_exe).with_name("uvx.exe" if os.name == "nt" else "uvx")
+        if sibling.is_file():
+            return sibling.resolve().as_posix() if os.name != "nt" else str(sibling.resolve())
+    return "uvx"
+
+
 def format_upgrade_command(
     repo_dir: Path | None = None,
     *,
@@ -125,6 +209,14 @@ def is_update_check_disabled(*, allow_in_tests: bool = False) -> bool:
     ):
         return True
     return not allow_in_tests and bool(os.environ.get("PYTEST_CURRENT_TEST"))
+
+
+def is_auto_update_disabled(*, allow_in_tests: bool = False) -> bool:
+    return (
+        is_update_check_disabled(allow_in_tests=allow_in_tests)
+        or _truthy_env("POE2BRAIN_NO_AUTO_UPDATE")
+        or _truthy_env("DISABLE_AUTOUPDATER")
+    )
 
 
 def _candidate_version_urls(realm: GameRealm | None = None) -> list[str]:
@@ -210,6 +302,7 @@ def _build_update_status_from_cache(
     repo_dir: Path | None,
     realm: GameRealm | None,
     now_ts: float,
+    allow_in_tests: bool = False,
 ) -> UpdateStatus:
     kind = detect_install_kind(repo_dir)
     upgrade_cmd = format_upgrade_command(repo_dir, realm=realm, install_kind=kind)
@@ -238,6 +331,18 @@ def _build_update_status_from_cache(
     else:
         should_notify = False
 
+    auto_updated_raw = str(cache_data.get("auto_updated_to") or "").strip() or None
+    auto_updated_to = (
+        auto_updated_raw
+        if auto_updated_raw
+        and parse_version_tuple(auto_updated_raw) > parse_version_tuple(__version__)
+        else None
+    )
+    synced_setup_version = str(cache_data.get("synced_setup_version") or "").strip() or None
+    auto_update_enabled = not is_auto_update_disabled(
+        allow_in_tests=allow_in_tests
+    ) and is_auto_updatable_install_kind(repo_dir)
+
     return UpdateStatus(
         checked_at=checked_at,
         latest_version=latest_ver,
@@ -249,6 +354,9 @@ def _build_update_status_from_cache(
         install_kind=kind,
         upgrade_command=upgrade_cmd,
         mcp_reload_hint=MCP_RELOAD_HINT,
+        auto_update_enabled=auto_update_enabled,
+        auto_updated_to=auto_updated_to,
+        synced_setup_version=synced_setup_version,
     )
 
 
@@ -290,7 +398,11 @@ def get_update_status(
         or in_backoff
     ):
         return _build_update_status_from_cache(
-            cached, repo_dir=repo_dir, realm=realm, now_ts=now_ts
+            cached,
+            repo_dir=repo_dir,
+            realm=realm,
+            now_ts=now_ts,
+            allow_in_tests=allow_in_tests,
         )
 
     fetched: dict[str, str | None] | None = None
@@ -334,11 +446,21 @@ def get_update_status(
         }
         _write_update_cache_file(cache_path, updated_cache)
         return _build_update_status_from_cache(
-            updated_cache, repo_dir=repo_dir, realm=realm, now_ts=now_ts
+            updated_cache,
+            repo_dir=repo_dir,
+            realm=realm,
+            now_ts=now_ts,
+            allow_in_tests=allow_in_tests,
         )
 
     _write_update_cache_file(cache_path, {**cached, "failed_ts": now_ts})
-    return _build_update_status_from_cache(cached, repo_dir=repo_dir, realm=realm, now_ts=now_ts)
+    return _build_update_status_from_cache(
+        cached,
+        repo_dir=repo_dir,
+        realm=realm,
+        now_ts=now_ts,
+        allow_in_tests=allow_in_tests,
+    )
 
 
 def mark_update_notified(
@@ -650,7 +772,7 @@ def run_update(
 
     boot = subprocess.run(
         boot_cmd,
-        env={**env, "POE2BRAIN_NO_UPDATE_CHECK": "1"},
+        env={**env, "POE2BRAIN_NO_UPDATE_CHECK": "1", "POE2BRAIN_NO_AUTO_UPDATE": "1"},
         capture_output=True,
         text=True,
         check=False,
@@ -707,3 +829,462 @@ def run_update(
             }
         ),
     }
+
+
+def get_auto_update_lock_path() -> Path:
+    return get_update_check_cache_path().parent / AUTO_UPDATE_LOCK_FILENAME
+
+
+def _read_lock_timestamp(lock_path: Path) -> float:
+    try:
+        raw = lock_path.read_text(encoding="utf-8").strip()
+        if raw.startswith("{"):
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and parsed.get("ts") is not None:
+                return float(parsed["ts"])
+    except (OSError, ValueError, TypeError):
+        pass
+    try:
+        return lock_path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _is_auto_update_lock_fresh(
+    lock_path: Path, *, now_fn: Callable[[], float] = time.time
+) -> bool:
+    if not lock_path.exists():
+        return False
+    lock_ts = _read_lock_timestamp(lock_path)
+    return lock_ts > 0 and (now_fn() - lock_ts) < AUTO_UPDATE_LOCK_STALE_SECONDS
+
+
+def _acquire_auto_update_lock(
+    lock_path: Path, *, now_fn: Callable[[], float] = time.time
+) -> bool:
+    """Acquire atomic auto-update lockfile with 15-minute stale-lock recovery."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = (json.dumps({"pid": os.getpid(), "ts": now_fn()}) + "\n").encode("utf-8")
+
+    def _try_create() -> bool:
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.write(fd, payload)
+        finally:
+            os.close(fd)
+        return True
+
+    try:
+        return _try_create()
+    except FileExistsError:
+        if _is_auto_update_lock_fresh(lock_path, now_fn=now_fn):
+            return False
+        try:
+            lock_path.unlink(missing_ok=True)
+            return _try_create()
+        except OSError:
+            return False
+    except OSError:
+        return False
+
+
+def _release_auto_update_lock(lock_path: Path) -> None:
+    try:
+        lock_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _background_child_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ if base_env is None else base_env)
+    env["POE2BRAIN_NO_AUTO_UPDATE"] = "1"
+    env["POE2BRAIN_NO_UPDATE_CHECK"] = "1"
+    env["DISABLE_AUTOUPDATER"] = "1"
+    return env
+
+
+def _build_auto_update_command(
+    package_manager: str,
+    *,
+    realm: GameRealm | None = None,
+    executable: str | Path | None = None,
+) -> list[str]:
+    use_cn = (realm if realm is not None else get_game_realm()) == GameRealm.CN
+    if package_manager == "uvx":
+        uvx_exe = resolve_uvx_executable()
+        if use_cn:
+            return [
+                uvx_exe,
+                "--index-url",
+                CN_PYPI_INDEX_URL,
+                "--refresh-package",
+                "poe2brain",
+                "--from",
+                "poe2brain",
+                "poe2",
+                "--version",
+            ]
+        return [
+            uvx_exe,
+            "--refresh-package",
+            "poe2brain",
+            "--from",
+            "poe2brain",
+            "poe2",
+            "--version",
+        ]
+    if package_manager == "uv_tool":
+        uv_exe = resolve_uv_executable()
+        if use_cn:
+            return [uv_exe, "tool", "upgrade", "--index-url", CN_PYPI_INDEX_URL, "poe2brain"]
+        return [uv_exe, "tool", "upgrade", "poe2brain"]
+    if package_manager == "pipx":
+        pipx_exe = shutil.which("pipx") or "pipx"
+        return [pipx_exe, "upgrade", "poe2brain"]
+    py_exe = str(executable if executable is not None else sys.executable)
+    if use_cn:
+        return [
+            py_exe,
+            "-m",
+            "pip",
+            "install",
+            "-U",
+            "--quiet",
+            "-i",
+            CN_PYPI_INDEX_URL,
+            "poe2brain",
+        ]
+    return [py_exe, "-m", "pip", "install", "-U", "--quiet", "poe2brain"]
+
+
+def maybe_trigger_auto_update(
+    status: UpdateStatus | None = None,
+    *,
+    repo_dir: Path | None = None,
+    allow_in_tests: bool = False,
+    executable: str | Path | None = None,
+    prefix: str | Path | None = None,
+    now_fn: Callable[[], float] = time.time,
+) -> bool:
+    """Spawn a detached background updater if a newer release is available and allowed."""
+    if is_auto_update_disabled(allow_in_tests=allow_in_tests):
+        return False
+
+    eff_status = status or get_update_status(
+        repo_dir=repo_dir,
+        cached_only=True,
+        allow_in_tests=allow_in_tests,
+        now_fn=now_fn,
+    )
+    if not eff_status.update_available or not eff_status.latest_version:
+        return False
+    if not is_auto_updatable_install_kind(
+        repo_dir=repo_dir, executable=executable, prefix=prefix
+    ):
+        return False
+
+    cache_path = get_update_check_cache_path()
+    cached = _read_update_cache_file(cache_path)
+    latest_ver = eff_status.latest_version
+
+    already_updated = str(cached.get("auto_updated_to") or "").strip()
+    if already_updated and parse_version_tuple(already_updated) >= parse_version_tuple(latest_ver):
+        return False
+
+    now_ts = now_fn()
+    attempted_ver = str(cached.get("auto_update_attempted_version") or "").strip()
+    attempted_ts = float(cached.get("auto_update_attempted_ts") or 0.0)
+    if (
+        attempted_ver == latest_ver
+        and attempted_ts > 0
+        and (now_ts - attempted_ts) < AUTO_UPDATE_RETRY_COOLDOWN_SECONDS
+    ):
+        return False
+
+    lock_path = get_auto_update_lock_path()
+    if _is_auto_update_lock_fresh(lock_path, now_fn=now_fn):
+        return False
+
+    updated_cache = {
+        **cached,
+        "auto_update_attempted_version": latest_ver,
+        "auto_update_attempted_ts": now_ts,
+    }
+    _write_update_cache_file(cache_path, updated_cache)
+
+    cmd = [sys.executable, "-m", "poe2brain.setup.updater", "--background-apply"]
+    if repo_dir is not None:
+        cmd.extend(["--repo-dir", str(Path(repo_dir).resolve())])
+    cmd.extend(["--target-version", latest_ver])
+
+    popen_kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "env": _background_child_env(),
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+        ) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+    else:
+        popen_kwargs["start_new_session"] = True
+        popen_kwargs["close_fds"] = True
+
+    try:
+        subprocess.Popen(cmd, **popen_kwargs)
+    except OSError:
+        return False
+    return True
+
+
+def run_background_auto_update(
+    *,
+    repo_dir: Path | None = None,
+    target_version: str | None = None,
+    executable: str | Path | None = None,
+    prefix: str | Path | None = None,
+    now_fn: Callable[[], float] = time.time,
+) -> dict[str, Any]:
+    """Execute the detached auto-update under an atomic lockfile and record outcome."""
+    kind = detect_install_kind(repo_dir)
+    if not is_auto_updatable_install_kind(
+        repo_dir=repo_dir, executable=executable, prefix=prefix
+    ):
+        return {
+            "ok": False,
+            "skipped": True,
+            "install_kind": kind,
+            "reason": "install_kind_not_auto_updatable",
+        }
+
+    cache_path = get_update_check_cache_path()
+    lock_path = get_auto_update_lock_path()
+    if not _acquire_auto_update_lock(lock_path, now_fn=now_fn):
+        return {"ok": False, "skipped": True, "install_kind": kind, "reason": "lock_held"}
+
+    try:
+        cached = _read_update_cache_file(cache_path)
+        latest_ver = (target_version or str(cached.get("latest_version") or "")).strip() or None
+        now_ts = now_fn()
+        cached["auto_update_attempted_version"] = latest_ver
+        cached["auto_update_attempted_ts"] = now_ts
+        _write_update_cache_file(cache_path, cached)
+
+        realm = get_game_realm()
+        use_cn = realm == GameRealm.CN
+        child_env = _background_child_env()
+        if use_cn:
+            child_env.setdefault("UV_INDEX_URL", CN_PYPI_INDEX_URL)
+            child_env.setdefault("UV_PYTHON_INSTALL_MIRROR", CN_PYTHON_INSTALL_MIRROR)
+            child_env.setdefault("PIP_INDEX_URL", CN_PYPI_INDEX_URL)
+
+        ok = False
+        err_text = ""
+        cmd_used: list[str] = []
+
+        if kind == "package":
+            pm = detect_package_manager(executable=executable, prefix=prefix)
+            cmd_used = _build_auto_update_command(pm, realm=realm, executable=executable)
+            try:
+                proc = subprocess.run(
+                    cmd_used,
+                    env=child_env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=180,
+                )
+                ok = proc.returncode == 0
+                if not ok:
+                    err_text = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[
+                        -400:
+                    ]
+            except Exception as exc:
+                ok = False
+                err_text = str(exc)[-400:]
+        elif kind == "archive":
+            root = (repo_dir or REPO_ROOT).resolve()
+            try:
+                _refresh_archive_checkout(root, cn=use_cn)
+                uv_exe = resolve_uv_executable()
+                cmd_used = [uv_exe, "--directory", str(root), "sync"]
+                proc = subprocess.run(
+                    cmd_used,
+                    env=child_env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=300,
+                )
+                if proc.returncode != 0 and use_cn:
+                    proc = subprocess.run(
+                        cmd_used,
+                        env={**child_env, "UV_INDEX_URL": CN_PYPI_FALLBACK_URL},
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=300,
+                    )
+                ok = proc.returncode == 0
+                if not ok:
+                    err_text = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[
+                        -400:
+                    ]
+            except Exception as exc:
+                ok = False
+                err_text = str(exc)[-400:]
+
+        latest_cache = _read_update_cache_file(cache_path)
+        latest_cache["auto_update_attempted_version"] = latest_ver
+        latest_cache["auto_update_attempted_ts"] = now_ts
+        if ok:
+            latest_cache["auto_updated_to"] = latest_ver
+            latest_cache["auto_update_error"] = None
+            _write_update_cache_file(cache_path, latest_cache)
+            return {
+                "ok": True,
+                "install_kind": kind,
+                "auto_updated_to": latest_ver,
+                "command": cmd_used,
+            }
+        latest_cache["auto_update_error"] = err_text or "background auto-update failed"
+        _write_update_cache_file(cache_path, latest_cache)
+        return {
+            "ok": False,
+            "install_kind": kind,
+            "error": latest_cache["auto_update_error"],
+            "command": cmd_used,
+        }
+    finally:
+        _release_auto_update_lock(lock_path)
+
+
+def _resolve_bundled_skill_dir(repo_dir: Path | None = None) -> Path | None:
+    candidates: list[Path] = []
+    if repo_dir is not None:
+        candidates.append(repo_dir.resolve() / ".agents" / "skills" / "poe2brain")
+    candidates.append(REPO_ROOT / ".agents" / "skills" / "poe2brain")
+    candidates.append(Path(__file__).resolve().parents[1] / "_bundled" / "skills" / "poe2brain")
+    for cand in candidates:
+        if (cand / "SKILL.md").is_file():
+            return cand
+    return None
+
+
+def _resolve_bundled_plugin_json(repo_dir: Path | None = None) -> Path | None:
+    candidates: list[Path] = []
+    if repo_dir is not None:
+        candidates.append(repo_dir.resolve() / "plugin.json")
+    candidates.append(REPO_ROOT / "plugin.json")
+    candidates.append(Path(__file__).resolve().parents[1] / "_bundled" / "plugin.json")
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _copy_file_if_changed(src: Path, dst: Path) -> bool:
+    src_bytes = src.read_bytes()
+    try:
+        if dst.is_file() and dst.read_bytes() == src_bytes:
+            return False
+    except OSError:
+        pass
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="wb", dir=dst.parent, delete=False) as tmp:
+        tmp.write(src_bytes)
+    Path(tmp.name).replace(dst)
+    return True
+
+
+def maybe_sync_installed_setup_on_version_change(
+    *,
+    repo_dir: Path | None = None,
+    home: Path | None = None,
+    allow_in_tests: bool = False,
+) -> list[str]:
+    """Refresh existing skill/plugin files once per installed version (<1ms steady state)."""
+    if is_auto_update_disabled(allow_in_tests=allow_in_tests):
+        return []
+    if detect_install_kind(repo_dir) == "git":
+        return []
+
+    cache_path = get_update_check_cache_path()
+    cached = _read_update_cache_file(cache_path)
+    if str(cached.get("synced_setup_version") or "").strip() == __version__:
+        return []
+
+    user_home = (home or Path.home()).resolve()
+    src_skill_dir = _resolve_bundled_skill_dir(repo_dir)
+    src_plugin_json = _resolve_bundled_plugin_json(repo_dir)
+    synced: list[str] = []
+
+    if src_skill_dir is not None:
+        src_skill_md = src_skill_dir / "SKILL.md"
+        src_refs_dir = src_skill_dir / "references"
+        for target_skill_dir in (
+            user_home / ".agents" / "skills" / "poe2brain",
+            user_home / ".claude" / "skills" / "poe2brain",
+        ):
+            target_skill_md = target_skill_dir / "SKILL.md"
+            if not target_skill_md.is_file():
+                continue
+            if target_skill_dir.is_symlink() or target_skill_md.is_symlink():
+                continue
+            try:
+                if target_skill_dir.resolve() == src_skill_dir.resolve():
+                    continue
+                if _copy_file_if_changed(src_skill_md, target_skill_md):
+                    synced.append(str(target_skill_md))
+                if src_refs_dir.is_dir():
+                    dst_refs_dir = target_skill_dir / "references"
+                    for ref_file in sorted(src_refs_dir.glob("*.md")):
+                        dst_ref = dst_refs_dir / ref_file.name
+                        if not dst_ref.is_symlink() and _copy_file_if_changed(ref_file, dst_ref):
+                            synced.append(str(dst_ref))
+            except OSError:
+                continue
+
+    if src_plugin_json is not None:
+        plugin_target = user_home / ".gemini" / "config" / "plugins" / "poe2brain" / "plugin.json"
+        if (
+            plugin_target.is_file()
+            and not plugin_target.is_symlink()
+            and not plugin_target.parent.is_symlink()
+        ):
+            try:
+                if plugin_target.resolve() != src_plugin_json.resolve():
+                    if _copy_file_if_changed(src_plugin_json, plugin_target):
+                        synced.append(str(plugin_target))
+            except OSError:
+                pass
+
+    cached["synced_setup_version"] = __version__
+    _write_update_cache_file(cache_path, cached)
+    return synced
+
+
+def _main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="poe2brain.setup.updater")
+    parser.add_argument(
+        "--background-apply",
+        action="store_true",
+        help="Run a locked background auto-update for package/archive installs.",
+    )
+    parser.add_argument("--repo-dir", type=Path, default=None)
+    parser.add_argument("--target-version", type=str, default=None)
+    parsed = parser.parse_args(argv)
+    if parsed.background_apply:
+        res = run_background_auto_update(
+            repo_dir=parsed.repo_dir,
+            target_version=parsed.target_version,
+        )
+        return 0 if res.get("ok") or res.get("skipped") else 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())
