@@ -13,7 +13,6 @@ from typing import Any
 
 from poe2brain.config import get_gamedata_db_path
 from poe2brain.models.common import AffixSide
-from poe2brain.models.crafting import ModTierSpec
 from poe2brain.models.items import ItemRarity, ModDomain, ParsedItem
 
 MARK_OF_ABYSS_MOD_ID = "MarkOfTheAbyssalLord"
@@ -182,24 +181,6 @@ class ModEntry:
     spawn_weights: tuple[tuple[str, int], ...]
     mod_tags: tuple[str, ...]
     stat_text: str
-
-    def to_spec(self) -> ModTierSpec:
-        return ModTierSpec(
-            mod_id=self.mod_id,
-            family_id=self.family_id,
-            base_group_slug=self.base_group_slug,
-            source_pool=self.source_pool,
-            affix_side=self.affix_side,
-            affix_name=self.affix_name or None,
-            internal_rank_asc=max(1, self.internal_rank_asc),
-            display_tier=max(1, self.display_tier),
-            required_level=self.required_level,
-            weight=self.weight,
-            weight_confidence=self.weight_confidence,
-            boss_tag=self.boss_tag,
-            tags=list(self.mod_tags),
-            stat_text=self.stat_text,
-        )
 
 
 @dataclass(frozen=True, slots=True)

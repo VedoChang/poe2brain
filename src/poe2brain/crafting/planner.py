@@ -255,9 +255,6 @@ class MdpSolution:
     # Helper closures / metadata for exact concrete-state abstraction & Q*(s, a) queries
     solver: CraftingMdpSolver
 
-    def value_of(self, state_id: int) -> float:
-        return self.values[state_id]
-
     def action_for_state(self, abs_state: MdpState) -> MdpAction | None:
         sid = self.state_to_id.get(abs_state)
         if sid is None and abs_state[8]:

@@ -716,10 +716,10 @@ class MetaService:
                     f"Unknown PoE2 class {class_name!r}; valid classes: "
                     f"{', '.join(self._classes_by_name)}"
                 )
-            if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
-                raise LookupError(POE1_OR_UNRELEASED_TRAP_CLASSES[norm])
             resolved_cls = self._norm_to_class.get(norm)
             if resolved_cls is None:
+                if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
+                    raise LookupError(POE1_OR_UNRELEASED_TRAP_CLASSES[norm])
                 raise LookupError(
                     f"Unknown PoE2 class {class_name!r}; valid classes: "
                     f"{', '.join(self._classes_by_name)}"
@@ -753,9 +753,6 @@ class MetaService:
                 f"No PoE2 {POE2_PATCH} Ascendancy or Class matching {name_or_class!r}. "
                 f"Valid classes: {', '.join(self._classes_by_name)}."
             )
-        if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
-            raise LookupError(POE1_OR_UNRELEASED_TRAP_CLASSES[norm])
-
         def _finalize(
             matched_kind: Literal["ascendancy", "class"],
             cls_name: str,
@@ -777,7 +774,7 @@ class MetaService:
                 ascendancies=details,
             )
 
-        # 1. Exact or alias match on Ascendancy
+        # 1. Exact or alias match on Ascendancy (live PassiveTree always wins over trap list)
         asc_match = self._norm_to_asc.get(norm)
         if asc_match is not None:
             detail = self._asc_details_by_name[asc_match]
@@ -789,6 +786,9 @@ class MetaService:
             cls_summary = self._classes_by_name[cls_match]
             details = [self._asc_details_by_name[a.name] for a in cls_summary.ascendancies]
             return _finalize("class", cls_match, details)
+
+        if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
+            raise LookupError(POE1_OR_UNRELEASED_TRAP_CLASSES[norm])
 
         # 3. Substring or fuzzy match across Ascendancies and Classes
         for k_norm, target_asc in self._norm_to_asc.items():
@@ -848,13 +848,15 @@ class MetaService:
         """Map ladder `class` string to `(base_class, ascendancy | None)`, rejecting PoE1."""
         self._ensure_tree_loaded()
         norm = _norm_key(raw_class)
-        if not norm or norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
+        if not norm:
             return None
         if norm in self._norm_to_asc:
             asc = self._norm_to_asc[norm]
             return self._asc_to_class[asc], asc
         if norm in self._norm_to_class:
             return self._norm_to_class[norm], None
+        if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
+            return None
         return None
 
     def _try_fetch_ggg_ladder_snapshot(
@@ -1304,20 +1306,6 @@ class MetaService:
                 )
             )
         return rankings
-
-    def rank_ascendancies(
-        self,
-        league: str = DEFAULT_LEAGUE,
-        *,
-        force_refresh: bool = False,
-    ) -> list[AscendancyTierEntry]:
-        report = self.get_ladder_meta(
-            league=league,
-            top_n=200,
-            include_economy_signals=False,
-            force_refresh=force_refresh,
-        )
-        return report.ascendancy_rankings
 
     def _try_load_remote_ladder_bundle(
         self, base_league: str

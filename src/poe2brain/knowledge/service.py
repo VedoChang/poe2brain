@@ -28,9 +28,6 @@ from poe2brain.knowledge.inspectors import (
     UniqueInspection as UniqueInspection,
 )
 from poe2brain.knowledge.inspectors import (
-    infer_slug_from_name as _infer_slug_from_name_fn,
-)
-from poe2brain.knowledge.inspectors import (
     inspect_ascendancy as _inspect_ascendancy_fn,
 )
 from poe2brain.knowledge.inspectors import (
@@ -49,22 +46,10 @@ from poe2brain.knowledge.inspectors import (
     merge_gem_rows as _merge_gem_rows_fn,
 )
 from poe2brain.knowledge.inspectors import (
-    row_to_augment as _row_to_augment_fn,
-)
-from poe2brain.knowledge.inspectors import (
-    row_to_base_inspection as _row_to_base_inspection_fn,
-)
-from poe2brain.knowledge.inspectors import (
     row_to_runeforge as _row_to_runeforge_fn,
 )
 from poe2brain.knowledge.inspectors import (
     search_runeforge as _search_runeforge_fn,
-)
-from poe2brain.knowledge.inspectors import (
-    top_affixes_for_slug as _top_affixes_for_slug_fn,
-)
-from poe2brain.knowledge.inspectors import (
-    top_live_bases_for_slug as _top_live_bases_for_slug_fn,
 )
 from poe2brain.knowledge.mechanics import (
     BASE_NOUN_SLUG_HINTS as BASE_NOUN_SLUG_HINTS,
@@ -1013,45 +998,11 @@ class KnowledgeService:
     def inspect_gem(self, name_or_id: str) -> GemInspection:
         return _inspect_gem_fn(self.db, name_or_id)
 
-    def _top_affixes_for_slug(
-        self,
-        slug: str | None,
-        ilvl: int,
-        side: str,
-        limit: int = 10,
-    ) -> list[TopAffixSummary]:
-        return _top_affixes_for_slug_fn(self.db, slug, ilvl, side, limit=limit)
-
-    def _top_live_bases_for_slug(self, slug: str, limit: int = 6) -> list[str]:
-        return _top_live_bases_for_slug_fn(self.db, slug, limit=limit)
-
-    def _infer_slug_from_name(self, name: str) -> tuple[str, str | None]:
-        return _infer_slug_from_name_fn(name)
-
-    def _row_to_base_inspection(
-        self,
-        row: sqlite3.Row,
-        *,
-        ilvl: int,
-        matching_bases: list[str] | None = None,
-        warning: str | None = None,
-    ) -> BaseItemInspection:
-        return _row_to_base_inspection_fn(
-            self.db,
-            row,
-            ilvl=ilvl,
-            matching_bases=matching_bases,
-            warning=warning,
-        )
-
     def inspect_base_item(self, name_or_slug: str, ilvl: int = 82) -> BaseItemInspection:
         return _inspect_base_item_fn(self.db, name_or_slug, ilvl=ilvl)
 
     def inspect_unique(self, name: str) -> UniqueInspection:
         return _inspect_unique_fn(self.db, name)
-
-    def _row_to_augment(self, row: sqlite3.Row) -> AugmentSummary:
-        return _row_to_augment_fn(row)
 
     def inspect_augment(self, query: str, limit: int = 8) -> list[AugmentSummary]:
         return _inspect_augment_fn(self.db, query, limit=limit)

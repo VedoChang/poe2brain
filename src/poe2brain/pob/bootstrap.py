@@ -59,7 +59,6 @@ POB2_UPSTREAM_REPO = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-
 POB2_UPSTREAM_GIT = f"{POB2_UPSTREAM_REPO}.git"
 BOOTSTRAP_SCRIPT_PATH: Path = REPO_ROOT / "scripts" / "bootstrap_pob2.sh"
 POB2_ENGINE_BUNDLE_ASSET = "pob2-engine.zip"
-POB2_ENGINE_SHA256_ASSET = "pob2-engine.sha256"
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({429, 503})
@@ -269,14 +268,23 @@ def _candidate_github_urls(
         clean = prefix.rstrip("/") + "/"
         return f"{clean}{raw_url}"
 
-    if explicit:
+    if cn and gitcode_url:
+        # Own release assets (e.g. pob2-engine.zip) always prefer GitCode in CN mode even when
+        # POE2BRAIN_GITHUB_MIRROR is exported by install_cn.ps1 or user env.
+        urls.append(gitcode_url)
+        if explicit:
+            urls.append(_prefixed(explicit))
+        for m in CN_GITHUB_MIRRORS:
+            urls.append(_prefixed(m))
+        urls.append(raw_url)
+    elif explicit:
         urls.append(_prefixed(explicit))
         if gitcode_url:
             urls.append(gitcode_url)
+        for m in CN_GITHUB_MIRRORS:
+            urls.append(_prefixed(m))
         urls.append(raw_url)
     elif cn:
-        if gitcode_url:
-            urls.append(gitcode_url)
         for m in CN_GITHUB_MIRRORS:
             urls.append(_prefixed(m))
         urls.append(raw_url)
@@ -782,8 +790,14 @@ def _bootstrap_windows(
     source_note = "github_archive"
 
     if force or drift or not _is_valid_windows_pob2_tree(paths.repo_dir):
+        try:
+            from poe2brain.pob.daemon import stop_background_daemon
+
+            stop_background_daemon()
+        except Exception:
+            pass
         reused = False
-        if not force and not drift:
+        if not force:
             for cand in _windows_existing_pob2_candidates(explicit_app_dir=pob2_app_dir):
                 if _is_valid_windows_pob2_tree(cand, require_patch_tree=True):
                     with tempfile.TemporaryDirectory(
@@ -904,6 +918,12 @@ def _bootstrap_posix_python(
     ref = expected_pob2_ref()
     drift = is_pob2_commit_current(paths) is False
     if force or drift or not (paths.src_dir / "HeadlessWrapper.lua").is_file():
+        try:
+            from poe2brain.pob.daemon import stop_background_daemon
+
+            stop_background_daemon()
+        except Exception:
+            pass
         _download_pob2_archive(paths.repo_dir, ref, cn=cn, mirror=mirror)
 
     for link_name, rel_target in (

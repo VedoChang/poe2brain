@@ -136,11 +136,6 @@ def get_oauth_token_path(cache_dir: Path | None = None) -> Path:
     return root / "oauth_tokens.json"
 
 
-def get_oauth_pending_path(cache_dir: Path | None = None) -> Path:
-    root = cache_dir if cache_dir is not None else get_cache_dir()
-    return root / "oauth_pending.json"
-
-
 def _write_secure_json(path: Path, payload: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".json")

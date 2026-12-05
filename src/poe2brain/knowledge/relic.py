@@ -300,22 +300,6 @@ _STAT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
-_RELIC_MOD_TYPE_TO_STAT_KEY: dict[str, str] = {
-    "SanctumMaximumHonourResistance": "max_honour_res_bonus",
-    "SanctumHonourResistance": "honour_resistance",
-    "SanctumMaximumHonour": "max_honour_pct",
-    "SanctumMerchantExtraOptions": "merchant_choices",
-    "SanctumMerchantReducedCosts": "merchant_reduced_prices_pct",
-    "SanctumMovementSpeed": "movement_speed_pct",
-    "SanctumRelicQuantity": "relic_quantity_pct",
-    "SanctumBossIncreasedDamageTaken": "boss_damage_pct",
-    "SanctumMonstersIncreasedDamageTaken": "monster_damage_pct",
-    "SanctumResolveRecovery": "honour_restored_pct",
-    "SanctumDefences": "defences_pct",
-    "SanctumAvoidAfflictionChance": "avoid_affliction_pct",
-    "SanctumRevealExtraRoomEachFloor": "extra_rooms_revealed",
-}
-
 _TOOLTIP_BOILERPLATE: tuple[str, ...] = (
     "Item Class: Relics",
     "Rarity: Magic",

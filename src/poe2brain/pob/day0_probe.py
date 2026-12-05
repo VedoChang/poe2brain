@@ -121,10 +121,6 @@ class Day0ProbeSuiteReport(Poe2Model):
     probes: list[AscendancyTemplateProbe] = Field(default_factory=list)
 
 
-def _latest_tree_version() -> str:
-    return discover_latest_tree_version()
-
-
 def _pick_live_bases(db_path: Path | None = None) -> dict[str, str]:
     """Dynamically pick high-level live PoE2 base item names from SQLite."""
     con = sqlite3.connect(db_path or get_gamedata_db_path())
