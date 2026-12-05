@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "Official poe2brain Claude Code plugin marketplace for Path of Exile 2 (Patch 0.5.5).",
-    "version": "0.3.2"
+    "version": "0.3.3"
   },
   "plugins": [
     {
       "name": "poe2brain",
       "source": "./",
       "description": "Agent-native Path of Exile 2 intelligence engine: Patch 0.5.5 knowledge & ladder meta, poe.ninja build discovery & character import, headless Path of Building 2 math, live Forbidden Rites trade & arbitrage, exact crafting solver, and custom loot filter + theme + soundpack studio.",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "author": {
         "name": "lifan-builds",
         "url": "https://github.com/lifan-builds"
