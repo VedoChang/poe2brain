@@ -919,19 +919,7 @@ return function(ctx)
 		}
 	end
 
-	methods.audit_build = function(params)
-		local slotName = ctx.normalizeSlotName(params, "slot")
-		local slotEntry = ctx.ensureSlot(slotName, false)
-		local build = ctx.build
-		local applyDewater = (params and params.apply) == true
-
-		local keepSet = {}
-		for _, k in ipairs((params and params.keep) or {}) do
-			keepSet[tostring(k)] = true
-		end
-		local enforcePinnacle = (params == nil or params.pinnacleBoss ~= false)
-		local origPacked = applyDewater and ctx.packXml(ctx.saveEngineToXML()) or nil
-
+	local function captureDewaterState(build)
 		local origInput = copyTable(build.configTab.input)
 		local origPlaceholder = copyTable(build.configTab.placeholder)
 		local activeConfigSet = build.configTab.configSets and build.configTab.configSets[build.configTab.activeConfigSetId]
@@ -942,8 +930,7 @@ return function(ctx)
 		for sName, sCtrl in pairs(build.itemsTab.slots or {}) do
 			origSlotActive[sName] = sCtrl.active
 		end
-
-		local function resetStateTablesOnly()
+		local function resetTables()
 			local curBuild = ctx.build
 			wipeTable(curBuild.configTab.input)
 			for k, v in pairs(origInput) do curBuild.configTab.input[k] = v end
@@ -961,14 +948,197 @@ return function(ctx)
 				end
 			end
 		end
-
-		local function restoreOriginalState(fullRefresh)
-			resetStateTablesOnly()
+		local function restore(fullRefresh)
+			resetTables()
 			ctx.build.configTab:BuildModList()
 			if fullRefresh then
 				ctx.refreshBuild()
 			end
 		end
+		return {
+			origInput = origInput,
+			resetTables = resetTables,
+			restore = restore,
+		}
+	end
+
+	local function collectDewaterActions(build, origInput, rawStats, keepSet, enforcePinnacle)
+		local actions = {}
+
+		local curBoss = origInput.enemyIsBoss
+		if enforcePinnacle and not keepSet["enemyIsBoss"] and curBoss ~= "Pinnacle" and curBoss ~= "Uber" then
+			actions[#actions + 1] = {
+				id = "config:enemyIsBoss",
+				category = "boss_preset",
+				key = "enemyIsBoss",
+				label = "Enemy Boss Preset -> Pinnacle Boss",
+				originalValue = curBoss or "None",
+				sustainableValue = "Pinnacle",
+				apply = function()
+					ctx.build.configTab.input.enemyIsBoss = "Pinnacle"
+				end,
+			}
+		end
+
+		local curResPen = tonumber(origInput.resistancePenalty)
+		if (build.characterLevel or 1) >= 65 and not keepSet["resistancePenalty"] and curResPen ~= nil and curResPen > -60 then
+			actions[#actions + 1] = {
+				id = "config:resistancePenalty",
+				category = "resistance_penalty",
+				key = "resistancePenalty",
+				label = "Endgame Resistance Penalty (-60%)",
+				originalValue = curResPen,
+				sustainableValue = -60,
+				apply = function()
+					ctx.build.configTab.input.resistancePenalty = -60
+				end,
+			}
+		end
+
+		local customTxt = ctx.getActiveCustomModsText()
+		if customTxt ~= "" and not keepSet["customMods"] then
+			actions[#actions + 1] = {
+				id = "config:customMods",
+				category = "custom_mods",
+				key = "customMods",
+				label = "Custom Modifiers (" .. customTxt:gsub("\n", "; ") .. ")",
+				originalValue = customTxt,
+				sustainableValue = "",
+				apply = function()
+					ctx.setActiveCustomModsText("")
+				end,
+			}
+		end
+
+		-- Detect Reverie-style constant non-unique Life Flask items before evaluating flask/config culprits
+		local hasConstantNonUniqueLifeFlaskMod = false
+		local hasNonUniqueLifeFlaskEquipped = false
+		local hasActiveConstantFlask = false
+		local activeSetForFlask = (build.itemsTab and build.itemsTab.activeItemSet and build.itemsTab.activeItemSet.useSecondWeaponSet) and 2 or 1
+		for _, slotCtrl in ipairs((build.itemsTab and build.itemsTab.orderedSlots) or {}) do
+			local sName = tostring(slotCtrl.slotName or "")
+			local inactiveWep = (activeSetForFlask == 1 and sName:find("Swap")) or (activeSetForFlask == 2 and (sName == "Weapon 1" or sName == "Weapon 2"))
+			if not inactiveWep and (slotCtrl.selItemId or 0) ~= 0 then
+				local it = build.itemsTab.items[slotCtrl.selItemId]
+				if it then
+					local rawLow = tostring(it.raw or ""):lower()
+					local nameLow = tostring(it.title or it.name or ""):lower()
+					if rawLow:find("non-unique life flasks apply their effects constantly", 1, true)
+						or (tostring(it.rarity or ""):upper() == "UNIQUE" and nameLow:find("reverie", 1, true) and rawLow:find("life flask", 1, true)) then
+						hasConstantNonUniqueLifeFlaskMod = true
+					end
+					if sName:find("^Flask") ~= nil then
+						local isNonUniqueLife = tostring(it.rarity or ""):upper() ~= "UNIQUE"
+							and ((it.base and it.base.subType == "Life") or tostring(it.baseName or it.name or ""):lower():find("life flask", 1, true) ~= nil)
+						if isNonUniqueLife then
+							hasNonUniqueLifeFlaskEquipped = true
+						end
+						if slotCtrl.active and rawLow:find("applies its effect constantly", 1, true) ~= nil then
+							hasActiveConstantFlask = true
+						end
+					end
+				end
+			end
+		end
+		local hasReverieConstantLifeFlask = hasConstantNonUniqueLifeFlaskMod and hasNonUniqueLifeFlaskEquipped
+		if hasReverieConstantLifeFlask then
+			hasActiveConstantFlask = true
+		end
+
+		for k, v in pairs(origInput) do
+			local skipConstantFlaskCond = (k == "conditionUsingFlask") and hasActiveConstantFlask
+			if k ~= "customMods" and not keepSet[k] and not skipConstantFlaskCond and isSuspectConfigEntry(k, v, rawStats) then
+				local meta = ctx.configMetaByVar[k]
+				actions[#actions + 1] = {
+					id = "config:" .. tostring(k),
+					category = ENEMY_FAVORABLE_OVERRIDE_VARS[k] and "enemy_override" or ((meta and meta.section) or "config"),
+					key = tostring(k),
+					label = (meta and meta.label) or tostring(k),
+					originalValue = v,
+					sustainableValue = dkjson.null,
+					apply = function()
+						ctx.build.configTab.input[k] = nil
+					end,
+				}
+			end
+		end
+
+		if not keepSet["flasks"] or not keepSet["charms"] then
+			for _, slotCtrl in ipairs(build.itemsTab.orderedSlots or {}) do
+				local sName = slotCtrl.slotName
+				if slotCtrl.active and (slotCtrl.selItemId or 0) ~= 0 and not keepSet[sName] then
+					local isFlask = sName:find("^Flask") ~= nil
+					local isCharm = sName:find("^Charm") ~= nil
+					if (isFlask and not keepSet["flasks"]) or (isCharm and not keepSet["charms"]) then
+						local it = build.itemsTab.items[slotCtrl.selItemId]
+						local rawIt = tostring((it and it.raw) or ""):lower()
+						local isConstantSelfFlask = isFlask and rawIt:find("applies its effect constantly", 1, true) ~= nil
+						local isNonUniqueLifeFlask = isFlask and it ~= nil
+							and tostring(it.rarity or ""):upper() ~= "UNIQUE"
+							and ((it.base and it.base.subType == "Life") or tostring(it.baseName or it.name or ""):lower():find("life flask", 1, true) ~= nil)
+						local isConstantFlask = isConstantSelfFlask or (hasConstantNonUniqueLifeFlaskMod and isNonUniqueLifeFlask)
+						if not isConstantFlask then
+							actions[#actions + 1] = {
+								id = "slot:" .. sName,
+								category = isFlask and "flask" or "charm",
+								key = sName,
+								label = sName .. ": " .. tostring((it and it.name) or "Active"),
+								originalValue = true,
+								sustainableValue = false,
+								apply = function()
+									ctx.build.itemsTab.slots[sName].active = false
+								end,
+							}
+						end
+					end
+				end
+			end
+		end
+
+		return actions, hasReverieConstantLifeFlask
+	end
+
+	local function withDewateredBuild(opts, fn)
+		local build = ctx.build
+		local keepSet = {}
+		for _, k in ipairs((opts and opts.keep) or {}) do
+			keepSet[tostring(k)] = true
+		end
+		local enforcePinnacle = (opts == nil or opts.pinnacleBoss ~= false)
+		local state = captureDewaterState(build)
+		local rawStats = extractStatsTable()
+		local ok, res = pcall(function()
+			local actions = collectDewaterActions(build, state.origInput, rawStats, keepSet, enforcePinnacle)
+			for _, act in ipairs(actions) do
+				act.apply()
+			end
+			ctx.build.configTab:BuildModList()
+			return fn()
+		end)
+		state.restore(false)
+		if not ok then
+			error(res, 0)
+		end
+		return res
+	end
+
+	methods.audit_build = function(params)
+		local slotName = ctx.normalizeSlotName(params, "slot")
+		local slotEntry = ctx.ensureSlot(slotName, false)
+		local build = ctx.build
+		local applyDewater = (params and params.apply) == true
+
+		local keepSet = {}
+		for _, k in ipairs((params and params.keep) or {}) do
+			keepSet[tostring(k)] = true
+		end
+		local enforcePinnacle = (params == nil or params.pinnacleBoss ~= false)
+		local origPacked = applyDewater and ctx.packXml(ctx.saveEngineToXML()) or nil
+
+		local dewaterState = captureDewaterState(build)
+		local origInput = dewaterState.origInput
+		local resetStateTablesOnly = dewaterState.resetTables
+		local restoreOriginalState = dewaterState.restore
 
 		local rawStats = extractStatsTable()
 		local unparsed = unparsedBuildModifiers()
@@ -976,138 +1146,9 @@ return function(ctx)
 		local rawEhp = rawStats.TotalEHP
 
 		local auditOk, auditResult = pcall(function()
-			-- Gather candidate unsustainable levers (filtered to active/non-default options on this build)
-			local actions = {}
-
-			local curBoss = origInput.enemyIsBoss
-			if enforcePinnacle and not keepSet["enemyIsBoss"] and curBoss ~= "Pinnacle" and curBoss ~= "Uber" then
-				actions[#actions + 1] = {
-					id = "config:enemyIsBoss",
-					category = "boss_preset",
-					key = "enemyIsBoss",
-					label = "Enemy Boss Preset -> Pinnacle Boss",
-					originalValue = curBoss or "None",
-					sustainableValue = "Pinnacle",
-					apply = function()
-						ctx.build.configTab.input.enemyIsBoss = "Pinnacle"
-					end,
-				}
-			end
-
-			local curResPen = tonumber(origInput.resistancePenalty)
-			if (build.characterLevel or 1) >= 65 and not keepSet["resistancePenalty"] and curResPen ~= nil and curResPen > -60 then
-				actions[#actions + 1] = {
-					id = "config:resistancePenalty",
-					category = "resistance_penalty",
-					key = "resistancePenalty",
-					label = "Endgame Resistance Penalty (-60%)",
-					originalValue = curResPen,
-					sustainableValue = -60,
-					apply = function()
-						ctx.build.configTab.input.resistancePenalty = -60
-					end,
-				}
-			end
-
-			local customTxt = ctx.getActiveCustomModsText()
-			if customTxt ~= "" and not keepSet["customMods"] then
-				actions[#actions + 1] = {
-					id = "config:customMods",
-					category = "custom_mods",
-					key = "customMods",
-					label = "Custom Modifiers (" .. customTxt:gsub("\n", "; ") .. ")",
-					originalValue = customTxt,
-					sustainableValue = "",
-					apply = function()
-						ctx.setActiveCustomModsText("")
-					end,
-				}
-			end
-
-			-- Detect Reverie-style constant non-unique Life Flask items before evaluating flask/config culprits
-			local hasConstantNonUniqueLifeFlaskMod = false
-			local hasNonUniqueLifeFlaskEquipped = false
-			local hasActiveConstantFlask = false
-			local activeSetForFlask = (build.itemsTab and build.itemsTab.activeItemSet and build.itemsTab.activeItemSet.useSecondWeaponSet) and 2 or 1
-			for _, slotCtrl in ipairs((build.itemsTab and build.itemsTab.orderedSlots) or {}) do
-				local sName = tostring(slotCtrl.slotName or "")
-				local inactiveWep = (activeSetForFlask == 1 and sName:find("Swap")) or (activeSetForFlask == 2 and (sName == "Weapon 1" or sName == "Weapon 2"))
-				if not inactiveWep and (slotCtrl.selItemId or 0) ~= 0 then
-					local it = build.itemsTab.items[slotCtrl.selItemId]
-					if it then
-						local rawLow = tostring(it.raw or ""):lower()
-						local nameLow = tostring(it.title or it.name or ""):lower()
-						if rawLow:find("non-unique life flasks apply their effects constantly", 1, true)
-							or (tostring(it.rarity or ""):upper() == "UNIQUE" and nameLow:find("reverie", 1, true) and rawLow:find("life flask", 1, true)) then
-							hasConstantNonUniqueLifeFlaskMod = true
-						end
-						if sName:find("^Flask") ~= nil then
-							local isNonUniqueLife = tostring(it.rarity or ""):upper() ~= "UNIQUE"
-								and ((it.base and it.base.subType == "Life") or tostring(it.baseName or it.name or ""):lower():find("life flask", 1, true) ~= nil)
-							if isNonUniqueLife then
-								hasNonUniqueLifeFlaskEquipped = true
-							end
-							if slotCtrl.active and rawLow:find("applies its effect constantly", 1, true) ~= nil then
-								hasActiveConstantFlask = true
-							end
-						end
-					end
-				end
-			end
-			local hasReverieConstantLifeFlask = hasConstantNonUniqueLifeFlaskMod and hasNonUniqueLifeFlaskEquipped
-			if hasReverieConstantLifeFlask then
-				hasActiveConstantFlask = true
-			end
-
-			for k, v in pairs(origInput) do
-				local skipConstantFlaskCond = (k == "conditionUsingFlask") and hasActiveConstantFlask
-				if k ~= "customMods" and not keepSet[k] and not skipConstantFlaskCond and isSuspectConfigEntry(k, v, rawStats) then
-					local meta = ctx.configMetaByVar[k]
-					actions[#actions + 1] = {
-						id = "config:" .. tostring(k),
-						category = ENEMY_FAVORABLE_OVERRIDE_VARS[k] and "enemy_override" or ((meta and meta.section) or "config"),
-						key = tostring(k),
-						label = (meta and meta.label) or tostring(k),
-						originalValue = v,
-						sustainableValue = dkjson.null,
-						apply = function()
-							ctx.build.configTab.input[k] = nil
-						end,
-					}
-				end
-			end
-
-			if not keepSet["flasks"] or not keepSet["charms"] then
-				for _, slotCtrl in ipairs(build.itemsTab.orderedSlots or {}) do
-					local sName = slotCtrl.slotName
-					if slotCtrl.active and (slotCtrl.selItemId or 0) ~= 0 and not keepSet[sName] then
-						local isFlask = sName:find("^Flask") ~= nil
-						local isCharm = sName:find("^Charm") ~= nil
-						if (isFlask and not keepSet["flasks"]) or (isCharm and not keepSet["charms"]) then
-							local it = build.itemsTab.items[slotCtrl.selItemId]
-							local rawIt = tostring((it and it.raw) or ""):lower()
-							local isConstantSelfFlask = isFlask and rawIt:find("applies its effect constantly", 1, true) ~= nil
-							local isNonUniqueLifeFlask = isFlask and it ~= nil
-								and tostring(it.rarity or ""):upper() ~= "UNIQUE"
-								and ((it.base and it.base.subType == "Life") or tostring(it.baseName or it.name or ""):lower():find("life flask", 1, true) ~= nil)
-							local isConstantFlask = isConstantSelfFlask or (hasConstantNonUniqueLifeFlaskMod and isNonUniqueLifeFlask)
-							if not isConstantFlask then
-								actions[#actions + 1] = {
-									id = "slot:" .. sName,
-									category = isFlask and "flask" or "charm",
-									key = sName,
-									label = sName .. ": " .. tostring((it and it.name) or "Active"),
-									originalValue = true,
-									sustainableValue = false,
-									apply = function()
-										ctx.build.itemsTab.slots[sName].active = false
-									end,
-								}
-							end
-						end
-					end
-				end
-			end
+			local actions, hasReverieConstantLifeFlask = collectDewaterActions(
+				build, origInput, rawStats, keepSet, enforcePinnacle
+			)
 
 			-- Evaluate marginal impact of each active culprit via single CALCULATOR pass (no OnFrame!)
 			local culprits = {}
@@ -1434,4 +1475,5 @@ return function(ctx)
 	ctx.extractConfigInfo = extractConfigInfo
 	ctx.unparsedBuildModifiers = unparsedBuildModifiers
 	ctx.evalCalculatorBuildStats = evalCalculatorBuildStats
+	ctx.withDewateredBuild = withDewateredBuild
 end

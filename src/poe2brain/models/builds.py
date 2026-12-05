@@ -644,12 +644,23 @@ class SupportGemCandidate(Poe2Model):
     attributes_met_after: bool = True
 
 
+class CurrentSupportImpact(Poe2Model):
+    support_slot: int
+    name: str
+    dps_before: float = 0.0
+    dps_without: float = 0.0
+    dps_loss_pct: float = 0.0
+    dps_contribution_pct: float = 0.0
+    is_weakest: bool = False
+
+
 class SupportGemRankingReport(Poe2Model):
     slot: str = "main"
     group_index: int = 1
     replace_gem_slot: int | None = None
     active_skill_label: str = ""
     current_supports: list[str] = Field(default_factory=list)
+    current_support_impacts: list[CurrentSupportImpact] = Field(default_factory=list)
     max_support_sockets: int = 5
     supports_full: bool = False
     hypothetical_extra_socket: bool = False

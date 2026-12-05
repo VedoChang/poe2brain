@@ -177,240 +177,443 @@ return function(ctx)
 		}
 	end
 
+	local function supportNeedsExactEval(gd, famIdx)
+		if famIdx ~= nil then
+			return true
+		end
+		local ge = gd and gd.grantedEffect
+		if not ge then
+			return true
+		end
+		if ge.hasGlobalEffect or ge.addGlobalFlags or ge.fromItem or ge.plusVersionOf then
+			return true
+		end
+		if type(ge.levels) == "table" then
+			local lv1 = ge.levels[1]
+			if type(lv1) == "table" and (
+				lv1.spiritReservationFlat or lv1.spiritReservationPercent
+				or lv1.manaReservationFlat or lv1.manaReservationPercent
+			) then
+				return true
+			end
+		end
+		local function modNameNeedsExact(mn)
+			return mn:find("Level", 1, true) ~= nil
+				or mn:find("Quality", 1, true) ~= nil
+				or mn:find("Spirit", 1, true) ~= nil
+				or mn:find("Reservation", 1, true) ~= nil
+				or mn:find("GemProperty", 1, true) ~= nil
+				or mn:find("ExtraSkill", 1, true) ~= nil
+				or mn:find("Trigger", 1, true) ~= nil
+				or mn:find("SocketProperty", 1, true) ~= nil
+		end
+		local function statNameNeedsExact(sn)
+			return sn:find("gem_level", 1, true) ~= nil
+				or sn:find("gem_quality", 1, true) ~= nil
+				or sn:find("spirit", 1, true) ~= nil
+				or sn:find("reservation", 1, true) ~= nil
+				or sn:find("skill_level", 1, true) ~= nil
+				or sn:find("triggered", 1, true) ~= nil
+		end
+		for _, mod in ipairs(ge.baseMods or {}) do
+			if modNameNeedsExact(tostring(mod.name or "")) then
+				return true
+			end
+		end
+		for _, ss in ipairs(ge.statSets or {}) do
+			for _, mod in ipairs(ss.baseMods or {}) do
+				if modNameNeedsExact(tostring(mod.name or "")) then
+					return true
+				end
+			end
+			for _, st in ipairs(ss.stats or {}) do
+				if statNameNeedsExact(tostring(st):lower()) then
+					return true
+				end
+			end
+			for _, cs in ipairs(ss.constantStats or {}) do
+				if statNameNeedsExact(tostring(cs[1] or ""):lower()) then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
 	methods.list_valid_supports = function(params)
 		local slotName = ctx.normalizeSlotName(params, "slot")
 		ctx.ensureSlot(slotName, false)
-		local build = ctx.build
-		local gIdx = tonumber(params and params.groupIndex) or build.mainSocketGroup or 1
-		local group = build.skillsTab.socketGroupList[gIdx]
-		if not group then
-			error("Unknown socket group index " .. tostring(gIdx), 0)
-		end
-		local activeSkill = group.displaySkillList and group.displaySkillList[group.mainActiveSkill or 1]
-		local activeSkillName = (activeSkill and activeSkill.activeEffect and activeSkill.activeEffect.grantedEffect and activeSkill.activeEffect.grantedEffect.name)
-			or group.label
-			or ("Group " .. tostring(gIdx))
-		if not activeSkill then
-			return { slot = slotName, groupIndex = gIdx, activeSkillName = activeSkillName, socketedGems = {}, supports = {} }
-		end
+		local dewater = (params and params.dewater == true)
 
-		local tierFilter = params and params.tier ~= nil and tonumber(params.tier) or nil
-		local maxTierFilter = params and params.maxTier ~= nil and tonumber(params.maxTier) or nil
-		local includeLineage = (params == nil or params.includeLineage ~= false)
-		local excludeLineageConflicts = (params and params.excludeLineageConflicts == true)
-		local rankByDps = (params and params.rankByDps == true)
-		local topN = params and params.topN ~= nil and tonumber(params.topN) or nil
-		local explicitGemSlot = params and params.gemSlot ~= nil and tonumber(params.gemSlot) or nil
-		local replaceGemQuery = (params and type(params.replaceGem) == "string" and params.replaceGem ~= "") and params.replaceGem:lower() or nil
-		local bestSwap = (params and params.bestSwap == true)
-		local warnings = {}
-
-		-- Scan ALL socket groups on character to enforce PoE2 Lineage Support max_copies_per_char = 1
-		local lineageElsewhereById = {}
-		for otherIdx, otherGrp in ipairs(build.skillsTab.socketGroupList or {}) do
-			if otherIdx ~= gIdx and otherGrp.enabled ~= false then
-				local otherAct = otherGrp.displaySkillList and otherGrp.displaySkillList[otherGrp.mainActiveSkill or 1]
-				local otherLabel = (otherAct and otherAct.activeEffect and otherAct.activeEffect.grantedEffect and otherAct.activeEffect.grantedEffect.name)
-					or (otherGrp.label and otherGrp.label ~= "" and otherGrp.label)
-					or ("Group " .. tostring(otherIdx))
-				for _, g in ipairs(otherGrp.gemList or {}) do
-					local gd = g.gemData
-					if g.enabled ~= false and gd and gd.id and gd.tags and gd.tags.lineage == true then
-						lineageElsewhereById[gd.id] = otherLabel
-					end
-				end
+		local function runListValidSupports()
+			local build = ctx.build
+			local gIdx = tonumber(params and params.groupIndex) or build.mainSocketGroup or 1
+			local group = build.skillsTab.socketGroupList[gIdx]
+			if not group then
+				error("Unknown socket group index " .. tostring(gIdx), 0)
 			end
-		end
-
-		local equippedById = {}
-		local equippedIdxByFamily = {}
-		local socketedGems = {}
-		local resolvedReplaceIdx = nil
-		local supportOrdinal = 0
-		for idx, g in ipairs(group.gemList or {}) do
-			local gd = g.gemData
-			local isSup = (gd and gd.grantedEffect and gd.grantedEffect.support) and true or false
-			local gName = (gd and gd.name) or g.nameSpec or ("Gem " .. tostring(idx))
-			if isSup then
-				supportOrdinal = supportOrdinal + 1
-				if explicitGemSlot and supportOrdinal == explicitGemSlot then
-					resolvedReplaceIdx = idx
-				end
-				if replaceGemQuery and not resolvedReplaceIdx and gName:lower():find(replaceGemQuery, 1, true) then
-					resolvedReplaceIdx = idx
-				end
+			local activeSkill = group.displaySkillList and group.displaySkillList[group.mainActiveSkill or 1]
+			local activeSkillName = (activeSkill and activeSkill.activeEffect and activeSkill.activeEffect.grantedEffect and activeSkill.activeEffect.grantedEffect.name)
+				or group.label
+				or ("Group " .. tostring(gIdx))
+			if not activeSkill then
+				return {
+					slot = slotName,
+					groupIndex = gIdx,
+					activeSkillName = activeSkillName,
+					socketedGems = {},
+					currentSupportImpacts = {},
+					supports = {},
+				}
 			end
-			socketedGems[#socketedGems + 1] = {
-				gemIndex = idx,
-				supportSlot = isSup and supportOrdinal or dkjson.null,
-				name = gName,
-				isSupport = isSup,
-				supportTier = (gd and tonumber(gd.Tier)) or 0,
-				isLineage = (gd and gd.tags and gd.tags.lineage == true) or false,
-				enabled = g.enabled ~= false,
-			}
-			if gd then
-				if gd.id then equippedById[gd.id] = idx end
-				if gd.gemFamily and isSup then
-					equippedIdxByFamily[gd.gemFamily] = idx
-				end
-			end
-		end
 
-		if explicitGemSlot and not resolvedReplaceIdx then
-			error("Support slot #" .. tostring(explicitGemSlot) .. " does not exist in socket group " .. tostring(gIdx) .. " (found " .. tostring(supportOrdinal) .. " supports)", 0)
-		end
+			local tierFilter = params and params.tier ~= nil and tonumber(params.tier) or nil
+			local maxTierFilter = params and params.maxTier ~= nil and tonumber(params.maxTier) or nil
+			local includeLineage = (params == nil or params.includeLineage ~= false)
+			local excludeLineageConflicts = (params and params.excludeLineageConflicts == true)
+			local rankByDps = (params and params.rankByDps == true)
+			local topN = params and params.topN ~= nil and tonumber(params.topN) or nil
+			local explicitGemSlot = params and params.gemSlot ~= nil and tonumber(params.gemSlot) or nil
+			local replaceGemQuery = (params and type(params.replaceGem) == "string" and params.replaceGem ~= "") and params.replaceGem:lower() or nil
+			local explicitUserReplace = (explicitGemSlot ~= nil) or (replaceGemQuery ~= nil)
+			local bestSwap = (params and params.bestSwap == true)
+			local warnings = {}
 
-		local supports = {}
-		for gemId, gemData in pairs(build.data.gems or {}) do
-			if gemData.grantedEffect and gemData.grantedEffect.support then
-				local isLineage = (gemData.tags and gemData.tags.lineage == true) or false
-				local sTier = tonumber(gemData.Tier) or 0
-				local conflictSkill = isLineage and lineageElsewhereById[gemId] or nil
-				local keep = true
-				if not includeLineage and isLineage then
-					keep = false
-				elseif excludeLineageConflicts and conflictSkill ~= nil then
-					keep = false
-				elseif tierFilter ~= nil then
-					keep = (sTier == tierFilter) or (includeLineage and isLineage)
-				elseif maxTierFilter ~= nil then
-					keep = (sTier >= 1 and sTier <= maxTierFilter) or (includeLineage and isLineage)
-				end
-				if keep then
-					local okS, canSup = pcall(calcLib.canGrantedEffectSupportActiveSkill, gemData.grantedEffect, activeSkill)
-					if okS and canSup then
-						supports[#supports + 1] = {
-							_gemData = gemData,
-							gemId = gemId,
-							gameId = gemData.gameId or dkjson.null,
-							name = gemData.name or gemId,
-							supportTier = sTier,
-							isLineage = isLineage,
-							maxCopiesPerChar = isLineage and 1 or dkjson.null,
-							lineageConflictSkill = conflictSkill or dkjson.null,
-							gemFamily = gemData.gemFamily or dkjson.null,
-							reqStr = tonumber(gemData.reqStr) or 0,
-							reqDex = tonumber(gemData.reqDex) or 0,
-							reqInt = tonumber(gemData.reqInt) or 0,
-							alreadySocketed = equippedById[gemId] ~= nil,
-						}
-					end
-				end
-			end
-		end
-
-		local baseDpsOut = 0
-		local baseManaCost = 0
-		local baseSpiritUnres = 0
-		if rankByDps and #supports > 0 then
-			local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
-			local override = (gIdx ~= (build.mainSocketGroup or 1)) and { mainSocketGroup = gIdx } or nil
-			local baseOut = override and calcFunc(override, false) or calcBase
-			local baseStats = ctx.extractStatsTable(baseOut)
-			local useFull = (override == nil) and (safeNum(baseStats.FullDPS, 0) > 0)
-			local baseDps = useFull and safeNum(baseStats.FullDPS, 0) or safeNum(baseStats.EffectiveDPS, 0)
-			baseDpsOut = baseDps
-			baseManaCost = safeNum(baseStats.ManaCost, 0)
-			baseSpiritUnres = safeNum(baseStats.SpiritUnreserved, 0)
-			local fastOpts = { nodeAlloc = true, requirementsItems = true, skipEHP = true }
-
-			local gemList = group.gemList
-			local savedDisplayGemList = group.displayGemList
-			local appendIdx = #gemList + 1
-
-			-- If skill already has 5/5 supports and bestSwap is requested (with no explicit target),
-			-- find the weakest currently-socketed support (highest remaining DPS when removed) so
-			-- every candidate is evaluated as a legal 6-link swap.
-			if bestSwap and not resolvedReplaceIdx and supportOrdinal >= 5 then
-				local weakestIdx = nil
-				local weakestOrdinal = nil
-				local weakestName = nil
-				local highestRemDps = -1
-				local supOrd = 0
-				for idxG, g in ipairs(gemList) do
-					local ggd = g.gemData
-					local isSup = (ggd and ggd.grantedEffect and ggd.grantedEffect.support) and true or false
-					if isSup then
-						supOrd = supOrd + 1
-						local wasEnabled = g.enabled
-						local okRem, remOut = pcall(function()
-							g.enabled = false
-							return calcFunc(override, useFull, fastOpts)
-						end)
-						g.enabled = wasEnabled
-						if okRem and remOut then
-							local remStats = ctx.extractStatsTable(remOut)
-							local remDps = useFull and safeNum(remStats.FullDPS, 0) or safeNum(remStats.EffectiveDPS, 0)
-							if remDps > highestRemDps then
-								highestRemDps = remDps
-								weakestIdx = idxG
-								weakestOrdinal = supOrd
-								weakestName = (ggd and ggd.name) or g.nameSpec or ("Support #" .. tostring(supOrd))
-							end
+			-- Scan ALL socket groups on character to enforce PoE2 Lineage Support max_copies_per_char = 1
+			local lineageElsewhereById = {}
+			for otherIdx, otherGrp in ipairs(build.skillsTab.socketGroupList or {}) do
+				if otherIdx ~= gIdx and otherGrp.enabled ~= false then
+					local otherAct = otherGrp.displaySkillList and otherGrp.displaySkillList[otherGrp.mainActiveSkill or 1]
+					local otherLabel = (otherAct and otherAct.activeEffect and otherAct.activeEffect.grantedEffect and otherAct.activeEffect.grantedEffect.name)
+						or (otherGrp.label and otherGrp.label ~= "" and otherGrp.label)
+						or ("Group " .. tostring(otherIdx))
+					for _, g in ipairs(otherGrp.gemList or {}) do
+						local gd = g.gemData
+						if g.enabled ~= false and gd and gd.id and gd.tags and gd.tags.lineage == true then
+							lineageElsewhereById[gd.id] = otherLabel
 						end
 					end
 				end
-				if weakestIdx then
-					resolvedReplaceIdx = weakestIdx
-					explicitGemSlot = weakestOrdinal
-					warnings[#warnings + 1] = "Auto-selected weakest socketed support (#"
-						.. tostring(weakestOrdinal) .. " " .. tostring(weakestName)
-						.. ") for legal 6-link --best-swap replacement."
-				end
-			elseif supportOrdinal >= 5 and not resolvedReplaceIdx then
-				warnings[#warnings + 1] = "Active skill already has " .. tostring(supportOrdinal)
-					.. "/5 support sockets filled (PoE2 6-link max); unreplaced candidates simulate "
-					.. "a hypothetical extra socket. Pass --replace-slot / --replace-gem or --best-swap "
-					.. "for legal 6-link replacements."
 			end
 
-			for idxSup, entry in ipairs(supports) do
-				if idxSup % 16 == 0 then checkParentAlive() end
-				local gd = entry._gemData
-				entry._gemData = nil
-				if entry.alreadySocketed then
-					entry.dpsBefore = baseDps
-					entry.dpsAfter = baseDps
-					entry.dpsDelta = 0
-					entry.dpsPct = 0
-					entry.replacesGem = dkjson.null
-					entry.manaCostBefore = baseManaCost
-					entry.manaCostAfter = baseManaCost
-					entry.manaSustainableAfter = (safeNum(baseStats.ManaRegenRecovery, 0) >= safeNum(baseStats.ManaPerSecondCost, 0))
-						and (safeNum(baseStats.ManaUnreserved, 0) >= baseManaCost)
-					entry.spiritUnreservedBefore = baseSpiritUnres
-					entry.spiritUnreservedAfter = baseSpiritUnres
-					entry.spiritAlreadyOverflowing = (baseSpiritUnres < 0)
-					entry.spiritOverflow = false
-					entry.attributesMetAfter = (safeNum(baseStats.Str, 0) >= safeNum(baseStats.ReqStr, 0))
-						and (safeNum(baseStats.Dex, 0) >= safeNum(baseStats.ReqDex, 0))
-						and (safeNum(baseStats.Int, 0) >= safeNum(baseStats.ReqInt, 0))
-				else
-					local famIdx = (gd.gemFamily and equippedIdxByFamily[gd.gemFamily]) or nil
-					local targetIdx = resolvedReplaceIdx or famIdx or appendIdx
-					local oldSlot = gemList[targetIdx]
-					local replacedName = (oldSlot and oldSlot.gemData and oldSlot.gemData.name) or dkjson.null
-					local lvl = (build.skillsTab.ProcessGemLevel and build.skillsTab:ProcessGemLevel(gd)) or gd.naturalMaxLevel or 1
-					local okCalc, out = pcall(function()
-						gemList[targetIdx] = {
-							level = lvl,
-							quality = 0,
-							count = 1,
-							enabled = true,
-							enableGlobal1 = true,
-							enableGlobal2 = true,
-							gemId = gd.id,
-							nameSpec = gd.name,
-							skillId = gd.grantedEffectId,
-							gemData = gd,
-						}
-						return calcFunc(override, useFull, fastOpts)
-					end)
-					gemList[targetIdx] = oldSlot
-					group.displayGemList = savedDisplayGemList
+			local equippedById = {}
+			local equippedIdxByFamily = {}
+			local socketedGems = {}
+			local socketedEntryByGemIdx = {}
+			local resolvedReplaceIdx = nil
+			local supportOrdinal = 0
+			for idx, g in ipairs(group.gemList or {}) do
+				local gd = g.gemData
+				local isSup = (gd and gd.grantedEffect and gd.grantedEffect.support) and true or false
+				local gName = (gd and gd.name) or g.nameSpec or ("Gem " .. tostring(idx))
+				if isSup then
+					supportOrdinal = supportOrdinal + 1
+					if explicitGemSlot and supportOrdinal == explicitGemSlot then
+						resolvedReplaceIdx = idx
+					end
+					if replaceGemQuery and not resolvedReplaceIdx and gName:lower():find(replaceGemQuery, 1, true) then
+						resolvedReplaceIdx = idx
+					end
+				end
+				local sgRow = {
+					gemIndex = idx,
+					supportSlot = isSup and supportOrdinal or dkjson.null,
+					name = gName,
+					isSupport = isSup,
+					supportTier = (gd and tonumber(gd.Tier)) or 0,
+					isLineage = (gd and gd.tags and gd.tags.lineage == true) or false,
+					enabled = g.enabled ~= false,
+				}
+				socketedGems[#socketedGems + 1] = sgRow
+				socketedEntryByGemIdx[idx] = sgRow
+				if gd then
+					if gd.id then equippedById[gd.id] = idx end
+					if gd.gemFamily and isSup then
+						if type(gd.gemFamily) == "table" then
+							for _, fam in ipairs(gd.gemFamily) do
+								equippedIdxByFamily[fam] = idx
+							end
+						else
+							equippedIdxByFamily[gd.gemFamily] = idx
+						end
+					end
+				end
+			end
 
-					if okCalc and out then
+			if explicitGemSlot and not resolvedReplaceIdx then
+				error("Support slot #" .. tostring(explicitGemSlot) .. " does not exist in socket group " .. tostring(gIdx) .. " (found " .. tostring(supportOrdinal) .. " supports)", 0)
+			end
+
+			local supports = {}
+			for gemId, gemData in pairs(build.data.gems or {}) do
+				if gemData.grantedEffect and gemData.grantedEffect.support then
+					local isLineage = (gemData.tags and gemData.tags.lineage == true) or false
+					local sTier = tonumber(gemData.Tier) or 0
+					local conflictSkill = isLineage and lineageElsewhereById[gemId] or nil
+					local keep = true
+					if not includeLineage and isLineage then
+						keep = false
+					elseif excludeLineageConflicts and conflictSkill ~= nil then
+						keep = false
+					elseif tierFilter ~= nil then
+						keep = (sTier == tierFilter) or (includeLineage and isLineage)
+					elseif maxTierFilter ~= nil then
+						keep = (sTier >= 1 and sTier <= maxTierFilter) or (includeLineage and isLineage)
+					end
+					if keep then
+						local okS, canSup = pcall(calcLib.canGrantedEffectSupportActiveSkill, gemData.grantedEffect, activeSkill)
+						if okS and canSup then
+							supports[#supports + 1] = {
+								_gemData = gemData,
+								gemId = gemId,
+								gameId = gemData.gameId or dkjson.null,
+								name = gemData.name or gemId,
+								supportTier = sTier,
+								isLineage = isLineage,
+								maxCopiesPerChar = isLineage and 1 or dkjson.null,
+								lineageConflictSkill = conflictSkill or dkjson.null,
+								gemFamily = gemData.gemFamily or dkjson.null,
+								reqStr = tonumber(gemData.reqStr) or 0,
+								reqDex = tonumber(gemData.reqDex) or 0,
+								reqInt = tonumber(gemData.reqInt) or 0,
+								alreadySocketed = equippedById[gemId] ~= nil,
+							}
+						end
+					end
+				end
+			end
+
+			local baseDpsOut = 0
+			local baseManaCost = 0
+			local baseSpiritUnres = 0
+			local currentSupportImpacts = {}
+
+			if rankByDps and #supports > 0 then
+				local calcs = build.calcsTab.calcs
+				local origOffence = calcs.offence
+				local origBuildNodes = calcs.buildModListForNodeList
+				local override = (gIdx ~= (build.mainSocketGroup or 1)) and { mainSocketGroup = gIdx } or nil
+				local capturedBaseEnv = nil
+				local preOffenceOut = nil
+				local calcFunc, calcBase
+
+				local function restoreCalcHooks()
+					calcs.offence = origOffence
+					calcs.buildModListForNodeList = origBuildNodes
+				end
+
+				local okRank, rankErr = pcall(function()
+					-- Capture baseEnv + pre-offence defence/attribute output in the same pass as GetMiscCalculator.
+					if override == nil then
+						calcs.offence = function(env, actor, sk)
+							if capturedBaseEnv == nil and actor == env.player then
+								capturedBaseEnv = env
+								preOffenceOut = copyTable(actor.output, true)
+							end
+							return origOffence(env, actor, sk)
+						end
+					end
+					calcFunc, calcBase = calcs.getMiscCalculator(build)
+					calcs.offence = origOffence
+
+					if override ~= nil then
+						calcs.offence = function(env, actor, sk)
+							if capturedBaseEnv == nil and actor == env.player then
+								capturedBaseEnv = env
+								preOffenceOut = copyTable(actor.output, true)
+							end
+							return origOffence(env, actor, sk)
+						end
+						local envO = calcs.initEnv(build, "CALCULATOR", override)
+						calcs.perform(envO, true)
+						calcs.offence = origOffence
+					end
+
+					local baseOut = override and (capturedBaseEnv and capturedBaseEnv.player and capturedBaseEnv.player.output or calcFunc(override, false)) or calcBase
+					local baseStats = ctx.extractStatsTable(baseOut)
+					local useFull = (override == nil) and (safeNum(baseStats.FullDPS, 0) > 0)
+					local baseDps = useFull and safeNum(baseStats.FullDPS, 0) or safeNum(baseStats.EffectiveDPS, 0)
+					baseDpsOut = baseDps
+					baseManaCost = safeNum(baseStats.ManaCost, 0)
+					baseSpiritUnres = safeNum(baseStats.SpiritUnreserved, 0)
+					local fastOpts = { nodeAlloc = true, requirementsItems = true, skipEHP = true }
+
+					-- Memoize passive tree + radius jewel mod lists (tree & items never change while swapping supports).
+					local nodeModCache = {}
+					calcs.buildModListForNodeList = function(env, nodeList, finishJewels, includeKeystoneMods)
+						if env and nodeList == env.allocNodes then
+							local cacheKey = tostring(env.weaponSet) .. ":" .. tostring(finishJewels == true) .. ":" .. tostring(includeKeystoneMods == true)
+							local cached = nodeModCache[cacheKey]
+							if cached ~= nil then
+								return cached
+							end
+							local built = origBuildNodes(env, nodeList, finishJewels, includeKeystoneMods)
+							nodeModCache[cacheKey] = built
+							return built
+						end
+						return origBuildNodes(env, nodeList, finishJewels, includeKeystoneMods)
+					end
+
+					-- Pre-collect ExtraJewelFunc once so CalcSetup never triggers a second recursive initEnv pass.
+					local optOverride = {}
+					if override then
+						for k, v in pairs(override) do optOverride[k] = v end
+					end
+					local ejfList = new("ModList"):ModList()
+					if capturedBaseEnv and capturedBaseEnv.modDB then
+						for _, mod in ipairs(capturedBaseEnv.modDB:Tabulate("LIST", nil, "ExtraJewelFunc")) do
+							ejfList:AddMod(mod.mod)
+						end
+					end
+					optOverride.extraJewelFuncs = ejfList
+
+					local function matchesBaseSnapshot(out)
+						if not out then return false end
+						local pStats = ctx.extractStatsTable(out)
+						local pDps = useFull and safeNum(pStats.FullDPS, 0) or safeNum(pStats.EffectiveDPS, 0)
+						local dpsTol = math.max(1e-2, math.abs(baseDps) * 1e-6)
+						return math.abs(pDps - baseDps) <= dpsTol
+							and math.abs(safeNum(pStats.ManaCost, 0) - baseManaCost) <= 1e-2
+							and math.abs(safeNum(pStats.Spirit, 0) - safeNum(baseStats.Spirit, 0)) <= 1e-2
+							and math.abs(safeNum(pStats.SpiritUnreserved, 0) - baseSpiritUnres) <= 1e-2
+							and math.abs(safeNum(pStats.Str, 0) - safeNum(baseStats.Str, 0)) <= 1e-2
+							and math.abs(safeNum(pStats.Dex, 0) - safeNum(baseStats.Dex, 0)) <= 1e-2
+							and math.abs(safeNum(pStats.Int, 0) - safeNum(baseStats.Int, 0)) <= 1e-2
+					end
+
+					-- Self-verify whether skipping auxiliary other-weapon-set contexts preserves exact
+					-- DPS/Mana/Spirit/Attributes (skipEHP=true avoids ~1s EHP cost and leaves fastEnv clean).
+					if not useFull then
+						local probeOverride = {}
+						for k, v in pairs(optOverride) do probeOverride[k] = v end
+						probeOverride.skipWeaponSetContexts = true
+						local okProbe, probeEnv = pcall(function()
+							local envP = calcs.initEnv(build, "CALCULATOR", probeOverride)
+							calcs.perform(envP, true)
+							return envP
+						end)
+						if okProbe and probeEnv and probeEnv.player and matchesBaseSnapshot(probeEnv.player.output) then
+							optOverride.skipWeaponSetContexts = true
+						end
+					end
+
+					-- Self-verify whether upstream PoB2's `accelerate.requirementsItems = true` preserves
+					-- exact Spirit/DPS/Attributes on call #2 (upstream CalcSetup writes some item-derived
+					-- Spirit/Charm multipliers directly into env.modDB instead of env.itemModDB).
+					local okWarm1 = pcall(calcFunc, optOverride, useFull, fastOpts)
+					local okWarm2, warmOut2 = false, nil
+					if okWarm1 then
+						okWarm2, warmOut2 = pcall(calcFunc, optOverride, useFull, fastOpts)
+					end
+					if not (okWarm2 and matchesBaseSnapshot(warmOut2)) then
+						fastOpts = { nodeAlloc = true, skipEHP = true }
+					end
+
+					local gemList = group.gemList
+					local savedDisplayGemList = group.displayGemList
+					local appendIdx = #gemList + 1
+
+					-- Evaluate per-slot DPS contribution for currently socketed supports (also identifies weakest for --best-swap).
+					if supportOrdinal > 0 then
+						local weakestIdx = nil
+						local weakestOrdinal = nil
+						local weakestName = nil
+						local highestRemDps = -1
+						local supOrd = 0
+						for idxG, g in ipairs(gemList) do
+							local ggd = g.gemData
+							local isSup = (ggd and ggd.grantedEffect and ggd.grantedEffect.support) and true or false
+							if isSup then
+								supOrd = supOrd + 1
+								local sName = (ggd and ggd.name) or g.nameSpec or ("Support #" .. tostring(supOrd))
+								if g.enabled ~= false then
+									local wasEnabled = g.enabled
+									local okRem, remOut = pcall(function()
+										g.enabled = false
+										return calcFunc(optOverride, useFull, fastOpts)
+									end)
+									g.enabled = wasEnabled
+									group.displayGemList = savedDisplayGemList
+									if okRem and remOut then
+										local remStats = ctx.extractStatsTable(remOut)
+										local remDps = useFull and safeNum(remStats.FullDPS, 0) or safeNum(remStats.EffectiveDPS, 0)
+										local dpsLossPct = baseDps > 0 and ((remDps - baseDps) / baseDps * 100.0) or 0.0
+										local dpsContribPct = remDps > 0 and ((baseDps - remDps) / remDps * 100.0) or (baseDps > 0 and 100.0 or 0.0)
+										local impRow = {
+											gemIndex = idxG,
+											supportSlot = supOrd,
+											name = sName,
+											dpsBefore = baseDps,
+											dpsWithout = remDps,
+											dpsLossPct = dpsLossPct,
+											dpsContributionPct = dpsContribPct,
+											isWeakest = false,
+										}
+										currentSupportImpacts[#currentSupportImpacts + 1] = impRow
+										local sgRow = socketedEntryByGemIdx[idxG]
+										if sgRow then
+											sgRow.dpsWithout = remDps
+											sgRow.dpsLossPct = dpsLossPct
+											sgRow.dpsContributionPct = dpsContribPct
+											sgRow.isWeakest = false
+										end
+										if remDps > highestRemDps then
+											highestRemDps = remDps
+											weakestIdx = idxG
+											weakestOrdinal = supOrd
+											weakestName = sName
+										end
+									end
+								end
+							end
+						end
+						if weakestIdx then
+							for _, imp in ipairs(currentSupportImpacts) do
+								if imp.gemIndex == weakestIdx then
+									imp.isWeakest = true
+								end
+							end
+							local wSg = socketedEntryByGemIdx[weakestIdx]
+							if wSg then wSg.isWeakest = true end
+						end
+						if bestSwap and not resolvedReplaceIdx and supportOrdinal >= 5 and weakestIdx then
+							resolvedReplaceIdx = weakestIdx
+							explicitGemSlot = weakestOrdinal
+							warnings[#warnings + 1] = "Auto-selected weakest socketed support (#"
+								.. tostring(weakestOrdinal) .. " " .. tostring(weakestName)
+								.. ") for legal 6-link --best-swap replacement."
+						elseif supportOrdinal >= 5 and not resolvedReplaceIdx then
+							warnings[#warnings + 1] = "Active skill already has " .. tostring(supportOrdinal)
+								.. "/5 support sockets filled (PoE2 6-link max); unreplaced candidates simulate "
+								.. "a hypothetical extra socket. Pass --replace-slot / --replace-gem or --best-swap "
+								.. "for legal 6-link replacements."
+						end
+					elseif supportOrdinal >= 5 and not resolvedReplaceIdx then
+						warnings[#warnings + 1] = "Active skill already has " .. tostring(supportOrdinal)
+							.. "/5 support sockets filled (PoE2 6-link max); unreplaced candidates simulate "
+							.. "a hypothetical extra socket. Pass --replace-slot / --replace-gem or --best-swap "
+							.. "for legal 6-link replacements."
+					end
+
+					local function lookupFamilyIdx(gd)
+						if not gd or not gd.gemFamily then return nil end
+						if type(gd.gemFamily) == "table" then
+							for _, fam in ipairs(gd.gemFamily) do
+								if equippedIdxByFamily[fam] then return equippedIdxByFamily[fam] end
+							end
+							return nil
+						end
+						return equippedIdxByFamily[gd.gemFamily]
+					end
+
+					local function resolveTargetIdx(famIdx)
+						if explicitUserReplace then
+							return resolvedReplaceIdx or famIdx or appendIdx
+						end
+						return famIdx or resolvedReplaceIdx or appendIdx
+					end
+
+					local function populateCandidateFromOutput(entry, out, replacedName)
 						local afterStats = ctx.extractStatsTable(out)
 						local newDps = useFull and safeNum(afterStats.FullDPS, 0) or safeNum(afterStats.EffectiveDPS, 0)
 						local delta = newDps - baseDps
@@ -436,7 +639,9 @@ return function(ctx)
 						entry.attributesMetAfter = (safeNum(afterStats.Str, 0) >= safeNum(afterStats.ReqStr, 0))
 							and (safeNum(afterStats.Dex, 0) >= safeNum(afterStats.ReqDex, 0))
 							and (safeNum(afterStats.Int, 0) >= safeNum(afterStats.ReqInt, 0))
-					else
+					end
+
+					local function populateNeutralCandidate(entry)
 						entry.dpsBefore = baseDps
 						entry.dpsAfter = baseDps
 						entry.dpsDelta = 0
@@ -444,57 +649,296 @@ return function(ctx)
 						entry.replacesGem = dkjson.null
 						entry.manaCostBefore = baseManaCost
 						entry.manaCostAfter = baseManaCost
-						entry.manaSustainableAfter = true
+						entry.manaSustainableAfter = (safeNum(baseStats.ManaRegenRecovery, 0) >= safeNum(baseStats.ManaPerSecondCost, 0))
+							and (safeNum(baseStats.ManaUnreserved, 0) >= baseManaCost)
 						entry.spiritUnreservedBefore = baseSpiritUnres
 						entry.spiritUnreservedAfter = baseSpiritUnres
 						entry.spiritAlreadyOverflowing = (baseSpiritUnres < 0)
 						entry.spiritOverflow = false
-						entry.attributesMetAfter = true
+						entry.attributesMetAfter = (safeNum(baseStats.Str, 0) >= safeNum(baseStats.ReqStr, 0))
+							and (safeNum(baseStats.Dex, 0) >= safeNum(baseStats.ReqDex, 0))
+							and (safeNum(baseStats.Int, 0) >= safeNum(baseStats.ReqInt, 0))
 					end
+
+					local hasSupportColorScaling = false
+					if build.spec and build.spec.allocNodes then
+						for _, nd in pairs(build.spec.allocNodes) do
+							local dn = nd and nd.dn
+							if dn == "Crystallised Immunity" or dn == "Gem Studded" then
+								hasSupportColorScaling = true
+								break
+							end
+						end
+					end
+
+					local origMainSkill = capturedBaseEnv and capturedBaseEnv.player and capturedBaseEnv.player.mainSkill or nil
+					local origBaseOut = capturedBaseEnv and capturedBaseEnv.player and capturedBaseEnv.player.output or nil
+					local baseMainSkillDps = origBaseOut and safeNum(origBaseOut[actorDpsStat(origBaseOut)], 0) or 0
+					local canUseFastScreen = (#supports > 25)
+						and capturedBaseEnv ~= nil
+						and preOffenceOut ~= nil
+						and origMainSkill ~= nil
+						and origMainSkill.activeEffect ~= nil
+						and origMainSkill.effectList ~= nil
+						and not origMainSkill.minion
+						and not origMainSkill.triggeredBy
+						and not hasSupportColorScaling
+						and (not useFull or (group.includeInFullDPS == true and baseMainSkillDps > 0))
+
+					local exactQueue = {}
+					local fastPool = {}
+
+					if canUseFastScreen then
+						local origEnemyOut = copyTable(capturedBaseEnv.enemy.output or {}, true)
+						local origPlayerModDB = capturedBaseEnv.player.modDB
+						local origEnemyModDB = capturedBaseEnv.enemy.modDB
+						local baseEffect = origMainSkill.activeEffect
+						local baseSupports = origMainSkill.effectList
+						local groupCountMult = tonumber(group.groupCount) or 1
+						local fastScreenOk, fastScreenErr = pcall(function()
+							for idxSup, entry in ipairs(supports) do
+								if idxSup % 32 == 0 then checkParentAlive() end
+								if entry.alreadySocketed then
+									populateNeutralCandidate(entry)
+								else
+									local gd = entry._gemData
+									local famIdx = lookupFamilyIdx(gd)
+									local targetIdx = resolveTargetIdx(famIdx)
+									entry._targetIdx = targetIdx
+									if supportNeedsExactEval(gd, famIdx) then
+										exactQueue[#exactQueue + 1] = entry
+									else
+										local oldSlot = gemList[targetIdx]
+										local replacedName = (oldSlot and oldSlot.gemData and oldSlot.gemData.name) or dkjson.null
+										local lvl = (build.skillsTab.ProcessGemLevel and build.skillsTab:ProcessGemLevel(gd)) or gd.naturalMaxLevel or 1
+										local fakeGem = {
+											level = lvl,
+											quality = 0,
+											count = 1,
+											enabled = true,
+											enableGlobal1 = true,
+											enableGlobal2 = true,
+											gemId = gd.id,
+											nameSpec = gd.name,
+											skillId = gd.grantedEffectId,
+											gemData = gd,
+										}
+										local newSupList = {}
+										for j = 2, #baseSupports do
+											local eff = baseSupports[j]
+											if eff.srcInstance ~= oldSlot then
+												newSupList[#newSupList + 1] = eff
+											end
+										end
+										newSupList[#newSupList + 1] = {
+											grantedEffect = gd.grantedEffect,
+											level = lvl,
+											quality = 0,
+											srcInstance = fakeGem,
+											gemData = gd,
+											superseded = false,
+											isSupporting = {},
+										}
+
+										local childPlayerDB = new("ModDB"):ModDB(origPlayerModDB)
+										childPlayerDB.actor = capturedBaseEnv.player
+										childPlayerDB.conditions = copyTable(origPlayerModDB.conditions, true)
+										childPlayerDB.multipliers = copyTable(origPlayerModDB.multipliers, true)
+										local childEnemyDB = new("ModDB"):ModDB(origEnemyModDB)
+										childEnemyDB.actor = capturedBaseEnv.enemy
+										childEnemyDB.conditions = copyTable(origEnemyModDB.conditions, true)
+										childEnemyDB.multipliers = copyTable(origEnemyModDB.multipliers, true)
+
+										local tmpOut = copyTable(preOffenceOut, true)
+										capturedBaseEnv.player.modDB = childPlayerDB
+										capturedBaseEnv.modDB = childPlayerDB
+										capturedBaseEnv.enemy.modDB = childEnemyDB
+										capturedBaseEnv.enemyDB = childEnemyDB
+										capturedBaseEnv.player.output = tmpOut
+										capturedBaseEnv.enemy.output = copyTable(origEnemyOut, true)
+
+										local okOff = pcall(function()
+											local sk = calcs.createActiveSkill(baseEffect, newSupList, capturedBaseEnv, capturedBaseEnv.player, group)
+											sk.slotName = origMainSkill.slotName
+											calcs.buildActiveSkillModList(capturedBaseEnv, sk)
+											sk.skillModList = new("ModList"):ModList(sk.baseSkillModList)
+											capturedBaseEnv.player.mainSkill = sk
+											origOffence(capturedBaseEnv, capturedBaseEnv.player, sk)
+										end)
+
+										if okOff then
+											local candSkillDps = safeNum(tmpOut[actorDpsStat(tmpOut)], 0)
+											local fastDps = useFull
+												and (baseDps + (candSkillDps - baseMainSkillDps) * groupCountMult)
+												or candSkillDps
+											local delta = fastDps - baseDps
+											local mCost = safeNum(tmpOut.ManaCost, 0)
+											local mPerSec = safeNum(tmpOut.ManaPerSecondCost, 0)
+											local mRegen = safeNum(tmpOut.ManaRegenRecovery, 0)
+											local mUnres = safeNum(tmpOut.ManaUnreserved, 0)
+											entry.dpsBefore = baseDps
+											entry.dpsAfter = fastDps
+											entry.dpsDelta = delta
+											entry.dpsPct = baseDps > 0 and (delta / baseDps * 100.0) or 0.0
+											entry.replacesGem = replacedName
+											entry.manaCostBefore = baseManaCost
+											entry.manaCostAfter = mCost
+											entry.manaPerSecondAfter = mPerSec
+											entry.manaRegenAfter = mRegen
+											entry.manaSustainableAfter = (mUnres >= mCost) and (mPerSec <= 0 or mRegen >= mPerSec * 0.8)
+											entry.spiritUnreservedBefore = baseSpiritUnres
+											entry.spiritUnreservedAfter = baseSpiritUnres
+											entry.spiritAlreadyOverflowing = (baseSpiritUnres < 0)
+											entry.spiritOverflow = false
+											entry.attributesMetAfter = (safeNum(tmpOut.Str, 0) >= safeNum(tmpOut.ReqStr, 0))
+												and (safeNum(tmpOut.Dex, 0) >= safeNum(tmpOut.ReqDex, 0))
+												and (safeNum(tmpOut.Int, 0) >= safeNum(tmpOut.ReqInt, 0))
+											fastPool[#fastPool + 1] = entry
+										else
+											exactQueue[#exactQueue + 1] = entry
+										end
+									end
+								end
+							end
+						end)
+						capturedBaseEnv.player.output = origBaseOut
+						capturedBaseEnv.enemy.output = origEnemyOut
+						capturedBaseEnv.player.mainSkill = origMainSkill
+						capturedBaseEnv.player.modDB = origPlayerModDB
+						capturedBaseEnv.modDB = origPlayerModDB
+						capturedBaseEnv.enemy.modDB = origEnemyModDB
+						capturedBaseEnv.enemyDB = origEnemyModDB
+						if not fastScreenOk then
+							-- Fallback cleanly to full exact pass if fast screen hit an unexpected skill shape.
+							exactQueue = {}
+							fastPool = {}
+							for _, entry in ipairs(supports) do
+								if not entry.alreadySocketed then
+									local famIdx = lookupFamilyIdx(entry._gemData)
+									entry._targetIdx = resolveTargetIdx(famIdx)
+									exactQueue[#exactQueue + 1] = entry
+								end
+							end
+						else
+							table.sort(fastPool, function(a, b)
+								if math.abs((a.dpsDelta or 0) - (b.dpsDelta or 0)) > 1e-4 then
+									return (a.dpsDelta or 0) > (b.dpsDelta or 0)
+								end
+								return a.name < b.name
+							end)
+							local refineLimit = math.min(#fastPool, math.max((topN or 15) + 6, 22))
+							for i = 1, refineLimit do
+								exactQueue[#exactQueue + 1] = fastPool[i]
+							end
+						end
+					else
+						for _, entry in ipairs(supports) do
+							if entry.alreadySocketed then
+								populateNeutralCandidate(entry)
+							else
+								local famIdx = lookupFamilyIdx(entry._gemData)
+								entry._targetIdx = resolveTargetIdx(famIdx)
+								exactQueue[#exactQueue + 1] = entry
+							end
+						end
+					end
+
+					-- Phase 2: Exact full PoB2 verification for all top candidates + special/level/spirit/family supports.
+					for idxEx, entry in ipairs(exactQueue) do
+						if idxEx % 16 == 0 then checkParentAlive() end
+						local gd = entry._gemData
+						local targetIdx = entry._targetIdx or resolveTargetIdx(lookupFamilyIdx(gd))
+						local oldSlot = gemList[targetIdx]
+						local replacedName = (oldSlot and oldSlot.gemData and oldSlot.gemData.name) or dkjson.null
+						local lvl = (build.skillsTab.ProcessGemLevel and build.skillsTab:ProcessGemLevel(gd)) or gd.naturalMaxLevel or 1
+						local okCalc, out = pcall(function()
+							gemList[targetIdx] = {
+								level = lvl,
+								quality = 0,
+								count = 1,
+								enabled = true,
+								enableGlobal1 = true,
+								enableGlobal2 = true,
+								gemId = gd.id,
+								nameSpec = gd.name,
+								skillId = gd.grantedEffectId,
+								gemData = gd,
+							}
+							return calcFunc(optOverride, useFull, fastOpts)
+						end)
+						gemList[targetIdx] = oldSlot
+						group.displayGemList = savedDisplayGemList
+
+						if okCalc and out then
+							populateCandidateFromOutput(entry, out, replacedName)
+						else
+							populateNeutralCandidate(entry)
+						end
+					end
+				end)
+
+				restoreCalcHooks()
+				for _, entry in ipairs(supports) do
+					entry._gemData = nil
+					entry._targetIdx = nil
 				end
+				calcFunc, calcBase = nil, nil
+				capturedBaseEnv, preOffenceOut = nil, nil
+				collectgarbage("collect")
+				if not okRank then
+					error(rankErr, 0)
+				end
+
+				table.sort(supports, function(a, b)
+					local aBlocked = a.spiritOverflow == true
+					local bBlocked = b.spiritOverflow == true
+					if aBlocked ~= bBlocked then
+						return not aBlocked
+					end
+					if math.abs((a.dpsDelta or 0) - (b.dpsDelta or 0)) > 1e-4 then
+						return (a.dpsDelta or 0) > (b.dpsDelta or 0)
+					end
+					return a.name < b.name
+				end)
+			else
+				for _, entry in ipairs(supports) do
+					entry._gemData = nil
+					entry._targetIdx = nil
+				end
+				table.sort(supports, function(a, b) return a.name < b.name end)
 			end
-			calcFunc, calcBase = nil, nil
-			collectgarbage("collect")
-			table.sort(supports, function(a, b)
-				local aBlocked = a.spiritOverflow == true
-				local bBlocked = b.spiritOverflow == true
-				if aBlocked ~= bBlocked then
-					return not aBlocked
-				end
-				if math.abs((a.dpsDelta or 0) - (b.dpsDelta or 0)) > 1e-4 then
-					return (a.dpsDelta or 0) > (b.dpsDelta or 0)
-				end
-				return a.name < b.name
-			end)
-		else
-			for _, entry in ipairs(supports) do entry._gemData = nil end
-			table.sort(supports, function(a, b) return a.name < b.name end)
+
+			local totalValidSupports = #supports
+			if topN and topN > 0 and #supports > topN then
+				local trimmed = {}
+				for i = 1, topN do trimmed[i] = supports[i] end
+				supports = trimmed
+			end
+
+			return {
+				slot = slotName,
+				groupIndex = gIdx,
+				activeSkillName = activeSkillName,
+				supportCountSocketed = supportOrdinal,
+				supportsFull = (supportOrdinal >= 5),
+				hypotheticalExtraSocket = (supportOrdinal >= 5 and resolvedReplaceIdx == nil),
+				replacedSupportSlot = explicitGemSlot or dkjson.null,
+				baseDps = baseDpsOut,
+				baseManaCost = baseManaCost,
+				baseSpiritUnreserved = baseSpiritUnres,
+				socketedGems = socketedGems,
+				currentSupportImpacts = currentSupportImpacts,
+				totalValid = totalValidSupports,
+				count = #supports,
+				supports = supports,
+				warnings = warnings,
+			}
 		end
 
-		local totalValidSupports = #supports
-		if topN and topN > 0 and #supports > topN then
-			local trimmed = {}
-			for i = 1, topN do trimmed[i] = supports[i] end
-			supports = trimmed
+		if dewater then
+			return ctx.withDewateredBuild({ pinnacleBoss = true }, runListValidSupports)
 		end
-
-		return {
-			slot = slotName,
-			groupIndex = gIdx,
-			activeSkillName = activeSkillName,
-			supportCountSocketed = supportOrdinal,
-			supportsFull = (supportOrdinal >= 5),
-			hypotheticalExtraSocket = (supportOrdinal >= 5 and resolvedReplaceIdx == nil),
-			replacedSupportSlot = explicitGemSlot or dkjson.null,
-			baseDps = baseDpsOut,
-			baseManaCost = baseManaCost,
-			baseSpiritUnreserved = baseSpiritUnres,
-			socketedGems = socketedGems,
-			totalValid = totalValidSupports,
-			count = #supports,
-			supports = supports,
-			warnings = warnings,
-		}
+		return runListValidSupports()
 	end
 
 	methods.measure_budget_combination = function(params)

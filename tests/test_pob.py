@@ -1010,6 +1010,28 @@ def test_rank_support_gems_tiers_and_lineage_conflicts(build_service: BuildServi
         )
         assert all(c.name != chosen_lin for c in filtered_rep.candidates)
 
+    # Verify in-place dewater + best_swap per-slot impacts and non-destructive slot state
+    build_service.set_config(
+        slot="supp_test",
+        values={"enemyIsBoss": "None", "conditionEnemyShocked": True},
+    )
+    stats_before = build_service.get_stats(slot="supp_test")
+    dw_rep = build_service.rank_support_gems(
+        slot="supp_test",
+        best_swap=True,
+        dewater=True,
+        top_n=10,
+    )
+    stats_after = build_service.get_stats(slot="supp_test")
+    assert dw_rep.dewatered is True
+    assert dw_rep.best_swap is True
+    assert len(dw_rep.candidates) == 10
+    if dw_rep.current_supports:
+        assert len(dw_rep.current_support_impacts) == len(dw_rep.current_supports)
+        assert sum(1 for imp in dw_rep.current_support_impacts if imp.is_weakest) == 1
+    assert abs(stats_after.effective_dps - stats_before.effective_dps) < 1e-2
+    assert dw_rep.candidates[0].dps_before < stats_before.effective_dps
+
 
 def test_rank_radius_jewels_controlled_metamorphosis_and_against_darkness(
     build_service: BuildService,

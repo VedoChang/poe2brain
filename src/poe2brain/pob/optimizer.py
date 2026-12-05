@@ -21,6 +21,7 @@ from poe2brain.models.builds import (
     CalcModProvenanceRow,
     CalcSourceTotal,
     CalcStatMatch,
+    CurrentSupportImpact,
     MegalomaniacCombo,
     MegalomaniacSearchReport,
     RadiusJewelCandidate,
@@ -398,6 +399,7 @@ def rank_support_gems(
         "includeLineage": include_lineage,
         "excludeLineageConflicts": exclude_lineage_conflicts,
         "bestSwap": best_swap,
+        "dewater": dewater,
         "rankByDps": True,
         "topN": top_n,
     }
@@ -411,14 +413,7 @@ def rank_support_gems(
         params["maxTier"] = int(max_tier)
 
     timeout_s = max(service.bridge.request_timeout, 120.0)
-    if dewater:
-        with service._scratch_slot(
-            slot, prefix="supp_dewater", dewater=True, restore_slot=slot
-        ) as dewater_slot:
-            params["slot"] = dewater_slot
-            res = service.bridge.call("list_valid_supports", params, timeout=timeout_s)
-    else:
-        res = service.bridge.call("list_valid_supports", params, timeout=timeout_s)
+    res = service.bridge.call("list_valid_supports", params, timeout=timeout_s)
 
     cands: list[SupportGemCandidate] = []
     for row in res.get("supports") or []:
@@ -462,6 +457,21 @@ def rank_support_gems(
         for g in (res.get("socketedGems") or [])
         if isinstance(g, Mapping) and g.get("isSupport") and g.get("name")
     ]
+    current_support_impacts: list[CurrentSupportImpact] = []
+    for imp in res.get("currentSupportImpacts") or []:
+        if not isinstance(imp, Mapping) or not imp.get("name"):
+            continue
+        current_support_impacts.append(
+            CurrentSupportImpact(
+                support_slot=int(imp.get("supportSlot") or 0),
+                name=str(imp.get("name") or ""),
+                dps_before=float(imp.get("dpsBefore") or 0.0),
+                dps_without=float(imp.get("dpsWithout") or 0.0),
+                dps_loss_pct=float(imp.get("dpsLossPct") or 0.0),
+                dps_contribution_pct=float(imp.get("dpsContributionPct") or 0.0),
+                is_weakest=bool(imp.get("isWeakest")),
+            )
+        )
     supports_full = bool(res.get("supportsFull", len(current_supports) >= 5))
     hypothetical_extra = bool(
         res.get(
@@ -479,6 +489,7 @@ def rank_support_gems(
         ),
         active_skill_label=str(res.get("activeSkillName") or ""),
         current_supports=current_supports,
+        current_support_impacts=current_support_impacts,
         max_support_sockets=5,
         supports_full=supports_full,
         hypothetical_extra_socket=hypothetical_extra,
