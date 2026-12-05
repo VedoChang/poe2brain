@@ -171,7 +171,6 @@ def execute_craft_odds(
         and not item_text
         and len(state.mods) >= 4
     ):
-        # Evaluate Fracturing Orb directly against the target mod on the 4-mod Rare
         sp0 = engine.resolve_target(base_entry.poe2db_slug, targets[0], ilvl)
         res_f = engine.evaluate_action(
             state, set(sp0.matching_mod_ids), lv_entry.name, omens or None

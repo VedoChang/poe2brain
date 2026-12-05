@@ -296,7 +296,6 @@ def test_cn_client_phrasings_and_wegame_share_bundle_roundtrip(
 def test_wegame_item_granted_spirit_skills_and_fox_idol_bonded_mods(
     shared_pob_service: BuildService,
 ) -> None:
-    """Item-granted Spirit skills reserve 0 Spirit and Fox Idol activates sibling Bonded mods."""
     bundle = {
         "roleInfo": {"role": {"name": "精魂与雕像测试", "level": 90, "class_name": "狱术师"}},
         "roleProfile": {"skills": [{"name": "comet_player", "total_dps": 120000}]},

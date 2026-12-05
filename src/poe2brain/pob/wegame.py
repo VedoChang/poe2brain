@@ -668,7 +668,6 @@ def wegame_bundle_to_pob2_xml(
     tree_socket_bindings: list[tuple[int, int]] = []
     next_item_id = 1
 
-    # 1. Equipped gear, flasks, charms, socketed augments & equipment-socketed jewels
     inv_map = {
         "Weapon": "Weapon 1",
         "Offhand": "Weapon 2",
@@ -864,7 +863,6 @@ def wegame_bundle_to_pob2_xml(
                 (item_id, slot_name, item_display_name, g_lvl)
             )
 
-    # 2. Passive tree jewels (`GetJewels`) -> exact 31 `JEWEL_SLOTS_0_5` nodeId bindings
     raw_jewel_payload = (
         (bundle.get("jewels") or {}).get("jewel_data")
         if isinstance(bundle.get("jewels"), Mapping)
@@ -965,7 +963,6 @@ def wegame_bundle_to_pob2_xml(
             used_tree_sockets.add(target_nid)
             tree_socket_bindings.append((target_nid, jid))
 
-    # 3. Skills & Support Gems (`GetSkills`) + `roleProfile` main skill ranking
     profile_skills = (
         ((bundle.get("roleProfile") or {}).get("skills") or [])
         if isinstance(bundle.get("roleProfile"), Mapping)
@@ -1114,11 +1111,9 @@ def wegame_bundle_to_pob2_xml(
 
     use_second_ws = ws2_spirit > ws1_spirit and demanded_spirit > (100 + shared_spirit + ws1_spirit)
 
-    # 4. Campaign quest rewards -> `<Config>`
     raw_quests = [str(q) for q in (tt.get("quest_stats") or []) if str(q).strip()]
     quest_inputs, broken_faces = _quest_config_inputs(raw_quests, catalog.quests)
 
-    # Assemble canonical `<PathOfBuilding2>` XML
     xml_lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         "<PathOfBuilding2>",

@@ -641,10 +641,6 @@ return function(ctx)
 		end
 	end
 
-	-- ============================================================================
-	-- RPC Methods: Skill Group Mutations
-	-- ============================================================================
-
 	methods.paste_socket_group = function(params)
 		if not params or type(params.text) ~= "string" or params.text == "" then
 			error("params.text (socket group paste text, e.g. 'Spark 20/20  1\\n') is required", 0)

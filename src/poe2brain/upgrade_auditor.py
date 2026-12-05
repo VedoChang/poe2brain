@@ -1350,7 +1350,6 @@ def audit_build_upgrades(
                 for code, text in zip(audit.bottleneck_codes, audit.bottlenecks, strict=False)
             ]
 
-            # 1. Inspect equipped items & run <15ms batch probe across all core slots
             items_by_slot: dict[str, Mapping[str, Any]] = {
                 str(it["slot"]): it
                 for it in (insp.get("items") or [])
@@ -1508,7 +1507,7 @@ def audit_build_upgrades(
             row[1] for row in raw_slot_scores if row[0] > 0 or row[1] in topoff_raw_by_slot
         ][: max(limit_k + 1, 4)]
 
-        # 2. Resolve live Economy Divine rate (if requested & reachable; never fabricate fallback!)
+        # Resolve live Economy Divine rate (if requested & reachable; never fabricate fallback!)
         pricing_mode: PricingMode = "offline_pob2"
         offline_reason: str | None = None
         divine_exalted: float | None = None
@@ -1550,7 +1549,6 @@ def audit_build_upgrades(
                 cur_en = "Empty Slot"
                 cur_zh = "空栏位"
 
-            # 2a. Try Live Trade2 discovery when online
             live_built: UpgradeRecommendation | None = None
             if pricing_mode == "live_trade2" and divine_exalted is not None:
                 try:
@@ -1683,7 +1681,6 @@ def audit_build_upgrades(
                 candidate_pool.append(live_built)
                 continue
 
-            # 2b. Deterministic Offline PoB2 Slot Upgrade Synthesis & Verification
             with lock_ctx:
                 try:
                     weights = svc.compute_slot_trade_weights(
@@ -1935,7 +1932,6 @@ def audit_build_upgrades(
             if best_offline is not None:
                 candidate_pool.append(best_offline)
 
-        # 3. Rank by Priority Score per Divine & select Top-K within budget_divine
         candidate_pool.sort(
             key=lambda c: (
                 -c.priority_score_per_divine,
@@ -1959,7 +1955,6 @@ def audit_build_upgrades(
             cand.rank = len(selected) + 1
             selected.append(cand)
 
-        # 4. Joint PoB2 evaluation of all selected Top-K upgrades together!
         projected_dps = baseline.effective_dps
         projected_ehp = baseline.total_ehp
         baseline_resists = {

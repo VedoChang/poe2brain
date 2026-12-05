@@ -14,10 +14,6 @@ from typing import Any
 
 from poe2brain.config import get_pob2_paths
 
-# ---------------------------------------------------------------------------
-# Pure-Python Lua Table & Skill File Parser (zero indentation-fragile regex)
-# ---------------------------------------------------------------------------
-
 _LUA_TOKEN_RE = re.compile(
     r"""
     \s*(?:
@@ -402,11 +398,6 @@ def extract_granted_skill_fields(
     }
 
 
-# ---------------------------------------------------------------------------
-# Version-Agnostic TreeData/<ver> Discovery
-# ---------------------------------------------------------------------------
-
-
 def _version_sort_key(ver_name: str) -> tuple[int, ...]:
     nums = [int(p) for p in re.findall(r"\d+", ver_name)]
     return tuple(nums) if nums else (0,)
@@ -483,11 +474,6 @@ def resolve_tree_source(
             return ver, sibling_json.resolve()
         return ver, target.resolve()
     raise ValueError(f"Unsupported PoB2 tree file format: {target}")
-
-
-# ---------------------------------------------------------------------------
-# Unified PassiveTree Immutable Data Model
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -680,7 +666,6 @@ def _build_ascendancy_info(
                 exclusive_entry_by_small[p] = n_label
         entry_choices_by_notable[nid] = tuple(sorted(labels))
 
-    # 3. Assemble resolved AscendancyNodeView objects once
     resolved_nodes: dict[int, AscendancyNodeView] = {}
     notables_by_name: dict[str, AscendancyNodeView] = {}
     choice_options_by_notable: dict[str, tuple[AscendancyChoiceView, ...]] = {}
@@ -797,7 +782,6 @@ class PassiveTree:
         class_start_by_name: dict[str, int] = {}
         nodes_by_asc: dict[str, list[TreeNode]] = defaultdict(list)
 
-        # Pass 1: parse all nodes & index keys
         parsed_raw_items: list[tuple[str, int, Mapping[str, Any]]] = []
         for raw_k, raw_v in raw_nodes.items():
             if not isinstance(raw_v, Mapping):
@@ -912,7 +896,6 @@ class PassiveTree:
                     if raw_k_str.isdigit():
                         notables_by_id[int(raw_k_str)] = entry
 
-        # Pass 2: symmetrize undirected graph across `connections`, `out`, `in`
         for _raw_k_str, nid, raw_v in parsed_raw_items:
             for conn_key in ("connections", "out", "in"):
                 for entry in raw_v.get(conn_key) or ():
@@ -930,7 +913,6 @@ class PassiveTree:
 
         adjacency = {nid: frozenset(nbrs) for nid, nbrs in adj_mut.items()}
 
-        # Index multiple-choice option nodes by parent node id (symmetrized)
         mc_options_for_parent: dict[int, dict[int, TreeNode]] = defaultdict(dict)
         for nid, tnode in nodes.items():
             if not tnode.is_multiple_choice_option:
@@ -940,7 +922,6 @@ class PassiveTree:
                 if parent is not None and not parent.is_multiple_choice_option:
                     mc_options_for_parent[nbr][nid] = tnode
 
-        # Pass 3: classes & ascendancies with `replace`/`options` overrides resolved once
         classes_out: dict[str, TreeClassInfo] = {}
         ascendancies_out: dict[str, TreeAscendancyInfo] = {}
         raw_classes = raw.get("classes") or []
@@ -1150,7 +1131,6 @@ class PassiveTree:
                 sb = rem_s & -rem_s
                 rem_s ^= sb
                 sub = mask ^ sb
-                # BFS from start_idx inside `sub`
                 seen = 1 << start_idx
                 q_mask = seen
                 while q_mask:
@@ -1396,10 +1376,6 @@ class PassiveTree:
 
         return safe, articulation_count
 
-
-# ---------------------------------------------------------------------------
-# Process-Wide mtime-Cached Loader
-# ---------------------------------------------------------------------------
 
 _PASSIVE_TREE_CACHE: dict[tuple[Path, int, int], PassiveTree] = {}
 

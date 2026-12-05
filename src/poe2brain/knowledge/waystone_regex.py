@@ -332,7 +332,6 @@ def compile_minimal_stash_regex(
             chosen_tokens.append(best_tok)
             uncovered -= token_Pool[best_tok][0]
 
-        # Prune redundant tokens
         pruned: list[str] = list(chosen_tokens)
         i = 0
         while i < len(pruned):
@@ -571,7 +570,6 @@ class WaystoneRegexEngine:
         is_hybrid_es = bool(not is_ci and es >= 400.0 and life > 1.5)
         is_cooldown = bool(re.search(r"\b(cooldown|comet|hammer of the gods|chronomancer)\b", blob))
 
-        # Core universal endgame mapper hazards when a build or default profile is evaluated
         if build is not None or archetypes:
             _add_hazard("minus_max_resists")
             _add_hazard("elemental_penetration")
@@ -650,7 +648,6 @@ class WaystoneRegexEngine:
                     )
                 )
 
-        # Match explicit `avoid_keywords` against known hazards + all SQLite Waystone families
         for raw_kw in avoid_keywords or []:
             kw = raw_kw.strip()
             if not kw:
@@ -704,7 +701,6 @@ class WaystoneRegexEngine:
                     )
                 )
 
-        # Fallback sensible mapper brick defaults if neither build nor avoid_keywords were supplied
         if not hazards:
             for default_hid in DEFAULT_MAPPER_HAZARDS:
                 defn = _KNOWN_HAZARDS[default_hid]

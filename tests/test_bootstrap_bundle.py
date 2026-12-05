@@ -47,7 +47,6 @@ def _create_fake_pob2_dir(root: Path, *, include_headless: bool = True) -> Path:
         "runtime/zlib1.dll": b"MZ_ZLIB",
         "manifest.xml": b"<PoBVersion/>\n",
         "LICENSE.md": b"MIT License\n",
-        # Stripped junk directories & media/art assets:
         ".git/config": b"[core]\n",
         ".github/workflows/ci.yml": b"name: ci\n",
         "spec/Spec_spec.lua": b"-- test\n",
@@ -103,7 +102,6 @@ def test_package_pob2_engine_deterministic_and_strips_junk(tmp_path: Path) -> No
         for info in zf.infolist():
             assert info.date_time == (2026, 1, 1, 0, 0, 0)
 
-        # Kept runtime files
         expected_kept = {
             "PathOfBuilding-PoE2/LICENSE.md",
             "PathOfBuilding-PoE2/manifest.xml",
@@ -131,7 +129,6 @@ def test_package_pob2_engine_deterministic_and_strips_junk(tmp_path: Path) -> No
             "poe2_patch": POE2_PATCH,
         }
 
-    # CLI --verify-only succeeds on valid bundle and fails on tampered bundle.
     assert pkg.main(["--out-dir", str(out_a), "--verify-only"]) == 0
     zip_a.write_bytes(zip_a.read_bytes() + b"tampered")
     assert pkg.main(["--out-dir", str(out_a), "--verify-only"]) == 1
@@ -141,7 +138,6 @@ def test_package_pob2_engine_enforces_size_cap_and_required_files(tmp_path: Path
     pkg = _load_packager_module()
     assert pkg.MAX_BUNDLE_BYTES == 50 * 1024 * 1024
 
-    # 1) Hard size-cap enforcement
     big_src = _create_fake_pob2_dir(tmp_path / "big_pob2")
     (big_src / "src" / "Data" / "incompressible.lua").write_bytes(os.urandom(8192))
     cap_out = tmp_path / "cap_out"
@@ -156,7 +152,6 @@ def test_package_pob2_engine_enforces_size_cap_and_required_files(tmp_path: Path
     )
     assert rc_cap == 1
 
-    # 2) Missing src/HeadlessWrapper.lua fails cleanly
     broken_src = _create_fake_pob2_dir(tmp_path / "broken_pob2", include_headless=False)
     broken_out = tmp_path / "broken_out"
     with pytest.raises(ValueError, match="src/HeadlessWrapper.lua"):
@@ -181,17 +176,14 @@ def test_cn_bundle_url_ordering_and_zero_github_requests(
     assert cn_urls[0] == expected_gc
     assert cn_urls[-1] == expected_gh
 
-    # GameRealm.CN automatically activates GitCode-first ordering when cn=None.
     set_game_realm(GameRealm.CN)
     realm_urls = boot._pob2_engine_bundle_urls(__version__)
     assert realm_urls[0] == expected_gc
 
-    # Global ordering tries GitHub Release first, then GitCode Release.
     global_urls = boot._pob2_engine_bundle_urls(__version__, cn=False)
     assert global_urls[0] == expected_gh
     assert global_urls[1] == expected_gc
 
-    # End-to-end CN archive download from GitCode must make ZERO GitHub requests.
     pkg = _load_packager_module()
     fake_src = _create_fake_pob2_dir(tmp_path / "fake_pob2")
     assets_dir = tmp_path / "assets"
@@ -233,7 +225,6 @@ def test_sha256_verification_pass_tamper_rejection_and_sibling_fallback(
     bad_payload = b"corrupted-or-tampered-bytes"
     good_sha = hashlib.sha256(good_payload).hexdigest()
 
-    # 1) Direct expected_sha256 pass
     dest_ok = tmp_path / "ok.zip"
     used_ok = boot._download_with_mirror_fallback(
         "https://mirror1.example/ok.zip",
@@ -247,7 +238,6 @@ def test_sha256_verification_pass_tamper_rejection_and_sibling_fallback(
     assert dest_ok.read_bytes() == good_payload
     assert not dest_ok.with_name(f".{dest_ok.name}.staging").exists()
 
-    # 2) Tampered mirror 1 rejected -> falls back cleanly to valid mirror 2
     dest_fb = tmp_path / "fallback.zip"
     seen: list[str] = []
 
@@ -272,7 +262,6 @@ def test_sha256_verification_pass_tamper_rejection_and_sibling_fallback(
     assert dest_fb.read_bytes() == good_payload
     assert len(seen) == 2
 
-    # 3) All mirrors tampered -> raises RuntimeError, preserves existing dest, leaves no .staging
     dest_keep = tmp_path / "keep.zip"
     dest_keep.write_bytes(b"original-good-file")
     with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
@@ -287,7 +276,6 @@ def test_sha256_verification_pass_tamper_rejection_and_sibling_fallback(
     assert dest_keep.read_bytes() == b"original-good-file"
     assert not dest_keep.with_name(f".{dest_keep.name}.staging").exists()
 
-    # 4) Sibling pob2-engine.sha256 tamper rejection falls back from GitCode to next mirror
     pkg = _load_packager_module()
     fake_src = _create_fake_pob2_dir(tmp_path / "src_for_sibling")
     assets_dir = tmp_path / "sibling_assets"
@@ -320,7 +308,7 @@ def test_sha256_verification_pass_tamper_rejection_and_sibling_fallback(
 
 
 def test_download_http_429_503_retry_after_and_mirror_fallback(tmp_path: Path) -> None:
-    # 1) 429 (Retry-After: 3) -> 503 (Retry-After: 99, capped at 10.0) -> 200 on same mirror
+    # 429 (Retry-After: 3) -> 503 (Retry-After: 99, capped at 10.0) -> 200 on same mirror
     sleeps: list[float] = []
     attempts = {"count": 0}
 
@@ -346,7 +334,6 @@ def test_download_http_429_503_retry_after_and_mirror_fallback(tmp_path: Path) -
     assert out_1.read_bytes() == b"recovered-after-backoff"
     assert sleeps == [3.0, 10.0]
 
-    # 2) 429 exhausted on mirror 1 -> falls through to mirror 2
     sleeps_fb: list[float] = []
     seen_hosts: list[str] = []
 
@@ -475,7 +462,6 @@ def test_download_atomic_staging_range_resume_and_idle_timeout(
     assert range_headers == [None, f"bytes={split_at}-"]
     assert sleeps == [1.0]
 
-    # Verify hardened idle-read timeout profile
     assert len(captured_timeouts) == 1
     t = captured_timeouts[0]
     assert t.connect == 12.0
@@ -494,7 +480,6 @@ def test_release_workflow_routes_bundle_only_to_github_and_gitcode() -> None:
     release_job = m_release.group(1)
     pypi_job = m_pypi.group(1)
 
-    # Split release job into named steps in order.
     step_matches = list(re.finditer(r"^      - name: (.+)\n", release_job, re.M))
     steps: list[tuple[str, str]] = []
     for idx, m in enumerate(step_matches):
@@ -513,7 +498,6 @@ def test_release_workflow_routes_bundle_only_to_github_and_gitcode() -> None:
     upload_idx = step_names.index("Upload dist artifacts")
     publish_rel_idx = step_names.index("Create or update GitHub Release & CN GitCode Mirror")
 
-    # Order: build -> smoke test -> package PoB2 engine bundle -> upload dist -> release
     assert build_idx < smoke_idx < pkg_idx < upload_idx < publish_rel_idx
 
     pkg_body = steps[pkg_idx][1]

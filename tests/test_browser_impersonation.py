@@ -149,10 +149,6 @@ def test_host_allowlist_is_third_party_only(monkeypatch: pytest.MonkeyPatch) -> 
     assert not impersonate.impersonation_allowed("https://github.com/lifan-builds/poe2brain")
 
 
-# ----------------------------------------------------------------------
-# impersonate.py internals (fake curl session, no network)
-# ----------------------------------------------------------------------
-
 import threading  # noqa: E402
 
 from poe2brain.ninja.protobuf import encode_ndic_dictionary  # noqa: E402
@@ -249,11 +245,6 @@ def test_per_host_sessions_are_independent(fake_session_inject) -> None:
     assert fake_ninja.calls[-1] == ("GET", "https://poe.ninja/a")
     assert fake_pobbin.calls[-1] == ("GET", "https://pobb.in/b")
     assert all(u.startswith("https://poe.ninja") for _, u in fake_ninja.calls)
-
-
-# ----------------------------------------------------------------------
-# get_text path + service-level integration
-# ----------------------------------------------------------------------
 
 
 def test_get_text_impersonation_fallback(

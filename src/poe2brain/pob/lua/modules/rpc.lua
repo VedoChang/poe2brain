@@ -114,7 +114,6 @@ return function(ctx)
 	end
 
 	local function runRpcLoop()
-		-- Optional startup banner if POB2_READY_BANNER=1 is set
 		if os.getenv("POB2_READY_BANNER") == "1" then
 			writeFrame({
 				jsonrpc = "2.0",

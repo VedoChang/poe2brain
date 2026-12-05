@@ -26,10 +26,6 @@ from poe2brain.trade.stat_matcher import (
     resolve_natural_stat,
 )
 
-# ---------------------------------------------------------------------------
-# 16 Real PoE2 Golden Item Fixtures (Ctrl+C & Ctrl+Alt+C)
-# ---------------------------------------------------------------------------
-
 FIXTURE_01_CROSSBOW_ALL_MODS = """Item Class: Crossbows
 Rarity: Rare
 Storm Core
@@ -412,7 +408,6 @@ def test_ee2_bundle_load_and_attribution() -> None:
 def test_parse_16_diverse_poe2_items() -> None:
     bundle = get_default_bundle()
 
-    # 1. Crossbow with all modifier types
     xbow = parse_clipboard_item(FIXTURE_01_CROSSBOW_ALL_MODS, bundle)
     assert resolve_trade_category(xbow, bundle) == "weapon.crossbow"
     assert xbow.rarity == ItemRarity.RARE
@@ -436,7 +431,6 @@ def test_parse_16_diverse_poe2_items() -> None:
     assert frac_mods[0].roll_ranges[0].min == 1.0 and frac_mods[0].roll_ranges[0].max == 16.0
     assert frac_mods[0].trade_stat_ids
 
-    # 2. Plain Ctrl+C Bow with Bonded Shaman Runes
     bow = parse_clipboard_item(FIXTURE_02_PLAIN_CTRL_C_BONDED_BOW, bundle)
     assert resolve_trade_category(bow, bundle) == "weapon.bow"
     rune_mods = [m for m in bow.mods if m.domain == ModDomain.RUNE]
@@ -444,14 +438,12 @@ def test_parse_16_diverse_poe2_items() -> None:
     assert sum(1 for m in rune_mods if m.bonded) == 2
     assert any(m.domain == ModDomain.DESECRATED for m in bow.mods)
 
-    # 3. Sceptre with Spirit & Granted Skill
     sceptre = parse_clipboard_item(FIXTURE_03_SCEPTRE_SPIRIT, bundle)
     assert sceptre.spirit == 152
     assert sceptre.rune_sockets == 1
     assert resolve_trade_category(sceptre, bundle) == "weapon.sceptre"
     assert "Level 17 Purity of Lightning" in sceptre.granted_skills
 
-    # 4. Amulet with Catalyst Quality + Anoint Enchant + Fractured + Desecrated
     amulet = parse_clipboard_item(FIXTURE_04_AMULET_CATALYST_ANOINT, bundle)
     assert amulet.quality == 20
     assert amulet.catalyst_type == "Caster Modifiers"
@@ -460,12 +452,10 @@ def test_parse_16_diverse_poe2_items() -> None:
     assert "|" in ench[0].trade_stat_ids[0]
     assert amulet.fractured is True
 
-    # 5. Sanctified Ring
     sanc = parse_clipboard_item(FIXTURE_05_SANCTIFIED_RING, bundle)
     assert sanc.sanctified is True
     assert sanc.corrupted is False
 
-    # 6. Twice Corrupted 3-Socket Body Armour + Note
     cuirass = parse_clipboard_item(FIXTURE_06_TWICE_CORRUPTED_THREE_RUNES, bundle)
     assert cuirass.corrupted is True
     assert cuirass.twice_corrupted is True
@@ -473,7 +463,6 @@ def test_parse_16_diverse_poe2_items() -> None:
     assert cuirass.armour == 3075
     assert cuirass.note == "~b/o 10 divine"
 
-    # 7. Unique Focus (strips flavour prose cleanly)
     focus = parse_clipboard_item(FIXTURE_07_UNIQUE_FOCUS, bundle)
     assert focus.rarity == ItemRarity.UNIQUE
     assert focus.name == "The Eternal Spark"
@@ -481,13 +470,11 @@ def test_parse_16_diverse_poe2_items() -> None:
     assert resolve_trade_category(focus, bundle) == "armour.focus"
     assert len(focus.mods) == 5
 
-    # 8. Unidentified Tier 4 Magic Ring
     unid = parse_clipboard_item(FIXTURE_08_UNIDENTIFIED_TIER_RING, bundle)
     assert unid.identified is False
     assert unid.unidentified_tier == 4
     assert unid.base_type == "Sapphire Ring"
 
-    # 9. Waystone Tier 16
     ws = parse_clipboard_item(FIXTURE_09_WAYSTONE_T16, bundle)
     assert resolve_trade_category(ws, bundle) == "map.waystone"
     assert ws.waystone_tier == 16
@@ -495,31 +482,26 @@ def test_parse_16_diverse_poe2_items() -> None:
     assert ws.waystone_drop_chance_pct == 90
     assert any(m.unscalable for m in ws.mods)
 
-    # 10. Precursor Tablet
     tab = parse_clipboard_item(FIXTURE_10_PRECURSOR_TABLET, bundle)
     assert resolve_trade_category(tab, bundle) == "map.tablet"
     assert len([m for m in tab.mods if m.domain == ModDomain.IMPLICIT]) == 2
     assert tab.corrupted is True
 
-    # 11. Inscribed Ultimatum
     ult = parse_clipboard_item(FIXTURE_11_INSCRIBED_ULTIMATUM, bundle)
     assert ult.area_level == 80
     assert resolve_trade_category(ult, bundle) == "map.ultimatum"
 
-    # 12. Charm
     charm = parse_clipboard_item(FIXTURE_12_CHARM, bundle)
     assert resolve_trade_category(charm, bundle) == "flask.charm"
     assert charm.base_type == "Silver Charm"
     assert charm.quality == 14
     assert len([m for m in charm.mods if m.domain == ModDomain.EXPLICIT]) == 2
 
-    # 13. Uncut Skill Gem (Level 19)
     uncut = parse_clipboard_item(FIXTURE_13_UNCUT_SKILL_GEM, bundle)
     assert uncut.gem_level == 19
     assert uncut.base_type == "Uncut Skill Gem"
     assert len(uncut.mods) == 0
 
-    # 14. Meta Skill Gem (missing Item Class:)
     meta = parse_clipboard_item(FIXTURE_14_META_SKILL_GEM, bundle)
     assert meta.rarity == ItemRarity.GEM
     assert resolve_trade_category(meta, bundle) == "gem.metagem"
@@ -527,7 +509,6 @@ def test_parse_16_diverse_poe2_items() -> None:
     assert meta.spirit_reservation == 60
     assert meta.gem_sockets == 4
 
-    # 15. Active 5-Socket Corrupted 20/20 Skill Gem
     spark = parse_clipboard_item(FIXTURE_15_ACTIVE_SKILL_GEM, bundle)
     assert resolve_trade_category(spark, bundle) == "gem.activegem"
     assert spark.gem_level == 20
@@ -535,7 +516,6 @@ def test_parse_16_diverse_poe2_items() -> None:
     assert spark.gem_sockets == 5
     assert spark.corrupted is True
 
-    # 16. Jewel with Unrevealed Desecrated affixes
     jwl = parse_clipboard_item(FIXTURE_16_JEWEL_UNREVEALED_DESECRATED, bundle)
     assert resolve_trade_category(jwl, bundle) == "jewel"
     assert jwl.veiled_desecrated is True
@@ -850,12 +830,10 @@ def test_trade_advisor_routing_and_deduplication() -> None:
     advisor = TradeAdvisor(economy=econ, trade2=t2)  # type: ignore[arg-type]
 
     try:
-        # 1. Uncut Skill Gem fast-routes to EconomyService without touching Trade2
         gem_res = advisor.price_check_item(FIXTURE_13_UNCUT_SKILL_GEM)
         assert gem_res.estimated_exalted == 45.0
         assert "payload" not in captured
 
-        # 2. Rare Amulet routes to Trade2, deduplicating FixerGuy#0001 and flagging Instant Buyout
         rare_res = advisor.price_check_item(
             FIXTURE_04_AMULET_CATALYST_ANOINT, securable_only=False
         )
@@ -875,7 +853,6 @@ def test_trade_advisor_routing_and_deduplication() -> None:
 
 
 def test_live_trade_advisor_candidates_with_pob2_text() -> None:
-    """Live round-trip: find real PoE2 Boots upgrades in Forbidden Rites with ready PoB2 text."""
     advisor = TradeAdvisor()
     res = advisor.find_trade_candidates(
         league="Forbidden Rites",

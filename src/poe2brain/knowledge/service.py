@@ -277,7 +277,6 @@ class KnowledgeService:
                         pts,
                     )
 
-        # Direct CJK trigram FTS5 + entity_names lookup when raw query contains CJK
         if re.search(r"[\u3400-\u9fff]", query):
             cjk_q = query.strip()
             if len(cjk_q) >= 3:
@@ -409,7 +408,6 @@ class KnowledgeService:
                     base_pts = existing[0] if existing else 8.0
                     _record_hit(dtype, str(r["id"]), t_str, str(r["category"]), base_pts + bonus)
 
-        # Include runeforge_recipes (882 Verisium Anvil & Kalguuran Remnant recipes)
         if doc_type_filter in (None, "runeforge_recipe"):
             rf_noise = {"alloy", "remnant", "recipe"}
             rf_terms = [
@@ -488,7 +486,6 @@ class KnowledgeService:
                 if len(seen_stat) >= 4:
                     break
 
-        # Include PoE2 0.5.5 8 Classes & 23 Ascendancies (+ notable names) from MetaService
         if doc_type_filter in (None, "ascendancy", "class"):
             meta_svc = self._get_meta_service()
             if meta_svc is not None:

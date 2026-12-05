@@ -131,14 +131,12 @@ class FakePob2Bridge:
                     new_runes = self._extract_runes(item_text)
                     it["runes"] = new_runes
                     it["raw"] = item_text
-                    # Apply exact net rune stat delta on the scratch slot
                     for rn in old_runes:
                         for stat_k, val in _SIMULATED_RUNE_GAINS.get(rn, {}).items():
                             stats[stat_k] = float(stats.get(stat_k, 0.0)) - val
                     for rn in new_runes:
                         for stat_k, val in _SIMULATED_RUNE_GAINS.get(rn, {}).items():
                             stats[stat_k] = float(stats.get(stat_k, 0.0)) + val
-                    # Cap displayed elemental resists at 75 while tracking overcap
                     for elem in ("Fire", "Cold", "Lightning"):
                         rk = f"{elem}Resist"
                         ok = f"{elem}ResistOverCap"
@@ -214,11 +212,6 @@ class FakePob2Bridge:
 
 def _make_service(bridge: FakePob2Bridge) -> BuildService:
     return BuildService(bridge=bridge, owns_bridge=False)
-
-
-# ==============================================================================
-# 1. fix_build_gaps tests
-# ==============================================================================
 
 
 def test_fix_gaps_full_cascade_with_quests_runes_catalysts_passives_and_pob_verify() -> None:
@@ -431,23 +424,18 @@ def test_fix_gaps_full_cascade_with_quests_runes_catalysts_passives_and_pob_veri
         verify_in_pob=True,
     )
 
-    # Initial deficits accurately captured
     assert report.deficits_before.fire_resist_gap == 26.0
     assert report.deficits_before.cold_resist_gap == 18.0
     assert report.deficits_before.lightning_resist_gap == 0.0
     assert report.deficits_before.chaos_resist_gap == 25.0
     assert report.deficits_before.str_gap == 30
 
-    # Stage 1: Quest rewards picked Blackjaw (+10 Fire) and Ngamahu's Test (+5 Str),
-    # skipping Qimah's negative-resist Experience option.
     quest_steps = [s for s in report.steps if s.stage == "quest_rewards"]
     assert len(quest_steps) == 2
     assert any("Blackjaw" in s.slot_or_target and s.gains.get("fire") == 10.0 for s in quest_steps)
     assert any("Ngamahu" in s.slot_or_target and s.gains.get("str") == 5.0 for s in quest_steps)
     assert not any("Qimah" in s.slot_or_target for s in quest_steps)
 
-    # Stage 2: Socket-bound augment on Helmet MUST be preserved verbatim in PoB2 equip_item call!
-    # Cold gap (18%) > Fire gap after Blackjaw (16%), so Helmet gets Glacial & Boots Desert.
     assert report.pob_verified is True
     assert any("Atziri's Soul Core of Devotion" in n for n in report.notes)
     helmet_calls = [txt for (_s, eq, txt) in bridge.equipped_calls if eq == "Helmet"]
@@ -456,7 +444,6 @@ def test_fix_gaps_full_cascade_with_quests_runes_catalysts_passives_and_pob_veri
     assert "Rune: Greater Glacial Rune" in helmet_calls[0]
     assert "Rune: Greater Iron Rune" not in helmet_calls[0]
 
-    # Scratch slot must be cleaned up cleanly after PoB2 verification
     assert len(bridge.deleted_slots) == 1
     assert bridge.deleted_slots[0].startswith("__fixgaps_")
     assert bridge.active_slot == "main"
@@ -470,7 +457,6 @@ def test_fix_gaps_full_cascade_with_quests_runes_catalysts_passives_and_pob_veri
     assert any(
         "Gloves" in s.slot_or_target and "Soul Core of Tacati" in s.action for s in rune_steps
     )
-    # Weapon 1 received Perfect Robust Rune (+15 Str) for the 25-point Str gap (>12!)
     assert any(
         "Weapon 1" in s.slot_or_target and "Perfect Robust Rune" in s.action for s in rune_steps
     )
@@ -478,7 +464,6 @@ def test_fix_gaps_full_cascade_with_quests_runes_catalysts_passives_and_pob_veri
     assert report.pob_verified_resists_after["cold"] == 75.0
     assert report.pob_verified_resists_after["chaos"] == 48.0  # 35 + 13
 
-    # Stage 3: Jewellery 20% catalysts applied to Ring 1 & Ring 2, NEVER to Corrupted Amulet!
     cat_steps = [s for s in report.steps if s.stage == "jewellery_catalysts"]
     assert any("Ring 1" in s.slot_or_target and "Adaptive Catalyst" in s.action for s in cat_steps)
     ring1_step = next(s for s in cat_steps if "Ring 1" in s.slot_or_target)
@@ -490,7 +475,6 @@ def test_fix_gaps_full_cascade_with_quests_runes_catalysts_passives_and_pob_veri
     assert ring2_step.gains["chaos"] == 6.0
     assert not any("Amulet" in s.slot_or_target for s in cat_steps)
 
-    # Stage 4: Passive nodes resolved Str (+10, 2 pts) and Chaos (+10, 1 pt) within 3-pt budget
     passive_steps = [s for s in report.steps if s.stage == "passive_nodes"]
     assert len(passive_steps) == 2
     gold_lvl88 = estimate_poe2_gold_respec(88).gold_per_passive_point
@@ -499,7 +483,6 @@ def test_fix_gaps_full_cascade_with_quests_runes_catalysts_passives_and_pob_veri
     chaos_node_step = next(s for s in passive_steps if "Wither Ward" in s.action)
     assert f"{gold_lvl88:,} Gold" in chaos_node_step.cost_summary
 
-    # Stage 5: Every gap fully resolved!
     assert report.all_gaps_resolved is True
     assert not report.deficits_after.has_any_gap()
     assert report.next_gear_recommendations == []
@@ -570,7 +553,6 @@ def test_fix_gaps_ci_skips_chaos_and_preserves_existing_resist_runes() -> None:
     assert report.all_gaps_resolved is True
     assert not any("Tacati" in s.action for s in report.steps)
 
-    # Greater Desert Rune MUST remain alongside the new Greater Glacial Rune so Fire stays 75%!
     body_calls = [txt for (_s, eq, txt) in bridge.equipped_calls if eq == "Body Armour"]
     assert len(body_calls) == 1
     assert "Rune: Greater Desert Rune" in body_calls[0]
@@ -659,7 +641,6 @@ def test_fix_gaps_jewellery_catalyst_helpers_exact_math() -> None:
     )
     assert a_gain == {"str": 4, "dex": 4, "int": 2}
 
-    # Already at 20% same catalyst returns zero gain
     _, zero_gain = _compute_catalyst_gain(
         lines,
         catalyst_kind="attribute",
@@ -669,7 +650,6 @@ def test_fix_gaps_jewellery_catalyst_helpers_exact_math() -> None:
     )
     assert zero_gain == {}
 
-    # Xoph's Catalyst scales "+15% to all Elemental Resistances" by +3% each
     r_gain, _ = _compute_catalyst_gain(
         lines,
         catalyst_kind="fire",
@@ -679,7 +659,6 @@ def test_fix_gaps_jewellery_catalyst_helpers_exact_math() -> None:
     )
     assert r_gain == {"fire": 3.0, "cold": 3.0, "lightning": 3.0}
 
-    # Parser ignores negative resist lines and handles dual attributes cleanly
     rg, ag = _parse_stat_gains(
         "+12% to Fire and Cold Resistances; +10 to Strength and Intelligence; "
         "-5% to Fire Resistance"
@@ -688,13 +667,7 @@ def test_fix_gaps_jewellery_catalyst_helpers_exact_math() -> None:
     assert ag == {"str": 10, "int": 10}
 
 
-# ==============================================================================
-# 2. optimize_spirit_reservations & exact 0/1 knapsack tests
-# ==============================================================================
-
-
 def test_real_sqlite_spirit_skill_mechanics_lookup() -> None:
-    """Verify real Patch 0.5.5 SQLite skill_mechanics lookups for key Spirit buffs & supports."""
     ks = KnowledgeService()
     expected = {
         "Clarity I": 10,
@@ -718,7 +691,6 @@ def test_real_sqlite_spirit_skill_mechanics_lookup() -> None:
         assert resolved == name
         assert cost == exp_cost, f"Expected {name} = {exp_cost} Spirit, got {cost}"
 
-    # Shorthand without Roman numeral ("Clarity") resolves cleanly to "Clarity I" (10)
     resolved_short, cost_short, _ = _lookup_skill_mechanics(ks, "Clarity")
     assert resolved_short == "Clarity I"
     assert cost_short == 10
@@ -891,7 +863,6 @@ def test_optimize_spirit_normal_headroom_provenance_support_adders_and_both_weap
 
     report = optimize_spirit_reservations(svc, slot="main", objective="balanced")
 
-    # Both Weapon Set 1 and Weapon Set 2 pools audited
     assert len(report.weapon_set_pools) == 2
     ws1, ws2 = report.weapon_set_pools[0], report.weapon_set_pools[1]
     assert ws1.weapon_set == 1 and ws1.spirit_total == 160 and ws1.spirit_reserved == 70
@@ -899,15 +870,12 @@ def test_optimize_spirit_normal_headroom_provenance_support_adders_and_both_weap
     assert ws2.weapon_set == 2 and ws2.spirit_total == 160 and ws2.spirit_reserved == 100
     assert ws2.spirit_unreserved == 60 and "Blink" in ws2.active_skill_names
 
-    # Provenance rows extracted from explain_calc("Spirit")
     assert len(report.spirit_sources) == 2
     assert sum(src.amount for src in report.spirit_sources) == 160.0
 
-    # Support adder Clarity I (+10) detected on Herald of Ice
     herald = next(r for r in report.current_reservations if r.skill_name == "Herald of Ice")
     assert "Clarity I (+10)" in herald.support_adders
 
-    # Free headroom (90 Spirit >= 10) packed archetype-appropriate SQLite candidates
     assert report.infeasible_locks is False
     assert report.reserved_after <= 160
     assert len(report.added_candidates) >= 1
@@ -1012,7 +980,6 @@ def test_optimize_spirit_overflow_resolution_locks_excludes_and_extra_spirit() -
     bridge = FakePob2Bridge(summary)
     svc = _make_service(bridge)
 
-    # 1. Default overflow resolution: budget 70 fits two 30-Spirit buffs + Clarity I (10) = 70!
     rep_over = optimize_spirit_reservations(svc, slot="main", objective="ehp")
     assert rep_over.weapon_set_pools[0].is_overflowing is True
     assert rep_over.reserved_after == 70
@@ -1022,7 +989,6 @@ def test_optimize_spirit_overflow_resolution_locks_excludes_and_extra_spirit() -
     assert rep_over.next_breakpoint.additional_spirit_needed == 30
     assert any("Campaign Spirit" in w for w in rep_over.next_breakpoint.ways_to_gain)
 
-    # 2. Must-include lock + exclude_skills: lock Arctic Armour, exclude Grim Feast
     rep_lock = optimize_spirit_reservations(
         svc,
         slot="main",
@@ -1036,7 +1002,6 @@ def test_optimize_spirit_overflow_resolution_locks_excludes_and_extra_spirit() -
     assert rep_lock.reserved_after <= 70
     assert rep_lock.infeasible_locks is False
 
-    # 3. Infeasible include_skills lock: Archmage (100) + Blink (60) exceeds budget 70
     rep_infeas = optimize_spirit_reservations(
         svc,
         slot="main",
@@ -1047,7 +1012,6 @@ def test_optimize_spirit_overflow_resolution_locks_excludes_and_extra_spirit() -
     assert rep_infeas.next_breakpoint.kind == "resolve_overflow"
     assert rep_infeas.next_breakpoint.additional_spirit_needed == 90  # 160 - 70
 
-    # 4. extra_spirit=30 resolves overflow completely so ALL 4 equipped skills fit!
     rep_extra = optimize_spirit_reservations(svc, slot="main", extra_spirit=30)
     assert rep_extra.capacity == 100
     assert rep_extra.reserved_after == 100
@@ -1101,7 +1065,6 @@ def test_optimize_spirit_objective_changes_selection_with_candidate_skills() -> 
 
 
 def test_fix_gaps_already_capped_returns_zero_steps() -> None:
-    """An already-capped build returns all_gaps_resolved=True with zero repair steps."""
     summary = {
         "character": {"level": 90},
         "stats": {
@@ -1261,7 +1224,6 @@ def test_fix_gaps_regressions_surplus_decrement_dual_chaos_non_player_catalyst_s
 ) -> None:
     from poe2brain.knowledge.db import GamedataDB
 
-    # 1. Dual Chaos resist parsing + Minion / Ally / Totem / Small Passive in Radius exclusion
     rg_dual, ag_dual = _parse_stat_gains(
         "+15% to Fire and Chaos Resistances; "
         "+12% to Cold and Chaos Resistances; "
@@ -1274,8 +1236,6 @@ def test_fix_gaps_regressions_surplus_decrement_dual_chaos_non_player_catalyst_s
     assert rg_dual == {"fire": 15.0, "cold": 12.0, "lightning": 10.0, "chaos": 37.0}
     assert ag_dual == {}
 
-    # 2. Stage 2 multi-rune surplus decrement (95% Fire w/ 2x +18% Desert Runes -> only 1 replaced)
-    #    AND verify_in_pob=False overwritten-rune stat deduction preventing Stage 3 Fire uncap!
     db_enters = 0
     db_exits = 0
     orig_enter = GamedataDB.__enter__
@@ -1366,7 +1326,6 @@ def test_fix_gaps_regressions_surplus_decrement_dual_chaos_non_player_catalyst_s
     assert rep_no_pob.deficits_after.cold_resist_gap == 18.0
     assert db_enters == db_exits >= 2
 
-    # 3. Stage 3 Catalyst swap allowed ONLY when Fire surplus covers lost Fire Catalyst bonus
     safe_swap_summary = copy.deepcopy(multi_rune_summary)
     safe_swap_summary["items"] = [multi_rune_summary["items"][1]]  # Ring 1 only, no runes
     safe_swap_summary["stats"]["FireResistOverCap"] = 10.0  # 85% Fire -> 85 - 6 = 79 >= 75!
@@ -1383,7 +1342,6 @@ def test_fix_gaps_regressions_surplus_decrement_dual_chaos_non_player_catalyst_s
     assert cat_steps[0].gains == {"cold": 6.0, "fire": -6.0}
     assert rep_cat_ok.all_gaps_resolved is True
 
-    # 4. Stage 4 addresses 3rd deficit while points_left > 0 ([:2] truncation removed)
     three_gap_summary = {
         "character": {"level": 80},
         "stats": {
@@ -1464,7 +1422,6 @@ def test_spirit_knapsack_fast_path_db_close_cli_objectives_and_real_ws2(
     from poe2brain.knowledge.db import GamedataDB
     from poe2brain.pob.bridge import POB_SOCKET_ENV_VAR
 
-    # 1. O(1) fast-path in solve_spirit_knapsack when rem_cap >= sum(costs) (50M capacity, gcd=1)
     prime_items = [
         SpiritSkillReservation(skill_name="Prime17", cost=17, value_score=20.0),
         SpiritSkillReservation(skill_name="Prime31", cost=31, value_score=35.0),
@@ -1475,7 +1432,6 @@ def test_spirit_knapsack_fast_path_db_close_cli_objectives_and_real_ws2(
     assert drop_fast == []
     assert [it.skill_name for it in sel_fast] == ["Prime17", "Prime31", "Prime43"]
 
-    # 2. GamedataDB closed via context manager in optimize_spirit_reservations
     db_enters = 0
     db_exits = 0
     orig_enter = GamedataDB.__enter__
@@ -1494,7 +1450,6 @@ def test_spirit_knapsack_fast_path_db_close_cli_objectives_and_real_ws2(
     monkeypatch.setattr(GamedataDB, "__enter__", _spy_enter)
     monkeypatch.setattr(GamedataDB, "__exit__", _spy_exit)
 
-    # 3. Real headless PoB2 Weapon Set 2 Spirit pool without audit_build
     ws2_xml = """<PathOfBuilding2>
       <Build level="80" targetVersion="0_1" mainSocketGroup="1"/>
       <Tree activeSpec="1">
@@ -1533,7 +1488,6 @@ Implicits: 0
     assert real_rep.weapon_set_pools[1].spirit_total > real_rep.weapon_set_pools[0].spirit_total
     assert db_enters == db_exits >= 1
 
-    # 4. CLI `poe2 pob spirit --objective balanced|dps|ehp` works without crashing!
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(cache_dir))
@@ -1568,7 +1522,6 @@ def test_pob2_measured_spirit_scoring_and_sqlite_augment_catalog(
     from poe2brain.knowledge.db import GamedataDB
     from poe2brain.pob.fix_gaps.parsers import AugmentSlotCatalog
 
-    # 1. AugmentSlotCatalog loads rune values directly from SQLite augments
     with GamedataDB() as db:
         cat = AugmentSlotCatalog(KnowledgeService(db=db))
         ele_specs = cat.ele_resist_specs()
@@ -1583,7 +1536,6 @@ def test_pob2_measured_spirit_scoring_and_sqlite_augment_catalog(
         assert g_str[:2] == ("Greater Robust Rune", 12)
         assert p_str[:2] == ("Perfect Robust Rune", 15)
 
-    # 2. Modeled Spirit skills (Archmage) are measured in PoB2 before static fallback (Blink)
     slot = "spirit_measured_real"
     shared_pob_service.create_character("Sorceress", "Stormweaver", level=85, slot=slot)
     shared_pob_service.set_gem_links(

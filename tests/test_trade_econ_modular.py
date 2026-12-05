@@ -61,7 +61,6 @@ def test_submodules_have_zero_circular_import_on_economy(leaf_filename: str) -> 
                 imported = {a.name for a in node.names}
                 assert "economy" not in imported, f"{leaf_filename} must not import economy"
 
-    # Also verify standalone load without poe2brain.trade.economy in sys.modules
     code = (
         "import importlib.util, sys; "
         f"spec = importlib.util.spec_from_file_location('_leaf', {str(src_path)!r}); "
@@ -213,7 +212,6 @@ def test_economy_bosses_drop_tables_warnings_and_ev_math() -> None:
     assert notes["Against the Darkness"] == economy_bosses.VARIABLE_ROLL_FLOOR_WARNING
     assert notes["Temporalis"] == economy_bosses.TEMPORALIS_NO_HIT_NOTE
 
-    # Encounter filter returns matching encounter only
     filtered = economy_bosses.calculate_boss_ev(
         "Forbidden Rites",
         divine_exalted=450.0,
@@ -295,7 +293,6 @@ def test_economy_sources_reliquary_disambiguation_and_sanitization() -> None:
     assert bulk["prismatic-alloy"].exalted == pytest.approx(25.0)
     assert bulk["recombinator"] is None
 
-    # Canonical sanitize_crafting_quotes supports reference_prices lowball/spike guards + anomalies
     anomalies: list[str] = []
     sanitized = economy_sources.sanitize_crafting_quotes(
         {
@@ -324,7 +321,6 @@ def test_economy_sources_reliquary_disambiguation_and_sanitization() -> None:
     assert sanitized["aug"].exalted == pytest.approx(0.2)
     assert len(anomalies) == 2
 
-    # Round-trip snapshot serialization
     exported = economy_sources.export_snapshot_dict(snap, updated_at="2026-12-03T00:00:00Z")
     restored = economy_sources.load_snapshot_from_dict(exported, fetched_at=2000.0)
     assert restored.rates.divine_exalted == pytest.approx(450.0)
@@ -364,7 +360,6 @@ def test_monkeypatch_compatibility_on_economy_module_and_service(
         assert leagues[0].divine_exalted == pytest.approx(420.0)
         assert any(u.endswith("/poe2/Leagues") for u in calls)
 
-        # Instance-level monkeypatch of get_reference_rates + get_price flows into compare_boss_ev
         monkeypatch.setattr(
             econ,
             "get_reference_rates",
@@ -394,7 +389,6 @@ def test_monkeypatch_compatibility_on_economy_module_and_service(
         assert boss_rep["encounters"][0]["entry_cost_exalted"] == 100.0
         assert boss_rep["encounters"][0]["jackpot_to_ticket_ratio"] == 25.0
 
-        # Module-level monkeypatch of _build_league_snapshot is honored by _ensure_snapshot
         sentinel_snap = economy._LeagueSnapshot(
             fetched_at=123.0,
             rates=economy.ReferenceRates(

@@ -671,7 +671,6 @@ def prune_passive_nodes(
     )
     tree_graph = load_passive_tree_graph(tree_path)
 
-    # Index node metadata from both PoB summary and tree.json
     meta_by_id: dict[int, dict[str, Any]] = {}
     ascendancy_ids: set[int] = set()
     class_start_ids: set[int] = set()
@@ -725,7 +724,6 @@ def prune_passive_nodes(
     main_alloc = set(alloc_ids) - ascendancy_ids
     warnings: list[str] = []
 
-    # Check whether tree_graph covers edges among these allocated nodes
     graph_has_edges = False
     if tree_graph is not None and len(main_alloc) >= 2:
         graph_has_edges = any(
@@ -927,7 +925,6 @@ def analyze_weapon_set_tree(
     weapon_swap = summary.get("weaponSwap") or {}
     tree_graph = load_passive_tree_graph(tree_path)
 
-    # Extract explicit WS1 / WS2 node records from `tree`
     ws1_map: dict[int, WeaponSetNodeInfo] = {}
     ws2_map: dict[int, WeaponSetNodeInfo] = {}
 
@@ -1022,7 +1019,6 @@ def analyze_weapon_set_tree(
     ws2_skills = [b.skill_name for b in skill_bindings if b.weapon_set == "Set 2"]
     shared_skills = [b.skill_name for b in skill_bindings if b.weapon_set == "Both"]
 
-    # Check alternate-set safety traps if `weaponSwap.alternateStats` is available
     alt_raw = weapon_swap.get("alternateStats")
     if isinstance(alt_raw, Mapping) and alt_raw:
         alt_stats = _to_build_stats(
@@ -1073,7 +1069,6 @@ def analyze_weapon_set_tree(
             "debuff/boss/mobility skills to Set 2 so PoE2 auto-swaps on cast."
         )
 
-    # Concrete split recommendations grounded in the build's actual skills
     roles = _classify_skill_roles(skill_bindings, stats.active_skills, stats.main_skill)
     recommendations: list[WeaponSetSplitRecommendation] = []
 

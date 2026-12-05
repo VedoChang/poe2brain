@@ -74,11 +74,6 @@ GGG_OAUTH_API_BASE_URL: str = "https://api.pathofexile.com"
 POENINJA_BUILD_INDEX_URL: str = f"{POENINJA_POE2_BASE_URL}/data/build-index-state"
 
 
-# ---------------------------------------------------------------------------
-# Pydantic v2 Schemas
-# ---------------------------------------------------------------------------
-
-
 class AscendancyChoiceOption(Poe2Model):
     node_id: int
     name: str
@@ -269,11 +264,6 @@ class LadderMetaReport(Poe2Model):
     source_notes: list[str] = Field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# MetaService Implementation
-# ---------------------------------------------------------------------------
-
-
 def _score_to_tier(
     score: float, *, s_cut: float, a_cut: float, b_cut: float
 ) -> Literal["S", "A", "B", "C"]:
@@ -386,17 +376,12 @@ class MetaService:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    # ------------------------------------------------------------------
-    # 1. Version-Agnostic PassiveTree Class & Ascendancy Parsing
-    # ------------------------------------------------------------------
-
     @property
     def tree_version(self) -> str:
         self._ensure_tree_loaded()
         return self._passive_tree.tree_version if self._passive_tree is not None else "unknown"
 
     def get_tree(self) -> PassiveTree:
-        """Return the loaded version-agnostic `PassiveTree`."""
         self._ensure_tree_loaded()
         assert self._passive_tree is not None
         return self._passive_tree
@@ -774,13 +759,12 @@ class MetaService:
                 ascendancies=details,
             )
 
-        # 1. Exact or alias match on Ascendancy (live PassiveTree always wins over trap list)
+        # Exact or alias match on Ascendancy (live PassiveTree always wins over trap list)
         asc_match = self._norm_to_asc.get(norm)
         if asc_match is not None:
             detail = self._asc_details_by_name[asc_match]
             return _finalize("ascendancy", detail.class_name, [detail])
 
-        # 2. Exact match on Base Class
         cls_match = self._norm_to_class.get(norm)
         if cls_match is not None:
             cls_summary = self._classes_by_name[cls_match]
@@ -790,7 +774,6 @@ class MetaService:
         if norm in POE1_OR_UNRELEASED_TRAP_CLASSES:
             raise LookupError(POE1_OR_UNRELEASED_TRAP_CLASSES[norm])
 
-        # 3. Substring or fuzzy match across Ascendancies and Classes
         for k_norm, target_asc in self._norm_to_asc.items():
             if norm in k_norm or k_norm in norm:
                 detail = self._asc_details_by_name[target_asc]
@@ -814,10 +797,6 @@ class MetaService:
             f"No PoE2 {POE2_PATCH} Ascendancy or Class matching {q_clean!r}. "
             f"Valid classes: {', '.join(self._classes_by_name)}."
         )
-
-    # ------------------------------------------------------------------
-    # 2. Live Ladder & Economy Meta Telemetry
-    # ------------------------------------------------------------------
 
     def _cached_get_json(
         self,
@@ -1131,7 +1110,6 @@ class MetaService:
     ) -> list[MetaDemandSignal]:
         signals: list[MetaDemandSignal] = []
 
-        # 1. Chase Uniques across poe2scout categories (filtered for depth >= 5 listings)
         for ucat in POE2SCOUT_UNIQUE_CATEGORIES:
             if ucat == "map":
                 continue
@@ -1177,7 +1155,6 @@ class MetaService:
                     )
                 )
 
-        # 2. Endgame Lineage Support Gems, Soul Cores & Runes via EconomyService
         for cat_name in ("lineagesupportgems", "ultimatum", "runes"):
             try:
                 cand_quotes = self.economy_service.get_currencies_by_category(
@@ -1371,7 +1348,6 @@ class MetaService:
             else None
         )
 
-        # 1. Fetch multi-mode playrates across SC, HC, SSF, and HCSSF
         ninja_modes = (
             dict(remote_modes)
             if remote_modes
@@ -1382,7 +1358,6 @@ class MetaService:
             )
         )
 
-        # 2. Probe official GGG ladder endpoint for requested league when not already bundled
         ggg_primary = (
             None
             if remote_modes and requested_mode in remote_modes
@@ -1418,7 +1393,6 @@ class MetaService:
             )
             mode_breakdown[requested_mode] = primary_snapshot
 
-        # 3. Enrich with live EconomyService reference rates & chase unique / lineage gem demand
         div_ex: float | None = None
         demand_signals: list[MetaDemandSignal] = []
         econ_league = (

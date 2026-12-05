@@ -35,10 +35,6 @@ from poe2brain.trade.stat_matcher import build_item_trade_query
 
 LIVE_ENABLED = os.environ.get("POE2_LIVE_TESTS") == "1"
 
-# ---------------------------------------------------------------------------
-# Journey 4 Fixtures: 8 Diverse Dump-Tab Clipboard Items
-# ---------------------------------------------------------------------------
-
 J4_01_UNID_TIER4_ROBE = """Item Class: Body Armours
 Rarity: Rare
 Hexer's Robe
@@ -185,10 +181,6 @@ ALL_8_DUMP_ITEMS: tuple[str, ...] = (
     J4_08_SOUL_CORE_STACK,
 )
 
-# ---------------------------------------------------------------------------
-# Journey 5 Fixtures: Mid-Craft 18-Div Rare (Ctrl+Alt+C & Plain Ctrl+C)
-# ---------------------------------------------------------------------------
-
 J5_HALF_FINISHED_AMULET_CTRL_ALT_C = """Item Class: Amulets
 Rarity: Rare
 Sorrow Torc
@@ -236,15 +228,9 @@ Fractured Item
 """
 
 
-# ===========================================================================
-# JOURNEY 4 TESTS: Quad-Tab Dump Batch Triage (8 Mixed Ctrl+C Items)
-# ===========================================================================
-
-
 def test_journey4_all_8_items_parse_and_build_exact_trade2_queries() -> None:
     bundle = get_default_bundle()
 
-    # 1. Unidentified (Tier 4) Hexer's Robe (ilvl 82 Rare)
     p1 = parse_clipboard_item(J4_01_UNID_TIER4_ROBE, bundle)
     q1 = build_item_trade_query(p1, bundle=bundle)["query"]
     assert p1.identified is False and p1.unidentified_tier == 4 and p1.item_level == 82
@@ -255,7 +241,6 @@ def test_journey4_all_8_items_parse_and_build_exact_trade2_queries() -> None:
     assert q1["filters"]["misc_filters"]["filters"]["unidentified_tier"] == {"min": 4}
     assert q1["stats"] == [{"type": "and", "filters": []}]
 
-    # 2. Cut Lv20 5-Socket Skill Gem (Spark 20/20 uncorrupted)
     p2 = parse_clipboard_item(J4_02_CUT_LV20_5S_GEM, bundle)
     q2 = build_item_trade_query(p2, bundle=bundle)["query"]
     assert p2.rarity == ItemRarity.GEM and p2.gem_level == 20 and p2.gem_sockets == 5
@@ -266,7 +251,6 @@ def test_journey4_all_8_items_parse_and_build_exact_trade2_queries() -> None:
     assert q2["filters"]["misc_filters"]["filters"]["gem_sockets"] == {"min": 5}
     assert q2["filters"]["misc_filters"]["filters"]["corrupted"] == {"option": "false"}
 
-    # 3. Precursor Tablet with explicit mods & 10 uses remaining (auto-heals to 0.5.5 Breach Tablet)
     p3 = parse_clipboard_item(J4_03_PRECURSOR_TABLET, bundle)
     q3 = build_item_trade_query(p3, bundle=bundle)["query"]
     assert resolve_trade_category(p3, bundle) == "map.tablet"
@@ -278,7 +262,6 @@ def test_journey4_all_8_items_parse_and_build_exact_trade2_queries() -> None:
     assert "explicit.stat_2017682521" in and_ids_3  # Pack Size in Map
     assert "explicit.stat_2777224821" in and_ids_3  # Quantity of Waystones found in Map
 
-    # 4. 6-mod T15 Waystone (0 revives, +185% Waystone Drop Chance)
     p4 = parse_clipboard_item(J4_04_WAYSTONE_6MOD_T15, bundle)
     q4 = build_item_trade_query(p4, bundle=bundle)["query"]
     assert p4.waystone_tier == 15 and p4.waystone_revives == 0
@@ -287,10 +270,8 @@ def test_journey4_all_8_items_parse_and_build_exact_trade2_queries() -> None:
     assert mf4["map_tier"] == {"min": 15}
     assert mf4["map_revives"] == {"min": 0}
     assert mf4["map_bonus"] == {"min": 166}
-    # Must NOT require all 6 random brick explicit mods simultaneously
     assert q4["stats"] == [{"type": "and", "filters": []}]
 
-    # 5. Twice Corrupted Unique (Atziri's Disdain with +24% Chaos Res enchant)
     p5 = parse_clipboard_item(J4_05_TWICE_CORRUPTED_UNIQUE, bundle)
     q5 = build_item_trade_query(p5, bundle=bundle)["query"]
     assert p5.corrupted is True and p5.twice_corrupted is True
@@ -300,7 +281,6 @@ def test_journey4_all_8_items_parse_and_build_exact_trade2_queries() -> None:
     assert "enchant.stat_2923486259" in and_ids_5
     assert "explicit.stat_1228337241" in and_ids_5  # Gain % Life as Extra Max ES
 
-    # 6. Unrevealed Desecrated Prefix Amulet (+3 All Spell Skills must stay min=3!)
     p6 = parse_clipboard_item(J4_06_UNREVEALED_DESECRATED_AMULET, bundle)
     q6 = build_item_trade_query(p6, bundle=bundle)["query"]
     assert p6.veiled_desecrated is True
@@ -310,7 +290,6 @@ def test_journey4_all_8_items_parse_and_build_exact_trade2_queries() -> None:
     assert and_ids_6["pseudo.pseudo_number_of_desecrated_prefix_mods"] == {"min": 1}
     assert and_ids_6["explicit.stat_124131830"] == {"min": 3}  # Never floored to 2!
 
-    # 7. 4-mod Fractured Rare Wand (+5 Lightning Spell fractured stays fractured & min=5!)
     p7 = parse_clipboard_item(J4_07_FRACTURED_4MOD_WAND_OPEN_SUFFIX, bundle)
     q7 = build_item_trade_query(p7, bundle=bundle)["query"]
     assert p7.fractured is True
@@ -318,7 +297,6 @@ def test_journey4_all_8_items_parse_and_build_exact_trade2_queries() -> None:
     and_ids_7 = {f["id"]: f.get("value") for f in q7["stats"][0]["filters"]}
     assert and_ids_7["fractured.stat_1545858329"] == {"min": 5}  # Never floored to 4!
 
-    # 8. Stack of Soul Cores (3/10 Soul Core of Azcapa)
     p8 = parse_clipboard_item(J4_08_SOUL_CORE_STACK, bundle)
     q8 = build_item_trade_query(p8, bundle=bundle)["query"]
     assert extract_stack_size(J4_08_SOUL_CORE_STACK) == (3, 10)
@@ -427,28 +405,20 @@ def test_journey4_triage_clipboard_dump_8_items_all_4_buckets() -> None:
     assert report.total_items == 8
     by_idx = {e.index: e for e in report.entries}
 
-    # 0: Unidentified Tier 4 Hexer's Robe -> high_variance_id_or_unveil
     assert by_idx[0].bucket == "high_variance_id_or_unveil"
-    # 1: Cut Lv20 5S Spark -> sell_instant
     assert by_idx[1].bucket == "sell_instant"
     assert by_idx[1].estimated_total_exalted == 220.0
-    # 2: Breach Precursor Tablet -> sell_instant
     assert by_idx[2].bucket == "sell_instant"
     assert by_idx[2].estimated_total_exalted == 38.0
-    # 3: 6-mod T15 Waystone (~2 Ex, 0 revives) -> salvage_or_vendor (3-to-1 Reforging Bench)
     assert by_idx[3].bucket == "salvage_or_vendor"
     assert "3-to-1" in by_idx[3].recommended_next_step
-    # 4: Twice Corrupted Atziri's Disdain (+24% Chaos Res, 1.5 Div) -> sell_instant
     assert by_idx[4].bucket == "sell_instant"
     assert by_idx[4].estimated_total_exalted == 690.0
-    # 5: Unrevealed Desecrated Prefix Amulet -> high_variance_id_or_unveil
     assert by_idx[5].bucket == "high_variance_id_or_unveil"
     assert "Well of Souls" in by_idx[5].recommended_next_step
-    # 6: 4-mod Fractured +5 Lightning Wand (1P/1S open) -> craft_finish_ev
     assert by_idx[6].bucket == "craft_finish_ev"
     assert by_idx[6].open_prefixes == 1 and by_idx[6].open_suffixes == 1
     assert "Jawbone" in by_idx[6].recommended_next_step
-    # 7: 3x Soul Core of Azcapa -> sell_instant via EconomyService (0 trade2 calls = 420 Ex)
     assert by_idx[7].bucket == "sell_instant"
     assert by_idx[7].stack_size == 3
     assert by_idx[7].unit_exalted == 140.0
@@ -464,11 +434,6 @@ def test_journey4_triage_clipboard_dump_8_items_all_4_buckets() -> None:
     assert all(cnt >= 1 for cnt in report.counts_by_bucket.values())
 
 
-# ===========================================================================
-# JOURNEY 5 TESTS: Mid-Craft Bench Rescue (18-Div Half-Finished Rare)
-# ===========================================================================
-
-
 def test_journey5_mid_craft_rescue_whittling_100pct_snipes_life_brick() -> None:
     with ModPoolEngine() as eng:
         planner = CraftingPlanner(eng)
@@ -477,7 +442,6 @@ def test_journey5_mid_craft_rescue_whittling_100pct_snipes_life_brick() -> None:
             parsed = parse_clipboard_item(raw_txt)
             state = eng.parse_state_from_item(parsed)
 
-            # Exact mod_id, display_tier, required_level, and fractured status on BOTH formats!
             resolved_summary = [
                 (m.mod_id, m.affix_side, m.display_tier, m.required_level, m.fractured)
                 for m in state.mods
@@ -493,8 +457,6 @@ def test_journey5_mid_craft_rescue_whittling_100pct_snipes_life_brick() -> None:
             assert state.has_open_suffix(ItemRarity.RARE) is True
             assert state.has_open_prefix(ItemRarity.RARE) is False
 
-            # Caller passes ONLY the missing target (`% increased maximum Energy Shield`)
-            # with `protect_existing_targets=True` — existing T1 mods stay protected!
             evals = planner.evaluate_step(
                 "Solar Amulet",
                 82,
@@ -534,7 +496,6 @@ def test_journey5_mid_craft_rescue_whittling_100pct_snipes_life_brick() -> None:
                 and "collateral_risk=66.7%" in sinistral_cryst.notes
             )
 
-            # Full plan_craft from starting_state NEVER restarts and uses 0%-collateral Whittling
             plan = planner.plan_craft(
                 "Solar Amulet",
                 82,
@@ -586,11 +547,6 @@ def test_journey5_whittling_never_targets_fractured_lowest_level_mod() -> None:
         assert "min_ilvl=10" in res.notes
 
 
-# ===========================================================================
-# JOURNEY 6 TESTS: PoB2-Aware Waystone & Tablet <=50-Char Regex Generator
-# ===========================================================================
-
-
 def test_journey6_ci_archmage_crit_waystone_and_tablet_regex_under_50_chars() -> None:
     ci_archmage_crit = BuildStats(
         class_name="Sorceress",
@@ -624,7 +580,6 @@ def test_journey6_ci_archmage_crit_waystone_and_tablet_regex_under_50_chars() ->
 
     assert {"ci", "archmage_mom", "crit"}.issubset(set(plan.detected_archetypes))
 
-    # Every emitted regex strictly satisfies PoE2's 50-character client limit!
     for rx in (plan.brick_regex, plan.safe_runnable_regex, plan.juicing_regex, plan.tablet_regex):
         assert rx.char_length == len(rx.regex)
         assert rx.char_length <= POE2_STASH_REGEX_MAX_CHARS
@@ -634,7 +589,6 @@ def test_journey6_ci_archmage_crit_waystone_and_tablet_regex_under_50_chars() ->
     assert plan.brick_regex.false_positives == 0
     assert plan.safe_runnable_regex.regex.startswith('!"')
 
-    # Verify compiled brick regex matches EVERY tier & roll-endpoint of deadly mods in SQLite
     brick_pat = re.compile(plan.brick_regex.regex.strip('"'), re.I)
     with WaystoneRegexEngine() as eng:
         deadly_mtypes = {mt for h in plan.hazards for mt in h.mod_types}
@@ -645,10 +599,8 @@ def test_journey6_ci_archmage_crit_waystone_and_tablet_regex_under_50_chars() ->
                 assert brick_pat.search(sample_tooltip) is not None, (
                     f"False negative on {mt}: {sample_tooltip!r}"
                 )
-        # Also matches custom "Monsters cannot be Leeched from"
         assert brick_pat.search("Monsters cannot be Leeched from") is not None
 
-    # Verify Waystone item check & revive table (`0 mods=5` .. `6 mods=0 revives`)
     sched = {r.mod_count: r.revives_available for r in build_revive_schedule()}
     assert sched == {0: 5, 1: 5, 2: 4, 3: 3, 4: 2, 5: 1, 6: 0}
     assert waystone_revives_for_mod_count(0) == 5
@@ -661,7 +613,6 @@ def test_journey6_ci_archmage_crit_waystone_and_tablet_regex_under_50_chars() ->
     assert plan.item_check.matches_juicing_regex is True
     assert len(plan.item_check.brick_mods_hit) >= 5
 
-    # Stress-test inspect_build dict input + extreme hazard count still fits <= 50 chars!
     extreme_plan = build_waystone_regex_plan(
         {
             "keystones": ["Acrobatics"],
@@ -676,11 +627,6 @@ def test_journey6_ci_archmage_crit_waystone_and_tablet_regex_under_50_chars() ->
     )
     assert extreme_plan.brick_regex.char_length <= POE2_STASH_REGEX_MAX_CHARS
     assert extreme_plan.safe_runnable_regex.char_length <= POE2_STASH_REGEX_MAX_CHARS
-
-
-# ===========================================================================
-# JOURNEY 7 TESTS: Broke Mapper 0.5 Div + 80k Gold -> 50 Div Compounding Ladder
-# ===========================================================================
 
 
 def test_journey7_budget_arbitrage_filter_and_compounding_ladder_mocked(tmp_path: Path) -> None:
@@ -955,7 +901,6 @@ def test_journey7_budget_arbitrage_filter_and_compounding_ladder_mocked(tmp_path
         ninja_by_type=ninja_by_type,
     )
     with ArbitrageScanner(economy=econ, trade2=t2) as scanner:
-        # 1. Budget scan strictly blocks 26-Div Omen of Whittling & high-Gold plays
         budget_rep = scanner.scan(
             max_investment_divine=0.55,
             max_gold_per_cycle=5_000,
@@ -968,8 +913,6 @@ def test_journey7_budget_arbitrage_filter_and_compounding_ladder_mocked(tmp_path
             assert opp.gold_per_cycle_est <= 5_000
             assert "whittling" not in opp.id
 
-        # 2. Compounding ladder grows 250 Ex (~0.54 Div) -> >= 50 Div under real Alva Gold fees
-        # (received-item fees charge 800 Gold per Divine received across compounding turnovers)
         ladder = scanner.build_compounding_ladder(
             starting_exalted=250.0,
             gold_budget=600_000,
@@ -985,15 +928,8 @@ def test_journey7_budget_arbitrage_filter_and_compounding_ladder_mocked(tmp_path
             assert r.ending_bankroll_exalted > r.starting_bankroll_exalted
 
 
-# ===========================================================================
-# LIVE INTEGRATION TESTS (`POE2_LIVE_TESTS=1`, <= 4 trade2 HTTP queries total!)
-# ===========================================================================
-
-
 @pytest.mark.skipif(not LIVE_ENABLED, reason="Set POE2_LIVE_TESTS=1 for live Forbidden Rites tests")
 def test_live_journeys_4_and_7_end_to_end() -> None:
-    # Live Journey 4 subset: 3 live trade2 queries (Unid Tier 4 Robe, Lv20 5S Spark, Breach Tablet)
-    # + 1 EconomyService stackable (3x Soul Core of Azcapa = 0 trade2 queries) -> 3 trade2 queries!
     advisor = TradeAdvisor()
     live_dump = [
         J4_01_UNID_TIER4_ROBE,
@@ -1013,7 +949,6 @@ def test_live_journeys_4_and_7_end_to_end() -> None:
     assert triage.entries[3].stack_size == 3
     assert triage.entries[3].price_source.startswith("economy:")
 
-    # Live Journey 7 against real Forbidden Rites poe2scout + poe.ninja economy (0 trade2 calls!)
     with ArbitrageScanner() as scanner:
         budget_scan = scanner.scan(
             league="Forbidden Rites",

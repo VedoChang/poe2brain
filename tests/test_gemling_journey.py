@@ -83,7 +83,6 @@ def test_profile_and_localized_poe2db_urls_and_wegame_handoff(
 def test_gemling_adaptive_capability_rage_sustain_totem_mana_and_verglas_audit(
     build_service: BuildService,
 ) -> None:
-    # 1. Adaptive Capability (`node 53108`) satisfies Support Gem Str/Dex requirements via Int
     xml_adaptive = """<PathOfBuilding2>
 <Build level="95" targetVersion="0_1" mainSocketGroup="1"/>
 <Config activeConfigSet="1"><ConfigSet id="1">
@@ -153,7 +152,6 @@ This Flask cannot be Used but applies its Effect constantly
     assert all(f.flag != "multiplierRage" for f in audit_totem.stripped_flags)
     assert all(f.flag != "Flask 2" for f in audit_totem.stripped_flags)
 
-    # 2. Verglas + Frost Wall surfaces exact IceCrystalLife -> Extra Cold % diagnostic
     build_service.load_build(xml_adaptive, slot="gemling_verglas_test", skill_group=4)
     audit_verglas = build_service.audit_build(slot="gemling_verglas_test")
     assert "unmodeled_verglas_crystal_life" in audit_verglas.warning_codes
@@ -191,7 +189,6 @@ Adds 100 to 200 Physical Damage
 </Tree>
 </PathOfBuilding2>"""
 
-    # Boss-sustainable Rage on Melee Hit is preserved and recorded in buff_provenance
     build_service.load_build(
         _make_melee_xml("Gain 3 Rage on Melee Hit"), slot="rage_hit_test", skill_group=1
     )
@@ -200,7 +197,6 @@ Adds 100 to 200 Physical Damage
     assert audit_hit.sustainable_pinnacle_stats.effective_dps > 0
     assert "Rage" in audit_hit.buff_provenance
 
-    # Kill-only Rage is NOT sustainable in Pinnacle boss fights and is stripped
     build_service.load_build(
         _make_melee_xml("Gain 3 Rage when you kill an enemy"),
         slot="rage_kill_test",
@@ -219,26 +215,22 @@ def test_tri_locale_passive_and_skill_translation_and_headhunter_caveat(
 ) -> None:
     ks = KnowledgeService()
 
-    # 1. English passive lookup exposes verified zh-CN & zh-TW official names
     en_hits = ks.search("Chaos Inoculation", limit=5)
     ci_hit = next((h for h in en_hits if h.title == "Chaos Inoculation"), None)
     assert ci_hit is not None
     assert ci_hit.metadata.get("locales", {}).get("zh-CN")
     assert ci_hit.metadata.get("locales", {}).get("zh-TW")
 
-    # 2. Chinese passive lookup resolves back to exact English passive with locales
     zh_cn_name = ci_hit.metadata["locales"]["zh-CN"]
     zh_hits = ks.search(zh_cn_name, limit=5)
     assert any(h.title == "Chaos Inoculation" for h in zh_hits)
 
-    # 3. Gem lookup attaches verified zh-CN & zh-TW names
     gem_hits = ks.search("Ice Shot", category="gem", limit=5)
     ice_hit = next((h for h in gem_hits if h.title == "Ice Shot"), None)
     assert ice_hit is not None
     assert ice_hit.metadata.get("locales", {}).get("zh-CN")
     assert ice_hit.metadata.get("locales", {}).get("zh-TW")
 
-    # 4. Headhunter belt triggers explicit unmodeled mapping-buff caveat in audit_build
     hh_xml = """<PathOfBuilding2>
 <Build level="92" targetVersion="0_1" mainSocketGroup="1"/>
 <Skills activeSkillSet="1"><SkillSet id="1">

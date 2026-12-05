@@ -36,18 +36,12 @@ def planner(engine: ModPoolEngine) -> CraftingPlanner:
     return CraftingPlanner(engine)
 
 
-# ---------------------------------------------------------------------------
-# 1. Currency-floor mod-family exemption (pool.eligible_pool + callers)
-# ---------------------------------------------------------------------------
-
-
 def test_currency_floor_exemption_preserves_low_cap_families_and_culls_multi_tier(
     engine: ModPoolEngine,
 ) -> None:
     bow = engine.resolve_base("Gemini Bow")
     state = CraftingState(base=bow, ilvl=82, rarity=ItemRarity.RARE)
 
-    # Perfect Exalted Orb has min_mod_level_floor = 50
     perf_ex = engine.resolve_lever("Perfect Exalted Orb")
     assert perf_ex.min_mod_level_floor == 50
 
@@ -107,11 +101,6 @@ def test_currency_floor_exemption_preserves_low_cap_families_and_culls_multi_tie
         if m.family_id == "IncreasedAttackSpeed" and m.weight > 0 and m.required_level <= 30
     )
     assert set(low_as) == {expected_low_as_max}
-
-
-# ---------------------------------------------------------------------------
-# 2. recommend_craft_next (half-crafted items, collateral safety, stop-loss)
-# ---------------------------------------------------------------------------
 
 
 _HALF_CRAFTED_WAND = """Item Class: Wands
@@ -219,7 +208,6 @@ def test_recommend_craft_next_half_crafted_rare_and_collateral_protection(
     assert 1 <= len(report.options) <= 8
     assert report.recommended_option is not None
     assert report.recommended_option == report.options[0]
-    # Top recommended moves must protect the already-hit T1 Spell Damage (0% collateral)
     assert report.recommended_option.collateral_brick_prob == 0.0
     for opt in report.options:
         assert opt.action_cost_ex > 0.0
@@ -263,7 +251,6 @@ def test_recommend_craft_next_collateral_safety_on_full_suffix_and_desecrated_it
         else:
             assert not seen_risky, f"Safe option {opt.action_label} ranked behind a risky move"
 
-    # Item with a junk Desecrated modifier exposes Omen of Light + Annul with 0% collateral
     desec_rep = recommend_craft_next(
         engine,
         planner,
@@ -285,7 +272,6 @@ def test_recommend_craft_next_already_complete_and_stop_loss_verdicts(
     engine: ModPoolEngine,
     planner: CraftingPlanner,
 ) -> None:
-    # 1. already_complete when all targets are already hit
     done_rep = recommend_craft_next(
         engine,
         planner,
@@ -300,7 +286,6 @@ def test_recommend_craft_next_already_complete_and_stop_loss_verdicts(
     assert done_rep.recommended_option is None
     assert done_rep.estimated_remaining_cost_ex == 0.0
 
-    # 2. buy_finished when market price undercuts both remaining cost and fresh craft cost
     buy_rep = recommend_craft_next(
         engine,
         planner,
@@ -315,7 +300,6 @@ def test_recommend_craft_next_already_complete_and_stop_loss_verdicts(
     assert buy_rep.estimated_remaining_cost_ex is not None
     assert buy_rep.estimated_remaining_cost_ex > 15.0
 
-    # 3. sell_or_restart when bricked 6-mod rare is far more expensive to fix than restarting
     brick_rep = recommend_craft_next(
         engine,
         planner,
@@ -329,7 +313,6 @@ def test_recommend_craft_next_already_complete_and_stop_loss_verdicts(
     assert brick_rep.fresh_craft_cost_ex is not None
     assert brick_rep.estimated_remaining_cost_ex > brick_rep.fresh_craft_cost_ex
 
-    # 4. Corrupted incomplete item cannot be modified -> sell_or_restart (or buy_finished)
     corr_rep = recommend_craft_next(
         engine,
         planner,
@@ -341,7 +324,6 @@ def test_recommend_craft_next_already_complete_and_stop_loss_verdicts(
     assert corr_rep.options == []
     assert corr_rep.estimated_remaining_cost_ex is None
 
-    # 5. Active-patch guard blocks removed levers
     with pytest.raises(RemovedLeverError):
         recommend_craft_next(
             engine,
@@ -350,11 +332,6 @@ def test_recommend_craft_next_already_complete_and_stop_loss_verdicts(
             target_mods=["Omen of Homogenising Exaltation"],
             offline_prices=True,
         )
-
-
-# ---------------------------------------------------------------------------
-# 3. find_craft_sweetspot (real SQLite breakpoints & dilution analysis)
-# ---------------------------------------------------------------------------
 
 
 def test_find_craft_sweetspot_vile_robe_and_amethyst_ring_real_sqlite(
@@ -373,13 +350,11 @@ def test_find_craft_sweetspot_vile_robe_and_amethyst_ring_real_sqlite(
     assert robe_rep.optimal_ilvl == 75
     assert len(robe_rep.breakpoints) >= 4
 
-    # Strictly monotonically increasing breakpoint ilvls & required anchors present
     bp_ilvls = [bp.ilvl for bp in robe_rep.breakpoints]
     assert bp_ilvls == sorted(set(bp_ilvls))
     for anchor in (75, 81, 82, 84):
         assert anchor in bp_ilvls
 
-    # Verify exact probability match vs direct ModPoolEngine.eligible_pool at optimal, 82, 84
     robe_base = engine.resolve_base("Vile Robe")
     t_spec = engine.resolve_target("Body_Armours_int", "T1 increased Energy Shield", ilvl=84)
     t_ids = {
@@ -407,7 +382,6 @@ def test_find_craft_sweetspot_vile_robe_and_amethyst_ring_real_sqlite(
     assert len(robe_rep.dilution_traps_avoided) > 0
     assert all(t.unlock_ilvl > robe_rep.optimal_ilvl for t in robe_rep.dilution_traps_avoided)
 
-    # Multi-side sweetspot on Amethyst Ring (prefix + suffix)
     ring_rep = find_craft_sweetspot(
         engine,
         base="Amethyst Ring",
@@ -445,7 +419,6 @@ def test_find_craft_sweetspot_gemini_bow_exemption_and_unlock_validation(
     assert len(bow_as.breakpoints) >= 10
     assert [bp.ilvl for bp in bow_as.breakpoints] == sorted({bp.ilvl for bp in bow_as.breakpoints})
 
-    # Tie breaking favors lowest ilvl when ilvl 82 and ilvl 84 have identical pools
     bow_phys = find_craft_sweetspot(
         engine,
         base="Gemini Bow",
@@ -457,7 +430,6 @@ def test_find_craft_sweetspot_gemini_bow_exemption_and_unlock_validation(
     assert bow_phys.improvement_vs_ilvl82_pct == 0.0
     assert bow_phys.improvement_vs_ilvl84_pct == 0.0
 
-    # Monotonic unlock validation: max_ilvl below required unlock level must fail cleanly
     with pytest.raises(ValueError, match="exceeding max_ilvl"):
         find_craft_sweetspot(
             engine,
@@ -570,7 +542,6 @@ Adds 75 to 115 Cold Damage
     assert opt_names.index("Greater Orb of Augmentation") < opt_names.index("Orb of Augmentation")
     assert any("Greater Essence of Seeking" in w and "T3" in w for w in rep_t1.warnings)
 
-    # plan_craft also surfaces the T3 Greater Essence of Seeking warning on unqualified Bow Crit
     bow_t1_plan = planner.plan_craft(
         base="Gemini Bow",
         ilvl=82,

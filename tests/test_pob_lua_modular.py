@@ -127,7 +127,6 @@ def test_modular_lua_bridge_end_to_end(build_service: BuildService) -> None:
     assert after_rollback.effective_dps == stats.effective_dps
     assert after_rollback.energy_shield == stats.energy_shield
 
-    # Verify optimizer & RPC modules respond cleanly as well
     supports = build_service.bridge.call(
         "list_valid_supports", {"slot": slot, "rankByDps": False}
     )

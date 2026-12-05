@@ -298,7 +298,6 @@ def canonical_item_modifier(line: str) -> str:
 
 
 def normalize_multiline_modifiers(text: str) -> str:
-    """Normalize a newline-delimited block of item modifier lines."""
     if not text or not contains_cjk(text):
         return text
     return "\n".join(canonical_item_modifier(mod) for mod in text.split("\n"))

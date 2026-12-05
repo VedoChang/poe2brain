@@ -163,7 +163,6 @@ def _build_spirit_gain_ways(
     """Return verified PoE2 0.5.5 ways to gain `+needed` Spirit."""
     ways: list[str] = []
 
-    # 1. Missing permanent campaign Spirit quests (Act 1 +30, Act 3 +30, Interlude 3 +40 = 100)
     spirit_quests = [
         q
         for q in unselected_quests
@@ -186,7 +185,6 @@ def _build_spirit_gain_ways(
             f"+{missing_base}): verify {q_summary or 'Act 1 +30, Act 3 +30, Interlude 3 +40'}."
         )
 
-    # 2. Verified SQLite 0.5.5 Spirit augments
     azcapa_line = "+15 to Spirit"
     for h in ks.inspect_augment("Soul Core of Azcapa", limit=4):
         if h.name.lower() == "soul core of azcapa":
@@ -209,7 +207,6 @@ def _build_spirit_gain_ways(
             break
     ways.append(f"Socket Carved Majesty in Body Armour ({majesty_line}).")
 
-    # 3. Gear rolls (Amulet / Body Armour / Sceptre)
     if needed <= 15:
         ways.append(
             "Solar Amulet implicit (+10 to +15 Spirit) or a low-tier Amulet/Body Armour Spirit "

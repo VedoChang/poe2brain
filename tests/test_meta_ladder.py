@@ -422,7 +422,6 @@ def test_ladder_meta_aggregation_30m_cache_and_demand_signals(tmp_path: Path) ->
     assert "Rakiata's Flow" in signal_names
     assert "INCOMPLETE" not in signal_names
 
-    # Second call within 30m TTL should hit disk cache with zero new ninja_builds / ggg_ladder calls
     before_ninja = call_counts["ninja_builds"]
     before_ggg = call_counts["ggg_ladder"]
     clock[0] += 600.0
@@ -431,12 +430,10 @@ def test_ladder_meta_aggregation_30m_cache_and_demand_signals(tmp_path: Path) ->
     assert call_counts["ninja_builds"] == before_ninja
     assert call_counts["ggg_ladder"] == before_ggg
 
-    # Advance past 30m (1800s) TTL -> refreshes cleanly
     clock[0] += 1300.0
     _ = svc.get_ladder_meta("Forbidden Rites", top_n=200, include_economy_signals=False)
     assert call_counts["ninja_builds"] == before_ninja + 1
 
-    # Direct GGG ladder response on HC extracts lvl 100, dead count, XP & Delve leaders
     hc_rep = svc.get_ladder_meta("HC Forbidden Rites", top_n=50, include_economy_signals=False)
     assert hc_rep.primary_mode.source == "ggg_public_ladder"
     assert hc_rep.primary_mode.level_100_count == 1
@@ -451,7 +448,6 @@ def test_rejects_legacy_poe1_ladder_contamination(tmp_path: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if url.startswith(GGG_LADDER_BASE_URL):
-            # Simulate GGG legacy /api/ladders?id=Standard&realm=poe2 returning PoE1 Scion/Slayer
             return httpx.Response(
                 200,
                 json={
@@ -501,7 +497,6 @@ def test_blind_mode_prereq_topology_and_patch_diff() -> None:
     tree_dir = _require_pob2_tree_dir()
     prev_dir = get_pob2_paths().src_dir / "TreeData" / "0_4"
     with MetaService(tree_path=tree_dir) as svc:
-        # 1. Blind mode strips curated post-launch summaries & meta archetypes
         blind_list = svc.list_ascendancies(blind=True)
         assert len(blind_list) == 23
         assert all(a.archetype_summary == "" for a in blind_list)
@@ -511,7 +506,6 @@ def test_blind_mode_prereq_topology_and_patch_diff() -> None:
         assert gemling.archetype_summary == ""
         assert gemling.meta_archetypes == []
 
-        # 2. Directed prerequisite topology & min_points
         by_name = {n.name: n for n in gemling.notables}
         assert by_name["Essence of Virtue"].prereq_notables == []
         assert by_name["Essence of Virtue"].min_points == 2
@@ -524,7 +518,6 @@ def test_blind_mode_prereq_topology_and_patch_diff() -> None:
         bm_by = {n.name: n for n in bm.notables}
         assert bm_by["Crimson Power"].prereq_notables == ["Sanguimancy", "Grasping Wounds"]
 
-        # 3. 0_4 -> 0_5 exact tree diff
         if prev_dir.is_dir():
             gem_diff = svc.inspect_ascendancy(
                 "Gemling Legionnaire", blind=True, diff_from="0_4"
@@ -544,7 +537,6 @@ def test_blind_mode_prereq_topology_and_patch_diff() -> None:
             assert ma_diff.patch_diff.is_new_in_patch is True
             assert len(ma_diff.patch_diff.added_notables) >= 8
 
-        # 4. Granted ascendancy skill hydration from PoB2 Data/Skills/{other,minion}.lua
         gem_gs = {g.name: g for g in gemling.granted_skill_details}
         assert "Virtuous Barrier" in gem_gs
         assert any(
@@ -629,7 +621,6 @@ def test_passive_tree_version_discovery_lua_only_and_mtime_cache(tmp_path: Path)
     assert t1.jewel_slots == (4,)
     assert {t1.nodes[nid].name for nid in t1.free_entry_nodes("Blood Mage")} == {"Sanguimancy"}
 
-    # Mutate file content + mtime -> mtime cache invalidates and reloads
     updated_text = lua_file.read_text(encoding="utf-8").replace(
         '"Sanguimancy"', '"Sanguimancy Reworked"'
     )
@@ -651,12 +642,10 @@ def test_passive_tree_exact_8pt_enumeration_and_bnb_optimality() -> None:
     tree = load_passive_tree()
     assert tree.tree_version == discover_latest_tree_version()
 
-    # 1. Blood Mage free entry node yields 5 notables in 8 points
     assert "Sanguimancy" in {tree.nodes[nid].name for nid in tree.free_entry_nodes("Blood Mage")}
     bm_paths = tree.enumerate_legal_ascendancy_paths("Blood Mage", max_points=8)
     assert any(len(p.notable_names) == 5 for p in bm_paths)
 
-    # 2. Ritualist parallel bridges: zero legal paths may waste points taking 2 parallel bridges
     entry_choices, exclusive_smalls = tree.parallel_entry_bridges("Ritualist")
     unfurled_bridges = {nid for nid, nm in exclusive_smalls.items() if nm == "Unfurled Finger"}
     assert len(unfurled_bridges) == 3
@@ -670,11 +659,9 @@ def test_passive_tree_exact_8pt_enumeration_and_bnb_optimality() -> None:
         picked = set(path.node_ids)
         assert len(picked & unfurled_bridges) <= 1
 
-    # 3. Exact branch-and-bound top-k matches brute-force exact enumeration across complex trees
     for asc_name in ("Smith of Kitava", "Disciple of Varashta", "Blood Mage", "Ritualist"):
         all_paths = tree.enumerate_legal_ascendancy_paths(asc_name, max_points=8)
         notable_names = sorted({nm for p in all_paths for nm in p.notable_names})
-        # Deterministic heterogeneous positive weights across all notables
         scores = {nm: float(((idx * 37 + 13) % 97) + 1) for idx, nm in enumerate(notable_names)}
         brute_top = sorted(
             all_paths,
@@ -709,7 +696,6 @@ def test_granted_skill_hydration_sqlite_and_lua_fallback(
     assert "hollow focus" in sqlite_index
     assert "virtuous barrier" in sqlite_index
 
-    # Force fallback to pure structured Lua parser (zero regex) and verify identical key stats
     def _missing_db(*_args: object, **_kwargs: object) -> object:
         raise FileNotFoundError("simulate missing SQLite")
 

@@ -238,10 +238,6 @@ class BuildService:
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         self.close()
 
-    # ------------------------------------------------------------------
-    # 1. Multi-slot lifecycle
-    # ------------------------------------------------------------------
-
     def list_slots(self) -> dict[str, Any]:
         return dict(self.bridge.call("list_slots"))
 
@@ -322,10 +318,6 @@ class BuildService:
     def redo(self, slot: str = "main") -> BuildStats:
         self.bridge.call("redo", {"slot": slot})
         return self.get_stats(slot=slot)
-
-    # ------------------------------------------------------------------
-    # 2. Universal build loader & exporter
-    # ------------------------------------------------------------------
 
     def _fetch_pobbin_code(self, url: str) -> str:
         match = _POBBIN_URL_RE.match(url.strip())
@@ -451,10 +443,6 @@ class BuildService:
         raise ValueError(
             f"Unsupported export format {fmt!r} (expected 'code', 'xml', or 'ggg_json')"
         )
-
-    # ------------------------------------------------------------------
-    # 3. Build inspection & editing
-    # ------------------------------------------------------------------
 
     def get_stats(self, slot: str = "main") -> BuildStats:
         summary = self.bridge.call("get_build_summary", {"slot": slot, "includeItemRaw": False})
@@ -690,10 +678,6 @@ class BuildService:
         res = self.bridge.call("search_nodes", params)
         return list(res.get("nodes") or [])
 
-    # ------------------------------------------------------------------
-    # 4. Dewatering / PoB-Warrior Audit & Hardcore RIP Audit
-    # ------------------------------------------------------------------
-
     def audit_build(
         self,
         slot: str = "main",
@@ -727,10 +711,6 @@ class BuildService:
             top_defensive_nodes=top_defensive_nodes,
         )
 
-    # ------------------------------------------------------------------
-    # 5. Single & Batch Candidate Item Upgrade Diffs
-    # ------------------------------------------------------------------
-
     def diff_item(
         self,
         item_text: str,
@@ -757,10 +737,6 @@ class BuildService:
         slot: str = "main",
     ) -> list[ItemUpgradeDiff]:
         return _diff_items_batch(self, items, target_slot=target_slot, slot=slot)
-
-    # ------------------------------------------------------------------
-    # 6. Passive Node Diff & Notable / Anoint Ranking
-    # ------------------------------------------------------------------
 
     def rank_passive_upgrades(
         self,
@@ -817,10 +793,6 @@ class BuildService:
             include_path=include_path,
             include_dependents=include_dependents,
         )
-
-    # ------------------------------------------------------------------
-    # 7. Slot Marginal Stat Weights & Live Closed-Loop Upgrade Finder
-    # ------------------------------------------------------------------
 
     def slot_resistance_floors(self, target_slot: str, *, build_slot: str) -> dict[str, int]:
         """Resistance needed from a replacement to preserve this build's effective resistances."""
@@ -891,10 +863,6 @@ class BuildService:
             normalize_craft_topoff=normalize_craft_topoff,
             pob_lock=pob_lock,
         )
-
-    # ------------------------------------------------------------------
-    # 8. Deep Calculation Breakdown, Support Sweeper, Radius Jewels & What-If
-    # ------------------------------------------------------------------
 
     def explain_calc(
         self,
@@ -1011,10 +979,6 @@ class BuildService:
             apply=apply,
         )
 
-    # ------------------------------------------------------------------
-    # 9. Megalomaniac Build-Specific Notable & Trade2 Finder
-    # ------------------------------------------------------------------
-
     def find_megalomaniac_upgrades(
         self,
         slot: str = "main",
@@ -1039,10 +1003,6 @@ class BuildService:
             securable_only=securable_only,
             league=league,
         )
-
-    # ------------------------------------------------------------------
-    # 10. Rune & Soul Core Socket "Resist Tetris" Optimizer
-    # ------------------------------------------------------------------
 
     def optimize_rune_sockets(
         self,

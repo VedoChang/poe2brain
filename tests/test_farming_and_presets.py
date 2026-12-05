@@ -260,7 +260,6 @@ def test_data_driven_farming_strategy_day1_vs_endgame_and_build_fit() -> None:
     top_day1_ids = {s["id"] for s in day1_report["strategies"][:3]}
     assert "fortress_atlas_rush" in top_day1_ids
     assert "negative_rarity_bases" not in top_day1_ids
-    # Dynamically surfaced live drops (zero hardcoded item names!)
     ritual = next(s for s in day1_report["strategies"] if s["id"] == "ritual_wildwood")
     assert ritual["top_payout_item"] == "Omen of Sinistral Annulment"
     assert ritual["market_score"] > 0
@@ -321,7 +320,6 @@ def test_data_driven_farming_strategy_day1_vs_endgame_and_build_fit() -> None:
 
 
 def test_sqlite_driven_non_primary_skill_classification() -> None:
-    # Classified purely via SQLite `gems.gem_kind` + `gems.tags_json` (zero hardcoded skill names)
     for utility in (
         "Despair",
         "Elemental Weakness",
@@ -387,13 +385,11 @@ def test_waystone_regex_preset_validation_and_farming_command_presets() -> None:
     from poe2brain.knowledge.waystone_regex import build_waystone_regex_plan
     from poe2brain.trade.farming import _FARMING_LOOPS
 
-    # 1. Unified tablet preset registry across waystone_presets and tablet
     assert set(TABLET_REGEX_PRESETS) == set(TABLET_REGEX_PRESET_SPECS)
     for preset_name in TABLET_REGEX_PRESETS:
         plan = build_waystone_regex_plan(tablet_preset=preset_name)
         assert plan.tablet_regex.within_client_limit is True
 
-    # 2. Unknown presets raise ValueError listing valid presets instead of falling back
     with pytest.raises(ValueError, match="Valid presets:.*expedition_verisium"):
         build_waystone_regex_plan(tablet_preset="expedition")
     with pytest.raises(ValueError, match="Valid presets:.*sekhema_starter"):
@@ -401,7 +397,6 @@ def test_waystone_regex_preset_validation_and_farming_command_presets() -> None:
     with pytest.raises(ValueError, match="Valid presets:.*campaign_caster"):
         build_waystone_regex_plan(vendor_preset="unknown_vendor_preset")
 
-    # 3. Every recommended `poe2 wiki regex` command in farming.py uses valid presets
     checked_cmds = 0
     for spec in _FARMING_LOOPS:
         for cmd in spec.recommended_commands:

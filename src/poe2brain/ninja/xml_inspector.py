@@ -419,7 +419,6 @@ def inspect_pob2_xml_or_code(
     mana = float(xml_stats.get("Mana", 0.0))
     spirit = int(round(float(xml_stats.get("Spirit", 0.0))))
 
-    # --- Items, Uniques, Weapon Types, Anoints ---
     items_el = root.find("Items")
     parsed_items_by_id: dict[
         str, tuple[str, str, str | None, str, int | None, list[str], str | None]
@@ -454,7 +453,6 @@ def inspect_pob2_xml_or_code(
                 if sname and sid != "0" and sid in parsed_items_by_id:
                     slot_to_item_id.append((sname, sid))
 
-    # Tree jewel sockets
     tree_el = root.find("Tree")
     spec_el: ET.Element | None = None
     if tree_el is not None:
@@ -516,7 +514,6 @@ def inspect_pob2_xml_or_code(
     if not weapon_types:
         weapon_types.append("Unarmed")
 
-    # --- Tree Keystones & Ascendancy Notables ---
     tree_version: str | None = None
     keystones: list[str] = []
     ascendancy_notables: list[str] = []
@@ -554,7 +551,6 @@ def inspect_pob2_xml_or_code(
                 ):
                     target.append(effective)
 
-    # --- Skills & Supports ---
     skill_groups: list[NinjaSkillGroupSummary] = []
     active_skills: list[str] = []
     support_gems: list[str] = []

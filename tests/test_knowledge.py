@@ -133,7 +133,6 @@ def test_search_across_categories_and_us_uk_spelling(service: KnowledgeService) 
 
 
 def test_anti_hallucination_mechanics_explanations(service: KnowledgeService) -> None:
-    # 1. Damage Conversion: two-step only, post-conversion scaling only (no double-dipping)
     conv = service.explain_mechanic("Damage Conversion")
     assert any(f.slug == "damage_conversion_two_step" for f in conv.facts)
     conv_fact = next(f for f in conv.facts if f.slug == "damage_conversion_two_step")
@@ -142,14 +141,12 @@ def test_anti_hallucination_mechanics_explanations(service: KnowledgeService) ->
     assert conv_fact.formula_expr is not None
     assert conv.keywords
 
-    # 2. Passive Block 50% base cap (NOT 75%) + Active Raise Shield Heavy Stun
     block = service.explain_mechanic("block 75% cap")
     assert any(f.slug == "passive_block_cap_50_and_active_block" for f in block.facts)
     block_fact = next(f for f in block.facts if f.slug == "passive_block_cap_50_and_active_block")
     assert "50%" in block_fact.poe2_live_rule
     assert "75%" in block_fact.poe1_trap
 
-    # 3. Energy Shield: Chaos = 2x ES (does NOT bypass), Bleed & Poison BOTH bypass ES
     es = service.explain_mechanic("chaos damage energy shield bleed poison")
     assert any(f.slug == "energy_shield_chaos_2x_and_bleed_poison_bypass" for f in es.facts)
     es_fact = next(
@@ -158,18 +155,15 @@ def test_anti_hallucination_mechanics_explanations(service: KnowledgeService) ->
     assert "twice" in es_fact.poe2_live_rule.lower() or "2" in (es_fact.formula_expr or "")
     assert "bleed" in es_fact.poe2_live_rule.lower() and "poison" in es_fact.poe2_live_rule.lower()
 
-    # 4. Grim Feast rework: Minion Revival, NOT ES overflow aura
     gf = service.explain_mechanic("Grim Feast")
     assert any(f.slug == "grim_feast_minion_revival_rework" for f in gf.facts)
     gf_fact = next(f for f in gf.facts if f.slug == "grim_feast_minion_revival_rework")
     assert "minion" in gf_fact.poe2_live_rule.lower()
 
-    # 5. Support Gem 0.3+ tiered freedom vs Lineage 1-per-char limit
     sup = service.explain_mechanic("support gem limit lineage")
     slugs = {f.slug for f in sup.facts}
     assert "support_gems_0_3_tiered_freedom" in slugs or "lineage_supports_endgame" in slugs
 
-    # 6. Homogenising Omen & Recombinators removed
     homog = service.explain_mechanic("Omen of Homogenising Exaltation")
     assert any(f.slug == "crafting_homogenising_and_recombinators_removed" for f in homog.facts)
     lever_hits = service.search("Omen of Homogenising Exaltation", category="crafting_lever")
@@ -177,32 +171,27 @@ def test_anti_hallucination_mechanics_explanations(service: KnowledgeService) ->
     assert lever_hits[0].metadata["is_active_drop_in_patch"] is False
     assert "REMOVED" in lever_hits[0].summary
 
-    # 7. Abbreviation expansion ("CI")
     ci = service.explain_mechanic("CI")
     assert any(f.slug == "keystone_chaos_inoculation" for f in ci.facts)
 
 
 def test_inspect_gem_kinds_tiers_and_lineage(service: KnowledgeService) -> None:
-    # Active gem
     spark = service.inspect_gem("Spark")
     assert isinstance(spark, GemSummary)
     assert spark.gem_kind == "active"
     assert "spell" in spark.tags and "lightning" in spark.tags
     assert len(spark.recommended_supports) > 0
 
-    # Spirit gem + Grim Feast 0.1 trap warning
     grim = service.inspect_gem("Grim Feast")
     assert grim.gem_kind == "spirit"
     assert "minion" in grim.tags
     assert grim.spirit_energy_rule is not None
     assert grim.warning is not None and "MINION" in grim.warning.upper()
 
-    # Meta gem
     coc = service.inspect_gem("Cast on Critical")
     assert coc.gem_kind == "meta"
     assert coc.spirit_energy_rule is not None and "Energy" in coc.spirit_energy_rule
 
-    # Tiered standard support (0.3+ unlimited copies across skills)
     pierce = service.inspect_gem("Pierce")
     assert pierce.gem_kind == "support"
     assert pierce.support_tier == 1
@@ -210,13 +199,11 @@ def test_inspect_gem_kinds_tiers_and_lineage(service: KnowledgeService) -> None:
     assert pierce.tier_variants == ["Pierce I", "Pierce II", "Pierce III"]
     assert len(pierce.compatible_gems) > 0
 
-    # Renamed 0.1 support gem -> resolved via internal metadata ID
     rapid = service.inspect_gem("Martial Tempo")
     assert rapid.name == "Rapid Attacks I"
     assert rapid.gem_kind == "support"
     assert rapid.resolved_from == "Martial Tempo"
 
-    # Lineage support (strict 1 copy per character)
     rakiata = service.inspect_gem("Rakiata's Flow")
     assert rakiata.gem_kind == "lineage_support"
     assert rakiata.max_copies_per_char == 1
@@ -224,7 +211,6 @@ def test_inspect_gem_kinds_tiers_and_lineage(service: KnowledgeService) -> None:
 
 
 def test_inspect_base_item_live_poe1_trap_and_expert_prefix(service: KnowledgeService) -> None:
-    # Live PoE2 base + T1 mods at ilvl 82 vs ilvl 75
     wand_82 = service.inspect_base_item("Dueling Wand", ilvl=82)
     assert isinstance(wand_82, BaseItemSummary)
     assert wand_82.found is True
@@ -236,7 +222,6 @@ def test_inspect_base_item_live_poe1_trap_and_expert_prefix(service: KnowledgeSe
     wand_75 = service.inspect_base_item("Dueling Wand", ilvl=75)
     assert not any("+5 to Level" in m.stat_text for m in wand_75.top_suffixes)
 
-    # PoE1 base trap ("Vaal Regalia", "Stygian Vise")
     regalia = service.inspect_base_item("Vaal Regalia")
     assert regalia.found is False
     assert regalia.is_live_poe2 is False
@@ -251,7 +236,6 @@ def test_inspect_base_item_live_poe1_trap_and_expert_prefix(service: KnowledgeSe
     assert vise.poe2db_slug == "Belts"
     assert len(vise.suggested_bases) > 0
 
-    # Removed Patch 0.1 "Expert " / "Advanced " prefix trap
     expert_bow = service.inspect_base_item("Expert Dualstring Bow")
     assert expert_bow.found is False
     assert expert_bow.is_live_poe2 is False
@@ -286,13 +270,11 @@ def test_inspect_unique_and_augment_and_runeforge(service: KnowledgeService) -> 
     assert astra.is_live_poe2 is True
     assert any("Attributes" in line for line in astra.explicits)
 
-    # Verify PoB2 variant metadata lines are stripped from explicits
     mageblood = service.inspect_unique("Mageblood")
     assert mageblood.has_variants is True
     assert not any(line.startswith("Has Alt Variant") for line in mageblood.explicits)
     assert not any(line.startswith("Selected Variant") for line in mageblood.explicits)
 
-    # Augments: Runes (overwritable + Shaman Bonded), Socket-bound Soul Cores, Azmeri Idols
     iron_runes = service.inspect_augment("Iron Rune")
     assert iron_runes
     iron = next(a for a in iron_runes if a.name == "Iron Rune")
@@ -314,7 +296,6 @@ def test_inspect_unique_and_augment_and_runeforge(service: KnowledgeService) -> 
     assert idols[0].is_ancient_augment is True
     assert len(idols[0].shaman_bonded_effects) > 0
 
-    # Ancient Augments (`远古增幅`) vs non-Ancient `Ancient Rune of ...`
     ancient_augs = service.inspect_augment("远古增幅", limit=20)
     assert len(ancient_augs) == 16
     assert all(a.is_ancient_augment and a.limit_id == "AncientAugment" for a in ancient_augs)
@@ -324,13 +305,11 @@ def test_inspect_unique_and_augment_and_runeforge(service: KnowledgeService) -> 
     assert splinters[0].is_ancient_augment is False
     assert splinters[0].limit_id is None
 
-    # Glory (`荣耀`) & Blood Mage free Sanguimancy facts
     glory = service.explain_mechanic("荣耀")
     assert any(f.slug == "glory_mechanic_and_pob2_limits" for f in glory.facts)
     bm = service.explain_mechanic("血法 Sanguimancy")
     assert any(f.slug == "blood_mage_free_sanguimancy_node" for f in bm.facts)
 
-    # Runeforging: Verisium Anvil base transforms + Kalguuran Remnant recipes
     fork_recipes = service.search_runeforge("Runic Fork")
     assert len(fork_recipes) >= 3
     assert all(r.output_item == "Runemastered Runic Fork" for r in fork_recipes)

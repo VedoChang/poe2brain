@@ -633,12 +633,10 @@ def compose_theme(
                 if st.beam is not None:
                     st.beam = BeamSpec(color=st.beam.color, temp=True)
 
-    # Apply font_scale if != 1.0
     if abs(font_scale - 1.0) > 1e-6:
         for st in theme.tiers.values():
             st.font_size = max(18, min(45, int(round(st.font_size * font_scale))))
 
-    # Apply explicit structured per-tier overrides
     if overrides:
         for tier_key, patch in overrides.items():
             norm_key = _TIER_ALIASES.get(tier_key.lower(), tier_key.lower())

@@ -265,7 +265,6 @@ def test_spirit_and_fix_gaps_subpackages_modular_contracts() -> None:
     assert fix_gaps_pkg._parse_stat_gains is fg_parsers._parse_stat_gains
     assert fix_gaps_pkg.fix_build_gaps is fg_stages.fix_build_gaps
 
-    # Fresh-subprocess cross-order import checks across modularized packages
     orders = [
         [
             "poe2brain.knowledge.tablet.planner",

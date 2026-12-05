@@ -487,7 +487,6 @@ def scan_live_order_books_and_triangles(
                         )
                     )
 
-        # Check Stash-to-Alva discount (`best_ask < alva_ref * 0.94`)
         if alva_ref and best_ask is not None and best_ask < alva_ref * 0.94:
             assert base_unit_ex is not None and quote_unit_ex is not None
             cost_ex = best_ask * quote_unit_ex

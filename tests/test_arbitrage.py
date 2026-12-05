@@ -922,7 +922,6 @@ def test_conversions_and_set_assembly_against_bundled_sqlite(tmp_path: Path) -> 
         ids_all = {o.id for o in report_all.opportunities}
         ids_hideout = {o.id for o in report_hideout.opportunities}
 
-        # 1. 2-Socket Perfect Iron Rune extraction present & deterministic
         assert "perfect_rune_extract:iron:2sock" in ids_all
         iron_opp = next(
             o for o in report_all.opportunities if o.id == "perfect_rune_extract:iron:2sock"
@@ -931,7 +930,6 @@ def test_conversions_and_set_assembly_against_bundled_sqlite(tmp_path: Path) -> 
         assert iron_opp.executable_in_hideout is True
         assert iron_opp.gross_profit_exalted > 1500.0
 
-        # 2. DistilledEmotion8->9->10 conversions present; Potent Melancholy->Ferocity blocked!
         assert (
             "reforge_emotion:concentrated-liquid-suffering->concentrated-liquid-isolation"
             in ids_all
@@ -941,12 +939,10 @@ def test_conversions_and_set_assembly_against_bundled_sqlite(tmp_path: Path) -> 
         assert chain_id in ids_hideout
         assert not any("potent-liquid-melancholy" in oid for oid in ids_all)
 
-        # 3. Empirical drop-weighted Refined Catalyst EV present (`is_deterministic=False`)
         cat_opps = [o for o in report_all.opportunities if o.id.startswith("weighted_catalyst_ev:")]
         assert cat_opps
         assert all(o.is_deterministic is False for o in cat_opps)
 
-        # 4. Origin Core & 300x Simulacrum Splinter present; Breach Splinter blocked!
         assert "set_assembly:origin_core" in ids_all
         assert "stack_combine:simulacrum-splinter" in ids_all
         assert "stack_combine:breach-splinter" not in ids_all
@@ -957,11 +953,9 @@ def test_conversions_and_set_assembly_against_bundled_sqlite(tmp_path: Path) -> 
         # 300x Simulacrum Splinter (3g each = 900g) + sell proceeds in Divine/Chaos
         assert sim_opp.gold_per_cycle_est >= 900
 
-        # 5. Kalguuran Remnant recipes included when encounter-gated enabled, omitted when False
         assert any(oid.startswith("kalguuran_remnant:") for oid in ids_all)
         assert not any(oid.startswith("kalguuran_remnant:") for oid in ids_hideout)
 
-        # 6. Trap warnings catch Rune/Emotion bench myths, Breach Hiveblood gate, & illiquid quotes
         trap_pairs = {(t.kind, t.item_or_pair) for t in report_all.trap_warnings}
         assert ("impossible_or_gated_recipe", "3x Greater Rune -> Perfect Rune") in trap_pairs
         assert (

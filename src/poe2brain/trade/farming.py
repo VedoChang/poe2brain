@@ -519,7 +519,6 @@ def recommend_farming_strategies(
             "honour_pool_est": round(build_stats.life + build_stats.energy_shield, 1),
         }
 
-    # Pass 1: Dynamically query live EconomyService category telemetry for every loop
     summaries: dict[str, dict[str, Any]] = {}
     for spec in _FARMING_LOOPS:
         summaries[spec.id] = econ.get_category_market_summary(
@@ -571,7 +570,6 @@ def recommend_farming_strategies(
             1,
         )
 
-        # Stage, budget, and focus alignment
         context_score = 60.0
         build_warnings: list[str] = []
         fit_reasons: list[str] = []

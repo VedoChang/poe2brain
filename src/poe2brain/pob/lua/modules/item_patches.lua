@@ -11,10 +11,6 @@ return function(ctx)
 	local dkjson = ctx.dkjson
 	local methods = ctx.methods
 
-	-- ============================================================================
-	-- Engine Class Patches
-	-- ============================================================================
-
 	-- A recursive copy of a ModStore proxy writes through its __newindex into the shared
 	-- tree. Attribute overrides only need their own node fields and mutable stat lines.
 	function common.classes.PassiveSpec:SwitchAttributeNode(nodeId, attributeIndex)
@@ -87,10 +83,6 @@ return function(ctx)
 			end
 		end
 	end
-
-	-- ============================================================================
-	-- Chakra Rune Normalization
-	-- ============================================================================
 
 	-- Some character exporters retain the rune item IDs but omit the Chakra coordinates.
 	-- Recover native RuneSlots when every legal placement gives the same modifiers; otherwise
@@ -192,10 +184,6 @@ return function(ctx)
 		return changed, (#unplaced > 0 and unplaced or nil)
 	end
 
-	-- ============================================================================
-	-- GGG Build Planner & Character JSON Import / Export
-	-- ============================================================================
-
 	local function parsePlannerEquipment(doc)
 		local build = ctx.build
 		local slotMap = {}
@@ -239,7 +227,6 @@ return function(ctx)
 			build.buildName = tostring(doc.name)
 		end
 
-		-- 1. Allocate passives
 		local importedPassives = 0
 		if type(doc.passives) == "table" then
 			local stringMap = ctx.buildStringIdMap(build.spec)
@@ -260,7 +247,6 @@ return function(ctx)
 			build.spec:BuildAllDependsAndPaths()
 		end
 
-		-- 2. Populate skills & support_skills
 		local importedSkills = 0
 		if type(doc.skills) == "table" then
 			build.skillsTab.socketGroupList = {}
@@ -328,10 +314,6 @@ return function(ctx)
 		end
 		return importedPassives, importedSkills
 	end
-
-	-- ============================================================================
-	-- RPC Methods: Build Import / Export & Equipment Mutation
-	-- ============================================================================
 
 	methods.load_build_xml = function(params)
 		if not params or type(params.xml) ~= "string" or params.xml == "" then

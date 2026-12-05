@@ -14,14 +14,12 @@ return function(ctx)
 	local checkParentAlive = ctx.checkParentAlive
 
 	local CORE_STAT_KEYS = {
-		-- Offence
 		"FullDPS", "FullDotDPS", "TotalDPS", "CombinedDPS", "TotalDot", "TotalDotDPS",
 		"WithBleedDPS", "WithIgniteDPS", "WithPoisonDPS", "AverageDamage", "AverageBurstDamage",
 		"Speed", "HitChance", "AccuracyHitChance", "CritChance", "CritMultiplier",
 		"ManaCost", "ManaPerSecondCost", "ManaPercentCost", "ManaPercentPerSecondCost", "ManaCostWarning",
 		"LifeCost", "LifePerSecondCost", "ESCost", "ESPerSecondCost", "RageCost", "RagePerSecondCost",
 		"ActiveTotemLimit", "TotemPlacementTime", "IceCrystalLife",
-		-- Pools & Sustain
 		"TotalEHP", "Life", "LifeUnreserved", "LifeUnreservedPercent", "LifeReserved", "LifeReservedPercent",
 		"LifeRegenRecovery", "LifeLeechGainRate",
 		"EnergyShield", "EnergyShieldRecharge", "EnergyShieldRechargeDelay", "EnergyShieldRegenRecovery",
@@ -29,24 +27,19 @@ return function(ctx)
 		"ManaRegenRecovery", "Ward",
 		"Rage", "MaximumRage", "RageRegenRecovery", "InherentRageLoss",
 		"ChaosInoculation", "EnergyShieldProtectsMana",
-		-- Spirit
 		"Spirit", "SpiritReserved", "SpiritUnreserved", "SpiritReservedPercent", "SpiritUnreservedPercent",
-		-- Resistances
 		"MissingFireResist", "MissingColdResist", "MissingLightningResist",
 		"FireResist", "FireResistOverCap", "ColdResist", "ColdResistOverCap",
 		"LightningResist", "LightningResistOverCap", "ChaosResist", "ChaosResistOverCap",
-		-- Mitigation & Avoidance (PoE2 Armour / Evasion / Deflection / Block)
 		"Armour", "PhysicalDamageReduction",
 		"Evasion", "EvadeChance", "MeleeEvadeChance", "ProjectileEvadeChance", "SpellEvadeChance",
 		"DeflectionRating", "DeflectChance", "DeflectEffect",
 		"BlockChance", "BlockChanceMax", "BlockChanceOverCap", "EffectiveBlockChance",
 		"SpellBlockChance", "SpellBlockChanceMax", "EffectiveSpellBlockChance",
 		"ProjectileBlockChance", "EffectiveProjectileBlockChance",
-		-- Max Hits & Thresholds
 		"PhysicalMaximumHitTaken", "FireMaximumHitTaken", "ColdMaximumHitTaken",
 		"LightningMaximumHitTaken", "ChaosMaximumHitTaken", "SecondMinimalMaximumHitTaken",
 		"StunThreshold", "AilmentThreshold",
-		-- Attributes & Mobility
 		"Str", "Dex", "Int", "TotalAttr", "ReqStr", "ReqDex", "ReqInt",
 		"ReqStrString", "ReqDexString", "ReqIntString",
 		"MovementSpeedMod", "EffectiveMovementSpeedMod", "MovementSpeedWhileUsingSkill",
@@ -428,10 +421,6 @@ return function(ctx)
 		}
 	end
 
-	-- ============================================================================
-	-- Dewatering / PoB-Warrior Audit Helpers
-	-- ============================================================================
-
 	-- Config variables that are permanent character state and should NOT be stripped
 	-- unless overridden in a PoB-warrior direction (handled explicitly below).
 	local PERMANENT_CONFIG_VARS = {
@@ -787,10 +776,6 @@ return function(ctx)
 		return extractStatsTable(out, nil, env)
 	end
 
-	-- ============================================================================
-	-- RPC Methods: Summary, Classes, Character/Config Editing & Dewatering Audit
-	-- ============================================================================
-
 	local function computeWeaponSwapInfo(curStats)
 		local curBuild = ctx.build
 		local activeItemSet = curBuild and curBuild.itemsTab and curBuild.itemsTab.activeItemSet
@@ -947,7 +932,6 @@ return function(ctx)
 		local enforcePinnacle = (params == nil or params.pinnacleBoss ~= false)
 		local origPacked = applyDewater and ctx.packXml(ctx.saveEngineToXML()) or nil
 
-		-- 1. Snapshot original state
 		local origInput = copyTable(build.configTab.input)
 		local origPlaceholder = copyTable(build.configTab.placeholder)
 		local activeConfigSet = build.configTab.configSets and build.configTab.configSets[build.configTab.activeConfigSetId]
@@ -995,7 +979,6 @@ return function(ctx)
 			-- Gather candidate unsustainable levers (filtered to active/non-default options on this build)
 			local actions = {}
 
-			-- A. Non-Pinnacle boss setting
 			local curBoss = origInput.enemyIsBoss
 			if enforcePinnacle and not keepSet["enemyIsBoss"] and curBoss ~= "Pinnacle" and curBoss ~= "Uber" then
 				actions[#actions + 1] = {
@@ -1011,7 +994,6 @@ return function(ctx)
 				}
 			end
 
-			-- B. Lenient resistance penalty on endgame characters (level >= 65)
 			local curResPen = tonumber(origInput.resistancePenalty)
 			if (build.characterLevel or 1) >= 65 and not keepSet["resistancePenalty"] and curResPen ~= nil and curResPen > -60 then
 				actions[#actions + 1] = {
@@ -1027,7 +1009,6 @@ return function(ctx)
 				}
 			end
 
-			-- C. Arbitrary customMods text (both ConfigTab customModsList blocks & legacy input.customMods)
 			local customTxt = ctx.getActiveCustomModsText()
 			if customTxt ~= "" and not keepSet["customMods"] then
 				actions[#actions + 1] = {
@@ -1078,7 +1059,6 @@ return function(ctx)
 				hasActiveConstantFlask = true
 			end
 
-			-- D. Suspect ConfigOptions flags / overrides (only active/shown on this build!)
 			for k, v in pairs(origInput) do
 				local skipConstantFlaskCond = (k == "conditionUsingFlask") and hasActiveConstantFlask
 				if k ~= "customMods" and not keepSet[k] and not skipConstantFlaskCond and isSuspectConfigEntry(k, v, rawStats) then
@@ -1097,7 +1077,6 @@ return function(ctx)
 				end
 			end
 
-			-- E. Active Flasks & Charms
 			if not keepSet["flasks"] or not keepSet["charms"] then
 				for _, slotCtrl in ipairs(build.itemsTab.orderedSlots or {}) do
 					local sName = slotCtrl.slotName
@@ -1187,7 +1166,6 @@ return function(ctx)
 			local curBuild = ctx.build
 			local weaponSwap = computeWeaponSwapInfo(sustainableStats)
 
-			-- Inspect combo / multi-skill interactions under dewatered Pinnacle config
 			local comboDiagnostics = {
 				verglasActive = false,
 				maxIceCrystalLife = 0,

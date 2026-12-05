@@ -382,7 +382,6 @@ def _resolve_to_english(
             )
         return None
 
-    # Unscoped lookup across all categories.
     if cleaned:
         en_direct = catalog.all_en_lower.get(cleaned.lower())
         if en_direct:

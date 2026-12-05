@@ -85,7 +85,6 @@ def _make_mock_ninja_http() -> Poe2HttpClient:
 
 
 def test_pob_stats_mobility_ci_and_audit_bottlenecks() -> None:
-    """Verify BuildStats exposes mobility/speed/crit/chaos_immune and audit emits bottlenecks."""
     with gzip.open(SAMPLE_FIXTURE_PATH, "rt", encoding="utf-8") as fh:
         builds = json.load(fh)["builds"]
     sample = next(b for b in builds if b.get("pob_code"))
@@ -101,7 +100,6 @@ def test_pob_stats_mobility_ci_and_audit_bottlenecks() -> None:
 
 
 def test_ninja_search_presets_and_bang_negation(tmp_path: Path) -> None:
-    """Verify --preset (sleeper, zoom_mapper, league_start, boss_killer, hc_tank) & !Term."""
     svc = NinjaBuildsService(
         http_client=_make_mock_ninja_http(),
         corpus_path=SAMPLE_FIXTURE_PATH,
@@ -113,7 +111,6 @@ def test_ninja_search_presets_and_bang_negation(tmp_path: Path) -> None:
         assert sleeper.sort_by == "sleeper"
         assert sleeper.matched_builds >= 3
         assert len(sleeper.builds) >= 3
-        # Top sleeper entries should have real scores, mobility tags/speed, and exclude Temporalis
         scores = [b.sleeper_score for b in sleeper.builds]
         assert all(s is not None and s > 0 for s in scores)
         assert scores == sorted(scores, reverse=True)
@@ -122,7 +119,6 @@ def test_ninja_search_presets_and_bang_negation(tmp_path: Path) -> None:
             assert b.ascendancy_share_pct is None or b.ascendancy_share_pct < 5.0
             assert b.corpus_skill_count is not None and b.corpus_skill_count >= 1
 
-        # Negation inside existing filter fields (!Term)
         neg = svc.search_builds(
             ascendancy="!Gemling Legionnaire,!Deadeye",
             unique_item="!Temporalis,!Mageblood",
@@ -134,12 +130,10 @@ def test_ninja_search_presets_and_bang_negation(tmp_path: Path) -> None:
             assert "Temporalis" not in b.unique_items
             assert "Mageblood" not in b.unique_items
 
-        # Zoom mapper preset defaults to mobility sort
         zoom = svc.search_builds(preset="zoom_mapper", limit=5)
         assert zoom.sort_by == "mobility"
         assert zoom.matched_builds > 0
 
-        # League start preset excludes T0 chase uniques & ranks lowest-unique builds first
         ls = svc.search_builds(preset="league_start", limit=10)
         assert ls.matched_builds > 0
         counts = [len(b.unique_items) for b in ls.builds]
@@ -154,7 +148,6 @@ def test_ninja_search_presets_and_bang_negation(tmp_path: Path) -> None:
 
 
 def test_timeline_probe_emits_budget_stepping_stone(tmp_path: Path) -> None:
-    """Verify probe_character_timeline identifies the lowest-T0 earlier snapshot."""
     early_xml = """<PathOfBuilding2>
       <Build level="92" className="Monk" ascendClassName="Invoker">
         <PlayerStat stat="CombinedDPS" value="2500000"/>
@@ -224,7 +217,6 @@ def test_timeline_probe_emits_budget_stepping_stone(tmp_path: Path) -> None:
 
 
 def test_filter_look_intent_absorption(tmp_path: Path) -> None:
-    """Verify --look parses colorblind, 2am warm-night, and sound style automatically."""
     parsed = parse_look_intent("obsidian gold deuteranopia 2am chime")
     assert parsed["cvd_safe"] == "deuteranopia"
     assert parsed["warm_night_mode"] is True
@@ -245,7 +237,6 @@ def test_filter_look_intent_absorption(tmp_path: Path) -> None:
 
 
 def test_unified_arbitrage_budget_and_gold_flags(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify --budget ('500', '5d') and --gold work cleanly in both scan and ladder modes."""
     assert parse_unified_budget("500") == (500.0, "ex")
     assert parse_unified_budget("5d") == (5.0, "div")
     assert parse_unified_budget("2.5div") == (2.5, "div")
@@ -285,7 +276,6 @@ def test_unified_arbitrage_budget_and_gold_flags(monkeypatch: pytest.MonkeyPatch
 
 
 def test_craft_profit_auto_competition_and_niche_score() -> None:
-    """Verify CraftProfitScanner auto-populates competition_level, niche_score, margin_tier."""
     scanner = CraftProfitScanner()
     try:
         report = scanner.scan(
@@ -306,7 +296,6 @@ def test_craft_profit_auto_competition_and_niche_score() -> None:
 def test_cli_ninja_search_preset_sleeper_json(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Smoke-test `poe2 ninja search --preset sleeper --limit 3 --json` end-to-end offline."""
     svc = NinjaBuildsService(
         http_client=_make_mock_ninja_http(),
         corpus_path=SAMPLE_FIXTURE_PATH,

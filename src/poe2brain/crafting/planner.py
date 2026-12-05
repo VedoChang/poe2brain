@@ -252,7 +252,6 @@ class MdpSolution:
     can_restart: bool
     specs: list[TargetSpec]
     full_hit_mask: int
-    # Helper closures / metadata for exact concrete-state abstraction & Q*(s, a) queries
     solver: CraftingMdpSolver
 
     def action_for_state(self, abs_state: MdpState) -> MdpAction | None:
@@ -419,7 +418,6 @@ def _solve_sparse_linear(
     ra = b_a[:]
     rb = b_b[:] if b_b is not None else None
 
-    # Track nonzero column indices for fast sparse elimination
     for col in range(n):
         piv = col
         max_v = abs(mat[col][col])
@@ -566,7 +564,6 @@ class CraftingMdpSolver:
         self.catalyst_tag = init_state.catalyst_tag
         self.quality = init_state.quality
 
-        # Per-spec metadata
         self.spec_is_prefix: tuple[bool, ...] = tuple(
             sp.affix_side == AffixSide.PREFIX for sp in specs
         )
@@ -879,7 +876,6 @@ class CraftingMdpSolver:
                 )
             )
 
-        # Additive orbs
         for sp in kernel.operators_of_kind(OperatorKind.TRANSMUTE):
             _try_add(sp.lever, (), OperatorKind.TRANSMUTE)
         for sp in kernel.operators_of_kind(OperatorKind.AUGMENT):
@@ -1100,7 +1096,6 @@ class CraftingMdpSolver:
         elig_p: list[tuple[ModEntry, int]] = []
         elig_s: list[tuple[ModEntry, int]] = []
 
-        # Map family_id -> target index for open targets
         open_fam_to_idx: dict[str, int] = {}
         for i in range(self.k):
             if not (occ_mask & (1 << i)):
@@ -1213,7 +1208,6 @@ class CraftingMdpSolver:
 
         min_hit_lvl = self._min_hit_req_lvl(hit_mask, locked_mask)
 
-        # Target hits and target-family blocks
         for i in range(self.k):
             bit = 1 << i
             if (hit_mask | blocked_mask) & bit:
@@ -1293,7 +1287,6 @@ class CraftingMdpSolver:
                         bw * inv_w,
                     )
 
-        # Generic junk prefix / suffix
         for is_p, jw in ((True, eff_jp), (False, eff_js)):
             if jw <= 0.0:
                 continue
@@ -1559,7 +1552,6 @@ class CraftingMdpSolver:
                         out_l[st_n] = out_l.get(st_n, 0.0) + inv_nh
             return list(out_l.items()), 0.0
 
-        # Build removable buckets
         rem_hits: list[int] = []
         rem_blks: list[int] = []
         for i in range(self.k):
@@ -1601,7 +1593,6 @@ class CraftingMdpSolver:
         out: dict[MdpState, float] = {}
         imp_prob = (ri_p + ri_s) * inv_n
 
-        # Removing a removable hit
         for i in rem_hits:
             bit = 1 << i
             nhit = hit_mask & ~bit
@@ -1656,7 +1647,6 @@ class CraftingMdpSolver:
                 )
                 out[st_k] = out.get(st_k, 0.0) + inv_n * (1.0 - p_clr)
 
-        # Removing generic junk prefix / suffix
         for is_p, cnt in ((True, rj_p), (False, rj_s)):
             if cnt <= 0:
                 continue
@@ -3190,7 +3180,6 @@ class CraftingPlanner:
         # Deterministic zero-variance fast check (p_succ == 1.0 and every policy step is p == 1.0)
         p_succ_exact = max(0.0, min(1.0, 1.0 - sol.betas[init_id])) if sol.can_restart else 1.0
         if p_succ_exact >= 1.0 - 1e-12:
-            # Verify whether the optimal policy is strictly deterministic (zero variance)
             cur = init_id
             det_cost = base_cost_ex
             is_det = True
@@ -3213,7 +3202,6 @@ class CraftingPlanner:
             if is_det:
                 return det_cost, det_cost, det_cost
 
-        # Concrete-kernel single-base rollout under optimal policy pi*(s)
         def _run_concrete_attempt() -> tuple[bool, float]:
             st = init_state.clone()
             spend = base_cost_ex
@@ -3398,7 +3386,6 @@ class CraftingPlanner:
                 f"Uniform tier weights assumed on non-recombinatable pool for: {joined_specs}."
             )
 
-        # Surface T2-T4 Essence shortcuts whenever unqualified targets defaulted to <=T1
         warnings.extend(
             self.engine.find_essence_tier_shortcuts(init_state.base, init_state.ilvl, specs)
         )
@@ -3413,7 +3400,6 @@ class CraftingPlanner:
             max_collateral_prob=0.0 if starting_state is None else 1.0,
         )[:8]
 
-        # Exact Howard Policy Iteration Bellman MDP solve
         sol = self.solve_mdp(
             init_state.base,
             init_state.ilvl,

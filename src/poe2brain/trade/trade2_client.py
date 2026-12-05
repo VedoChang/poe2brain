@@ -600,8 +600,6 @@ class Trade2Client:
     async def __aexit__(self, *_: object) -> None:
         await self.aclose()
 
-    # --- Static Metadata (`/api/trade2/data/*`, 4h TTL) ---
-
     def get_static_data(
         self,
         endpoint: str,
@@ -666,8 +664,6 @@ class Trade2Client:
 
     def get_data_filters(self, *, force_refresh: bool = False) -> list[dict[str, Any]]:
         return self.get_static_data("filters", force_refresh=force_refresh)
-
-    # --- Search (`POST /api/trade2/search/poe2/<League>`) ---
 
     def _prepare_search_body(
         self,
@@ -775,8 +771,6 @@ class Trade2Client:
             trade_url=build_trade_url(league, qid, web_base_url=self.web_base_url),
         )
 
-    # --- Batched Item Fetch (`GET /api/trade2/fetch/<up_to_10_ids>?query=<id>&realm=poe2`) ---
-
     def fetch(
         self,
         item_ids: Sequence[str],
@@ -831,8 +825,6 @@ class Trade2Client:
                     fetched.append(dict(row))
         return fetched
 
-    # --- Bulk Exchange (`POST /api/trade2/exchange/poe2/<League>`) ---
-
     def _prepare_exchange_body(
         self,
         have: Sequence[str] | str,
@@ -879,8 +871,6 @@ class Trade2Client:
         url = f"{self.base_url}/exchange/poe2/{quote(league, safe='')}"
         resp = await self.http_client.apost_json(url, json_body=body)
         return _parse_exchange_response(resp, league=league)
-
-    # --- Listing Parsing & Price-Check Pipeline ---
 
     def _resolve_currency_rates(self, league: str) -> tuple[dict[str, float], float | None]:
         try:

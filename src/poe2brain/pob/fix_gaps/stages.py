@@ -106,9 +106,6 @@ def fix_build_gaps(
         "int": int(stats.int_total),
     }
 
-    # ------------------------------------------------------------------
-    # Stage 1: Unselected permanent campaign quest rewards (0 currency)
-    # ------------------------------------------------------------------
     raw_unselected = (
         (summary.get("config") or {}).get("unselectedQuestRewards")
         or summary.get("unselectedQuestRewards")
@@ -185,9 +182,6 @@ def fix_build_gaps(
                     )
                 )
 
-    # ------------------------------------------------------------------
-    # Stage 2: Overwriteable Armour/Shield/Focus/Weapon Rune & Soul Core swaps
-    # ------------------------------------------------------------------
     with GamedataDB() as db:
         ks = KnowledgeService(db=db)
         aug_catalog = AugmentSlotCatalog(ks)
@@ -313,7 +307,6 @@ def fix_build_gaps(
             return r_name, mod_line, r_g, a_g
 
         if _any_remaining_gap(rem_res, rem_attr):
-            # Pass 2A: Elemental resists + Chaos resist on Armour/Shield/Focus sockets
             for entry in armour_inv:
                 while (
                     entry["free_cnt"] > 0
@@ -345,7 +338,7 @@ def fix_build_gaps(
                     entry["free_cnt"] -= 1
                     _apply_gains_to_remaining(r_g, a_g, rem_res, rem_attr)
 
-            # Pass 2B: Attribute runes on Weapon sockets first, then Armour/Shield/Focus sockets.
+            # Attribute runes on Weapon sockets first, then Armour/Shield/Focus sockets.
             for entry in [*weapon_inv, *armour_inv]:
                 while entry["free_cnt"] > 0 and any(v > 0 for v in rem_attr.values()):
                     attr_key = max(("str", "dex", "int"), key=lambda k: rem_attr[k])
@@ -375,7 +368,6 @@ def fix_build_gaps(
                 entry["raw"], keep_runes, new_rune_names
             )
 
-        # Deduct overwritten rune stats and add new rune stats on running character totals
         for _old_name, lost_rg, lost_ag in overwritten_tuples:
             for rk, rv in lost_rg.items():
                 cur_eff_res[rk] = cur_eff_res.get(rk, 0.0) - rv
@@ -426,7 +418,6 @@ def fix_build_gaps(
             attr_buffer=attr_buffer,
         )
 
-    # PoB2 scratch-slot verification for Stage 2 rune swaps
     if verify_in_pob and modified_equip:
         try:
             with service._scratch_slot(slot, prefix="fixgaps", restore_slot=slot) as tmp:
@@ -489,9 +480,6 @@ def fix_build_gaps(
         except Exception as exc:
             notes.append(f"PoB2 rune swap verification skipped: {exc}")
 
-    # ------------------------------------------------------------------
-    # Stage 3: Jewellery 20% Catalysts (Ring 1, Ring 2, Amulet)
-    # ------------------------------------------------------------------
     if _any_remaining_gap(rem_res, rem_attr):
         jewellery_slots = ("Ring 1", "Ring 2", "Amulet")
         items_by_slot = {str(it.get("slot") or ""): it for it in items if isinstance(it, Mapping)}
@@ -591,9 +579,6 @@ def fix_build_gaps(
                     )
                 )
 
-    # ------------------------------------------------------------------
-    # Stage 4: Passive tree node fallback within `max_passive_points`
-    # ------------------------------------------------------------------
     if _any_remaining_gap(rem_res, rem_attr) and max_passive_points > 0:
         points_left = int(max_passive_points)
         gold_est = estimate_poe2_gold_respec(stats.level)
@@ -671,9 +656,6 @@ def fix_build_gaps(
                 )
                 break
 
-    # ------------------------------------------------------------------
-    # Stage 5: Finalize remaining deficits & concise gear recommendations
-    # ------------------------------------------------------------------
     deficits_after = _build_deficits(rem_res, rem_attr)
     all_resolved = not deficits_after.has_any_gap()
     next_gear_recs: list[str] = []

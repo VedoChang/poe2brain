@@ -40,7 +40,6 @@ def test_wegame_quest_subset_sum_exact_and_extensible() -> None:
         enabled = {var for var, _typ, val in inputs if val == "true"}
         assert enabled == exp_vars
 
-    # Future-patch extensibility: synthetic Act 5 +20 Spirit quest decomposes cleanly via DP
     extended_quests = [
         *catalog.quests,
         {
@@ -137,9 +136,7 @@ def test_wegame_uses_passive_tree_metadata_sqlite_dds_and_jewel_radii() -> None:
         assert spec.attrib["classId"] == str(ma_info.class_index)
         assert spec.attrib["ascendClassId"] == str(ma_info.ascendancy_id)
 
-    # Unknown CN unique name resolved purely via SQLite dds_file -> Adonia's Ego
     assert "Adonia's Ego" in xml_str
-    # Both jewels resolve via SQLite dds_file and receive SQLite-sourced Radius headers
     assert "From Nothing" in xml_str
     assert "Radius: Small" in xml_str
     assert "Undying Hate" in xml_str

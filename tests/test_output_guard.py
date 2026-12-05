@@ -81,7 +81,6 @@ def test_serialize_json_out_and_max_bytes_spill(
     assert Path(spill["full_output_path"]).is_file()
     assert json.loads(Path(spill["full_output_path"]).read_text(encoding="utf-8"))["count"] == 40
 
-    # --full bypasses env cap
     monkeypatch.setenv("POE2BRAIN_MAX_JSON_BYTES", "500")
     full_str = serialize_json_payload(big, OutputControls(full=True))
     full_parsed = json.loads(full_str)
@@ -96,7 +95,6 @@ def test_cli_universal_output_flags_before_and_after_subcommand(
     monkeypatch.setenv("POE2BRAIN_NO_UPDATE_CHECK", "1")
     runner = CliRunner()
 
-    # Trailing flags (after subcommand)
     res_trailing = runner.invoke(
         app,
         [
@@ -118,7 +116,6 @@ def test_cli_universal_output_flags_before_and_after_subcommand(
     assert data["count"] > 0
     assert all(set(r.keys()) == {"title"} for r in data["results"])
 
-    # Leading flags + --max-bytes spill
     res_spill = runner.invoke(
         app,
         ["--max-bytes", "120", "wiki", "search", "block", "--limit", "4", "--json"],
@@ -128,7 +125,6 @@ def test_cli_universal_output_flags_before_and_after_subcommand(
     assert spilled["truncated"] is True
     assert Path(spilled["full_output_path"]).is_file()
 
-    # --json-out writes full file cleanly
     out_path = tmp_path / "search.json"
     res_out = runner.invoke(
         app,
@@ -139,14 +135,12 @@ def test_cli_universal_output_flags_before_and_after_subcommand(
     assert Path(out_env["written_to"]) == out_path.resolve()
     assert json.loads(out_path.read_text(encoding="utf-8"))["count"] >= 1
 
-    # wiki mechanic's own --compact still works and minifies JSON
     res_mech = runner.invoke(app, ["wiki", "mechanic", "block", "--compact", "--json"])
     assert res_mech.exit_code == 0, res_mech.output
     assert "\n" not in res_mech.stdout.strip()
     mech_data = json.loads(res_mech.stdout)
     assert len(mech_data["facts"]) > 0
 
-    # Leading value-bearing flag before subcommand preserves wiki mechanic --compact
     res_leading_val = runner.invoke(
         app,
         ["--max-bytes", "4000", "wiki", "mechanic", "spark", "--compact", "--json"],
@@ -156,7 +150,6 @@ def test_cli_universal_output_flags_before_and_after_subcommand(
     lead_data = json.loads(res_leading_val.stdout)
     assert lead_data.get("keywords") == []
 
-    # Leading --compact before subcommand also routes cleanly into wiki mechanic
     res_lead_compact = runner.invoke(
         app,
         ["--compact", "--max-bytes", "4000", "wiki", "mechanic", "block", "--json"],
@@ -164,7 +157,6 @@ def test_cli_universal_output_flags_before_and_after_subcommand(
     assert res_lead_compact.exit_code == 0, res_lead_compact.output
     assert "\n" not in res_lead_compact.stdout.strip()
 
-    # Non-positive --max-bytes rejected cleanly
     for bad_limit in ("0", "-10"):
         res_bad = runner.invoke(app, ["--max-bytes", bad_limit, "version", "--json"])
         assert res_bad.exit_code != 0
@@ -215,7 +207,6 @@ def test_spill_preview_handles_int_dict_keys_and_mcp_guard_skips_json_roundtrip(
 
     monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(tmp_path / "cache"))
 
-    # Int dict keys inside nested dicts / lists must not raise KeyError in _trim_scalar
     int_key_payload = {
         "revives": {0: 5, 1: 5, 2: 4, 3: 3},
         "rows": [{0: "zero", 1: "one", "nested": [1, 2]}],
@@ -227,7 +218,6 @@ def test_spill_preview_handles_int_dict_keys_and_mcp_guard_skips_json_roundtrip(
     assert spilled["preview"]["revives"] == {"0": 5, "1": 5, "2": 4, "3": 3}
     assert spilled["preview"]["rows"]["head"][0] == {"0": "zero", "1": "one"}
 
-    # _wrap_mcp_output_guard under budget must NOT call json.dumps or json.loads
     monkeypatch.setenv("POE2BRAIN_MCP_MAX_BYTES", "65536")
     dumps_calls = 0
     loads_calls = 0
@@ -253,7 +243,6 @@ def test_spill_preview_handles_int_dict_keys_and_mcp_guard_skips_json_roundtrip(
     assert dumps_calls == 0
     assert loads_calls == 0
 
-    # Over-budget MCP tool output spills cleanly with zero json.loads calls
     monkeypatch.setenv("POE2BRAIN_MCP_MAX_BYTES", "120")
     huge_guarded = _wrap_mcp_output_guard(
         lambda: {"items": [{"idx": i, "text": "a" * 80} for i in range(10)]}

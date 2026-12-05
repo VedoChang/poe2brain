@@ -728,7 +728,6 @@ def optimize_rune_sockets(
     armour_slots = {"Body Armour", "Helmet", "Gloves", "Boots"}
     weapon_slots = {"Weapon 1", "Weapon 2"}
 
-    # Look up verified slot effects & socket-bound status directly from SQLite 0.5.5 augments
     with GamedataDB() as db:
         aug_catalog = AugmentSlotCatalog(KnowledgeService(db=db))
         ele_rune_specs = aug_catalog.ele_resist_specs()
@@ -850,7 +849,6 @@ def optimize_rune_sockets(
             slot_allocs: dict[tuple[str, str, str], int] = {}
 
             if cat in ("armour", "shield", "focus"):
-                # Priority 1: Cap Elemental Resistances (from SQLite augments)
                 for res_key, r_name, gain_pct, mod_line in ele_rune_specs:
                     while free_socks > 0 and remaining_deficits[res_key] > 0:
                         u_cost = _quote_ex(r_name)
@@ -870,7 +868,6 @@ def optimize_rune_sockets(
                             running_cost += u_cost
                         free_socks -= 1
 
-                # Priority 2: Chaos Resistance (from SQLite Soul Core of Tacati, unless CI)
                 while (
                     free_socks > 0
                     and remaining_deficits["chaos"] >= 10.0
@@ -900,7 +897,6 @@ def optimize_rune_sockets(
                         running_cost += u_cost
                     free_socks -= 1
 
-                # Priority 3: Fill remaining Armour sockets by objective (SQLite slot effects)
                 while free_socks > 0:
                     if objective == "rarity" and s_name == "Gloves":
                         r_name = "Soul Core of Azcapa"

@@ -119,11 +119,6 @@ def _sell_proceeds_gold(
     return estimate_leg_gold("exalted", out_ex, 1.0)
 
 
-# ------------------------------------------------------------------
-# Numeraire-Adjusted Cross-Denomination Arbitrage & Index-Lag Filter
-# ------------------------------------------------------------------
-
-
 def scan_cross_denomination_spreads(
     economy: EconomyService,
     league: str = DEFAULT_LEAGUE,
@@ -361,11 +356,6 @@ def scan_cross_denomination_spreads(
     return opportunities, traps
 
 
-# ------------------------------------------------------------------
-# Deterministic & Weighted-EV Conversions (Bench / Runes / Remnants)
-# ------------------------------------------------------------------
-
-
 def scan_kalguuran_remnant_recipes(
     db: GamedataDB,
     remnants_path: Path,
@@ -384,7 +374,6 @@ def scan_kalguuran_remnant_recipes(
     if not isinstance(rewards, list) or not rewards:
         return []
 
-    # Read `kalguuran_remnant_recipe` rows from `poe2_0.5.5.sqlite` `runeforge_recipes`
     db_rows = db.query_all(
         "SELECT recipe_id, inputs_json, output_item FROM runeforge_recipes "
         "WHERE category = 'kalguuran_remnant_recipe'"
@@ -535,7 +524,6 @@ def scan_deterministic_conversions(
     opportunities: list[ArbitrageOpportunity] = []
     traps: list[ArbitrageTrapWarning] = []
 
-    # 1. Perfect Rune Socket-Upgrade + Orb of Extraction (`Greater + Masterwork + Extraction`)
     traps.append(
         ArbitrageTrapWarning(
             kind="impossible_or_gated_recipe",
@@ -668,7 +656,6 @@ def scan_deterministic_conversions(
                 )
             )
 
-    # 2. Lesser -> Normal -> Greater Rune 3-to-1 Reforging Bench Ladder
     for rb in TIERED_RUNE_BASES:
         for src_slug, dst_slug in (
             (f"lesser-{rb}-rune", f"{rb}-rune"),
@@ -738,7 +725,6 @@ def scan_deterministic_conversions(
                     )
                 )
 
-    # 3. Verified 10-Step Liquid Emotion Ladder (`DistilledEmotion1..10`)
     traps.append(
         ArbitrageTrapWarning(
             kind="impossible_or_gated_recipe",
@@ -883,7 +869,6 @@ def scan_deterministic_conversions(
                         )
                     )
 
-    # 4. Empirical Drop-Weighted Catalyst & Refined Catalyst 3-to-1 Reforging EV
     for prefix, min_cat_vol, min_pool_vol in (
         ("refined-", max(5.0, min_volume_divine), 1.0),
         ("", max(0.5, min_volume_divine), 0.15),
@@ -982,7 +967,6 @@ def scan_deterministic_conversions(
                     )
                 )
 
-    # 5. Kalguuran Remnant Runeforge Recipes (`runeforge_recipes` + `ee2_remnants.json`)
     if include_encounter_gated:
         opportunities.extend(
             scan_kalguuran_remnant_recipes(
@@ -991,11 +975,6 @@ def scan_deterministic_conversions(
         )
 
     return opportunities, traps
-
-
-# ------------------------------------------------------------------
-# Bulk Splinter-Stack & Pinnacle Fragment-Set Assembly
-# ------------------------------------------------------------------
 
 
 def scan_fragment_and_splinter_sets(
@@ -1013,7 +992,6 @@ def scan_fragment_and_splinter_sets(
     opportunities: list[ArbitrageOpportunity] = []
     traps: list[ArbitrageTrapWarning] = []
 
-    # 1. Origin Tower Pinnacle Key Assembly (`Origin Spark + Origin Cradle -> Origin Core`)
     spark = resolved_snap.entries_by_id.get("origin-spark")
     cradle = resolved_snap.entries_by_id.get("origin-cradle")
     core = resolved_snap.entries_by_id.get("origin-core")
@@ -1094,7 +1072,6 @@ def scan_fragment_and_splinter_sets(
                 )
             )
 
-    # 2. Inspect `full_stack_turns_into` stackable conversions from `poe2_0.5.5.sqlite`
     id_to_name = {
         str(r["id"]): str(r["name"]) for r in db.query_all("SELECT id, name FROM base_items")
     }

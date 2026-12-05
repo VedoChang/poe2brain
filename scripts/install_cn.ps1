@@ -34,7 +34,6 @@ Write-Host "  poe2brain Windows 国内零卡壳一键安装器 (Patch 0.5.5)" -F
 Write-Host "  阿里云 PyPI + 南京大学 Python 镜像 + GitHub 镜像兜底" -ForegroundColor Yellow
 Write-Host "============================================================" -ForegroundColor Yellow
 
-# 1. 配置 uv 国内镜像环境变量与 uv.toml
 Write-Step "1/5 配置国内镜像源（阿里云 PyPI + 南京大学 Python 运行时）"
 $env:UV_INDEX_URL = $PyPiMirror
 $env:UV_PYTHON_INSTALL_MIRROR = $PythonMirror
@@ -60,7 +59,7 @@ default = true
     }
 }
 
-# 2. 检测或安装 uv（不强依赖 astral.sh 直连）
+# 检测或安装 uv（不强依赖 astral.sh 直连）
 Write-Step "2/5 检查并安装 uv"
 Add-PathIfPresent (Join-Path $env:USERPROFILE ".local\bin")
 Add-PathIfPresent (Join-Path $env:USERPROFILE ".cargo\bin")
@@ -122,7 +121,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 $uvExe = (Get-Command uv -ErrorAction Stop).Source
 Write-Host "uv 就绪：$uvExe" -ForegroundColor Green
 
-# 3. 获取或更新 poe2brain 仓库（已在仓库内自动拉取最新；无 Git 自动下 ZIP 覆盖跟踪目录并保留 .venv）
+# 获取或更新 poe2brain 仓库（已在仓库内自动拉取最新；无 Git 自动下 ZIP 覆盖跟踪目录并保留 .venv）
 Write-Step "3/5 获取或同步最新 poe2brain 代码"
 $existingInstall = $false
 if (Test-Path (Join-Path (Get-Location) "pyproject.toml")) {
@@ -241,7 +240,6 @@ if ($existingInstall) {
 
 Set-Location $InstallDir
 
-# 4. 安装 Python 3.12 依赖并初始化 PoB2 引擎
 Write-Step "4/5 执行 uv sync 与无头 PoB2 引擎初始化（国内镜像模式）"
 & $uvExe sync
 if ($LASTEXITCODE -ne 0) {
@@ -255,7 +253,6 @@ Write-Host "首次交互初始化时请选择游戏区服：cn（国服）或 in
 & $uvExe run poe2 bootstrap pob2 --cn
 if ($LASTEXITCODE -ne 0) { throw "poe2 bootstrap pob2 失败，可运行 uv run poe2 doctor --network 排查。" }
 
-# 5. 自检并预生成 Cherry Studio 剪贴板配置
 Write-Step "5/5 运行环境自检并复制 Cherry Studio MCP 配置到剪贴板"
 & $uvExe run poe2 doctor
 & $uvExe run poe2 setup-mcp --client cherry --profile core --copy | Out-Null

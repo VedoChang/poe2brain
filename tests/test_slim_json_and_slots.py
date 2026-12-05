@@ -56,11 +56,6 @@ def _full_armour_and_jewelry(
     ]
 
 
-# ---------------------------------------------------------------------------
-# 1. Empty-Slot Summary (2H, Bow/Quiver, Giant's Blood, Ritualist, Lua types)
-# ---------------------------------------------------------------------------
-
-
 def test_empty_slots_2h_quarterstaff_occupies_weapon2() -> None:
     items = [
         {
@@ -125,7 +120,6 @@ def test_empty_slots_bow_without_quiver_reports_weapon2_quiver() -> None:
     assert info.summary == "Empty slots: Weapon 2 (Quiver), Ring 2"
     assert len(info.summary) <= 120
 
-    # Equipping a Quiver fills Weapon 2 cleanly
     items_with_quiver = [
         *items,
         {
@@ -217,11 +211,6 @@ def test_empty_slots_naked_summary_respects_120_char_limit() -> None:
     assert "\n" not in info.summary
 
 
-# ---------------------------------------------------------------------------
-# 2. BuildStats & _to_build_stats Integration (Giant's Blood + Ritualist auto-detection)
-# ---------------------------------------------------------------------------
-
-
 def test_to_build_stats_auto_detects_giants_blood_and_ritualist() -> None:
     mace_items = [
         {
@@ -257,14 +246,8 @@ def test_to_build_stats_auto_detects_giants_blood_and_ritualist() -> None:
     )
     assert stats_rit.empty_slots_summary == "Empty slots: Ring 3"
 
-    # Without items supplied, empty_slots_summary stays backwards-compatible None
     stats_no_items = _to_build_stats({"Life": 1500}, character={"level": 50})
     assert stats_no_items.empty_slots_summary is None
-
-
-# ---------------------------------------------------------------------------
-# 3. project_pob_stats Slim vs Full Projection & Byte Reduction
-# ---------------------------------------------------------------------------
 
 
 def test_project_pob_stats_reduces_real_build_stats_and_preserves_core_keys() -> None:
@@ -355,7 +338,6 @@ def test_project_pob_stats_reduces_real_build_stats_and_preserves_core_keys() ->
     slim_bytes = len(json.dumps(slim_out, indent=2).encode("utf-8"))
     assert slim_bytes < full_bytes * 0.65, f"Expected >=35% reduction: {full_bytes} -> {slim_bytes}"
 
-    # Core headline keys must NEVER be dropped
     for key in (
         "full_dps",
         "total_dps",
@@ -385,7 +367,6 @@ def test_project_pob_stats_reduces_real_build_stats_and_preserves_core_keys() ->
     assert slim_out["_payload_mode"] == "slim"
     assert "full=True" in slim_out["_hint"] and "--full" in slim_out["_hint"]
 
-    # Full mode preserves raw blobs untouched
     assert "config" in full_out
     assert "raw" in full_out["equipped_items"][0]
     assert "_payload_mode" not in full_out
@@ -409,11 +390,6 @@ def test_project_pob_stats_omits_hint_when_nothing_stripped() -> None:
     assert "_payload_mode" not in projected
     assert "_hint" not in projected
     assert projected == minimal
-
-
-# ---------------------------------------------------------------------------
-# 4. project_pob_audit Clean Omission & Baseline Sub-Blob Stripping
-# ---------------------------------------------------------------------------
 
 
 def test_project_pob_audit_omits_clean_lists_and_strips_baseline_duplication() -> None:
@@ -502,7 +478,6 @@ def test_project_pob_audit_omits_clean_lists_and_strips_baseline_duplication() -
     slim_bytes = len(json.dumps(slim, indent=2).encode("utf-8"))
     assert slim_bytes < full_bytes * 0.55
 
-    # Clean/empty diagnostic lists & duplicated baseline blobs omitted
     for dropped in (
         "unparsed_modifiers",
         "skill_weapon_sets",
@@ -518,7 +493,6 @@ def test_project_pob_audit_omits_clean_lists_and_strips_baseline_duplication() -
     ):
         assert dropped not in slim, f"Expected clean/duplicate field {dropped!r} to be omitted"
 
-    # Headline audit keys preserved
     for kept in (
         "verdict",
         "warnings",
@@ -535,17 +509,11 @@ def test_project_pob_audit_omits_clean_lists_and_strips_baseline_duplication() -
     ):
         assert kept in slim, f"Missing headline audit key {kept!r}"
 
-    # raw_stats compacted (headline stats only, no 63-field duplication)
     assert len(slim["raw_stats"]) < len(full["raw_stats"])
     assert slim["raw_stats"]["effective_dps"] == 300_000.0
     assert slim["sustainable_pinnacle_stats"]["effective_dps"] == 180_000.0
     assert slim["_payload_mode"] == "slim"
     assert "_payload_mode" not in full
-
-
-# ---------------------------------------------------------------------------
-# 5. project_ninja_character Real Fixture Reduction & Slot Summary
-# ---------------------------------------------------------------------------
 
 
 def test_project_ninja_character_real_fixture_reduction_and_slot_summary() -> None:
@@ -614,20 +582,13 @@ def test_project_ninja_character_real_fixture_reduction_and_slot_summary() -> No
         assert core_key in slim_proj
 
 
-# ---------------------------------------------------------------------------
-# 6. large_payload_stderr_hint Threshold Behavior
-# ---------------------------------------------------------------------------
-
-
 def test_large_payload_stderr_hint_thresholds_and_full_flag() -> None:
     assert DEFAULT_LARGE_PAYLOAD_THRESHOLD_BYTES == 16_384
 
-    # Exactly at threshold -> None
     at_limit = "x" * 16_384
     assert large_payload_stderr_hint(at_limit) is None
     assert large_payload_stderr_hint(at_limit.encode("utf-8")) is None
 
-    # One byte over threshold -> single-line [poe2-hint] notice
     over_limit = "x" * 16_385
     hint = large_payload_stderr_hint(over_limit)
     assert hint is not None
@@ -635,21 +596,17 @@ def test_large_payload_stderr_hint_thresholds_and_full_flag() -> None:
     assert "\n" not in hint
     assert "--full" in hint
 
-    # Multi-byte UTF-8 characters measured in UTF-8 bytes, not codepoints
     utf8_payload = "魂" * 6_000  # 6,000 chars == 18,000 UTF-8 bytes > 16,384
     hint_utf8 = large_payload_stderr_hint(utf8_payload)
     assert hint_utf8 is not None
     assert "17.6 KB" in hint_utf8
 
-    # Bytes input over threshold
     hint_bytes = large_payload_stderr_hint(b"a" * 24_576)
     assert hint_bytes is not None
     assert "24.0 KB" in hint_bytes
 
-    # full=True suppresses hint regardless of size
     assert large_payload_stderr_hint("x" * 50_000, full=True) is None
 
-    # Custom threshold respected
     assert large_payload_stderr_hint("x" * 100, threshold_bytes=100) is None
     small_hint = large_payload_stderr_hint("x" * 101, threshold_bytes=100)
     assert small_hint is not None and small_hint.startswith("[poe2-hint] JSON output is")

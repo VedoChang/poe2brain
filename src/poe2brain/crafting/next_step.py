@@ -243,14 +243,12 @@ def recommend_craft_next(
     if anomalies:
         warnings.extend(anomalies[:3])
 
-    # Surface deterministic T2-T4 Essence shortcuts whenever unqualified targets defaulted to <=T1
     warnings.extend(engine.find_essence_tier_shortcuts(state.base, state.ilvl, missing_specs))
 
     existing_mod_labels = [_format_existing_mod(m) for m in state.mods]
     matched_labels = [sp.label for sp in matched_specs]
     missing_labels = [sp.label for sp in missing_specs]
 
-    # Case 1: All target modifiers already present on the item
     if not missing_specs:
         return CraftNextReport(
             base_type=state.base.name,
@@ -285,7 +283,6 @@ def recommend_craft_next(
             warnings=warnings,
         )
 
-    # Check unmodifiable states (Corrupted / Mirrored / Fractured lock-out)
     unmodifiable_reason: str | None = None
     if parsed_item.corrupted:
         unmodifiable_reason = "Item is Corrupted and cannot be modified further."

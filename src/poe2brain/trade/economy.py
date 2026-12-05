@@ -284,7 +284,6 @@ class EconomyService:
         snap = self._ensure_snapshot(league, force_refresh=force_refresh)
         cat_filter = _normalize_category_filter(category)
 
-        # 1. Exact ID or alias lookup
         matched_unpriced_unique = False
         for cand in _candidate_alias_slugs(query_clean):
             canonical_id = snap.alias_to_id.get(cand) or (
@@ -300,7 +299,7 @@ class EconomyService:
                         break
                     return None
 
-        # 2. Normalized token/prefix lookup (reject low-score edit-distance substitutions)
+        # Normalized token/prefix lookup (reject low-score edit-distance substitutions)
         min_score = 0.99 if matched_unpriced_unique else 0.78
         matches = self.search_prices(
             query_clean,
@@ -589,7 +588,6 @@ class EconomyService:
             vol_div = entry.volume_divine or 0.0
             chg_7d = entry.change_7d_pct
 
-            # 1. High-liquidity exchange movers (7d trend + real exchange volume)
             if vol_div >= min_volume_divine and chg_7d is not None and abs(chg_7d) >= 10.0:
                 direction = "surging" if chg_7d > 0 else "cooling"
                 opportunities.append(
@@ -613,7 +611,6 @@ class EconomyService:
                     )
                 )
 
-            # 2. Numeraire-normalized cross-source spread (eliminating Ex/Div VWAP lag)
             if (
                 entry.id not in ("divine", "exalted")
                 and vol_div >= min_volume_divine
@@ -653,7 +650,6 @@ class EconomyService:
                         )
                     )
 
-        # 3. High-value chanceable & meta uniques (from poe2scout Uniques/ByCategory)
         unique_cats_to_scan: list[str] = []
         if cat_filter is None or cat_filter in ("unique", "uniques"):
             unique_cats_to_scan = ["accessory", "flask", "jewel"]

@@ -64,7 +64,6 @@ def test_curated_recipes_accounting_tiers_and_deterministic_variance(
         elif ev.expected_profit_ex < 0:
             assert ev.success_probability_per_base < ev.breakeven_hit_rate
 
-    # Zero-RNG cross-side Sinistral Crystallisation recipes must have zero cost variance
     for det_id in (
         "staff_plus6_spell_archmage",
         "boots_30ms_60augment_2s",
@@ -79,7 +78,6 @@ def test_curated_recipes_accounting_tiers_and_deterministic_variance(
     boots_ev = by_id["sekhema_boots_35ms_es"]
     assert boots_ev.execution_steps[0].step_hit_probability == pytest.approx(1.0 / 6.0, abs=0.01)
 
-    # Headhunter chancing trap must be ranked below profitable crafts with negative EV
     hh_ev = by_id["headhunter_chance_negative_ev_check"]
     assert hh_ev.expected_profit_ex < 0
     assert hh_ev.expected_roi_pct < -80.0

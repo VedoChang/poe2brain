@@ -144,7 +144,6 @@ def test_bridge_lifecycle_and_crash_recovery() -> None:
         assert batch[1]["ok"] is True
         assert batch[2]["ok"] is False
 
-        # Simulate unexpected LuaJIT child death and verify transparent recovery
         assert bridge._proc is not None
         bridge._proc.kill()
         bridge._proc.wait(timeout=3.0)
@@ -177,7 +176,6 @@ def test_bridge_atexit_cleanup_and_socket_daemon_reuse() -> None:
         except OSError:
             return False
 
-    # 1. Unclosed direct Pob2Bridge is cleaned up by _close_live_bridges()
     leaky_bridge = Pob2Bridge(use_daemon=False)
     assert leaky_bridge.ping()["ok"] is True
     assert leaky_bridge._proc is not None
@@ -187,7 +185,6 @@ def test_bridge_atexit_cleanup_and_socket_daemon_reuse() -> None:
     assert not leaky_bridge.is_running
     assert not _is_pid_alive(leaky_pid)
 
-    # 2. Pob2SocketDaemon shares one warm LuaJIT process across clients and closes cleanly
     with Pob2SocketDaemon(lazy=False) as daemon:
         assert daemon.bridge._proc is not None
         daemon_pid = daemon.bridge._proc.pid
@@ -196,7 +193,6 @@ def test_bridge_atexit_cleanup_and_socket_daemon_reuse() -> None:
         with Pob2Bridge(socket_path=daemon.socket_path) as c1:
             p1 = c1.ping()
             assert p1["ok"] is True
-        # Closing client 1 must keep the shared daemon alive
         assert _is_pid_alive(daemon_pid)
 
         with Pob2Bridge(socket_path=daemon.socket_path) as c2:
@@ -234,17 +230,14 @@ def test_slots_clone_undo_redo_and_isolation(build_service: BuildService) -> Non
     after_unequip = build_service.unequip_item("Weapon 1", slot="candidate")
     assert after_unequip.full_dps < base_main.full_dps * 0.6
 
-    # 'main' must remain completely isolated
     still_main = build_service.get_stats("main")
     assert math.isclose(still_main.full_dps, base_main.full_dps, rel_tol=1e-6)
 
-    # Undo & redo on 'candidate'
     undone = build_service.undo("candidate")
     assert math.isclose(undone.full_dps, base_main.full_dps, rel_tol=1e-6)
     redone = build_service.redo("candidate")
     assert math.isclose(redone.full_dps, after_unequip.full_dps, rel_tol=1e-6)
 
-    # Create & delete temporary Monk slot
     monk_stats = build_service.create_character("Monk", "Invoker", level=70, slot="temp_monk")
     assert monk_stats.class_name == "Monk"
     assert monk_stats.ascendancy_name == "Invoker"
@@ -256,20 +249,17 @@ def test_slots_clone_undo_redo_and_isolation(build_service: BuildService) -> Non
 def test_universal_load_and_export_formats(build_service: BuildService, tmp_path: Path) -> None:
     base_main = build_service.get_stats("main")
 
-    # 1. PoB2 eN... share code (padded & unpadded)
     code = build_service.export_build("main", fmt="code")
     assert code.startswith("eN")
     from_code = build_service.load_build(code.rstrip("="), slot="ref_code")
     assert math.isclose(from_code.full_dps, base_main.full_dps, rel_tol=1e-6)
 
-    # 2. Raw XML file round-trip
     xml_text = build_service.export_build("main", fmt="xml")
     xml_path = tmp_path / "stormweaver.xml"
     xml_path.write_text(xml_text, encoding="utf-8")
     from_xml = build_service.load_build(xml_path, slot="ref_xml")
     assert math.isclose(from_xml.full_dps, base_main.full_dps, rel_tol=1e-6)
 
-    # 3. Official GGG .build JSON file round-trip
     ggg_json = build_service.export_build("main", fmt="ggg_json", name="Stormweaver Planner")
     parsed_ggg = json.loads(ggg_json)
     assert parsed_ggg["name"] == "Stormweaver Planner"
@@ -282,7 +272,6 @@ def test_universal_load_and_export_formats(build_service: BuildService, tmp_path
     assert from_ggg.ascendancy_name == "Stormweaver"
     assert from_ggg.full_dps > 400.0
 
-    # 4. pobb.in URL fetch via mocked HTTP transport
     def handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "https://pobb.in/TestPaste99/raw"
         return httpx.Response(200, text=code)
@@ -295,7 +284,6 @@ def test_universal_load_and_export_formats(build_service: BuildService, tmp_path
     finally:
         mock_http.close()
 
-    # 5. poe.ninja character URL + poe.ninja/poe2db/maxroll share URLs via NinjaBuildsService
     seen_remote_urls: list[str] = []
 
     def multisite_handler(request: httpx.Request) -> httpx.Response:
@@ -502,7 +490,6 @@ def test_poe2_inspection_and_dewater_audit(build_service: BuildService) -> None:
         slot="warrior_slot",
     )
 
-    # Non-destructive audit (apply_dewater=False)
     audit = build_service.audit_build("warrior_slot", apply_dewater=False)
     assert audit.dps_inflation_pct > 100.0
     assert audit.raw_stats.effective_dps_source == "full_dps"
@@ -513,7 +500,6 @@ def test_poe2_inspection_and_dewater_audit(build_service: BuildService) -> None:
     assert "resistancePenalty" in stripped_names
     assert any("inflated" in w for w in audit.warnings)
 
-    # Verify warrior_slot remained unchanged when apply_dewater=False
     after_readonly = build_service.get_stats("warrior_slot")
     assert math.isclose(after_readonly.full_dps, inflated.full_dps, rel_tol=1e-5)
 
@@ -533,7 +519,6 @@ def test_poe2_inspection_and_dewater_audit(build_service: BuildService) -> None:
         rel_tol=1e-5,
     )
 
-    # Apply dewatering persistently (apply_dewater=True) + verify 1-step undo
     applied_audit = build_service.audit_build("warrior_slot", apply_dewater=True)
     now_sust = build_service.get_stats("warrior_slot")
     assert math.isclose(
@@ -584,7 +569,6 @@ Implicits: 0
     assert batch[0].full_dps_delta > 300.0
     assert batch[1].full_dps_delta < 0.0
 
-    # Reachable notable ranking + diff_passive_nodes consistency
     notables = build_service.rank_passive_upgrades(
         "main", mode="perPoint", stat="FullDPS", max_path_dist=8, top_n=8
     )
@@ -596,7 +580,6 @@ Implicits: 0
     )
     assert math.isclose(node_diff["delta"]["FullDPS"], top.full_path_delta, rel_tol=1e-4)
 
-    # Full-tree anoint ranking (fast pre-pass + exact FullDPS refinement)
     anoints = build_service.rank_passive_upgrades("main", mode="anoint", top_n=5)
     assert len(anoints) == 5
     assert anoints[0].single_node_delta >= top.single_node_delta
@@ -617,7 +600,6 @@ def test_slot_stat_weights_occupied_and_empty(build_service: BuildService) -> No
     assert q["status"]["option"] == "securable"
     assert q["filters"]["trade_filters"]["filters"]["price"] == {"max": 40.0}
 
-    # Empty slot ('Ring 1')
     ring_w = build_service.compute_slot_trade_weights(
         "Ring 1",
         build_slot="main",
@@ -749,7 +731,6 @@ def test_find_live_slot_upgrades_mocked_closed_loop(
         bridge=build_service.bridge, http_client=mock_http, economy_service=econ
     )
     try:
-        # 1. Ranked by raw FullDPS gain
         report = closed_loop_svc.find_live_slot_upgrades(
             "Weapon 1",
             build_slot="main",
@@ -784,7 +765,6 @@ def test_find_live_slot_upgrades_mocked_closed_loop(
             > 300.0
         )
 
-        # 2. Ranked by DPS-per-Exalted value efficiency -> 20ex Tempest Horn wins!
         value_report = closed_loop_svc.find_live_slot_upgrades(
             "Weapon 1",
             build_slot="main",
@@ -895,7 +875,6 @@ def test_explain_calc_provenance_and_skill_group_warning(build_service: BuildSer
     assert "Spark" in dps_report.active_skill_name
     assert len(dps_report.matched_stats) >= 1
 
-    # Point Calcs tab at group 2 (Archmage) and verify automatic main-skill mismatch warning
     xml_raw = build_service.export_build(slot="calc_prov_slot", fmt="xml")
     skewed_xml = xml_raw.replace(
         '<Input name="skill_number" number="1"/>',
@@ -999,7 +978,6 @@ def test_rank_support_gems_tiers_and_lineage_conflicts(build_service: BuildServi
     assert len(report_all.candidates) == 12
     assert report_all.candidates[0].dps_delta > 0.0
 
-    # Tier filter (max_tier=2 excludes Tier 3-5, Tier 0 unassigned, and Lineage supports)
     report_t2 = build_service.rank_support_gems(
         slot="supp_test",
         max_tier=2,
@@ -1011,7 +989,6 @@ def test_rank_support_gems_tiers_and_lineage_conflicts(build_service: BuildServi
         c.support_tier is not None and 1 <= c.support_tier <= 2 for c in report_t2.candidates
     )
 
-    # Equip top Lineage candidate on a secondary group and verify conflict detection
     lineage_cands = [c for c in report_all.candidates if c.is_lineage]
     if lineage_cands:
         chosen_lin = lineage_cands[0].name
@@ -1122,12 +1099,10 @@ Implicits: 0
     assert len(wi_report.piece_attributions) >= 2
     assert len(wi_report.scenario_matrix) >= 3
 
-    # Verify non-destructive rollback on wi_base
     after_rollback = build_service.get_stats(slot="wi_base")
     assert after_rollback.full_dps == pytest.approx(before_stats.full_dps, rel=1e-6)
     assert after_rollback.energy_shield == pytest.approx(before_stats.energy_shield, rel=1e-6)
 
-    # Verify apply=True commits the mutation
     applied = build_service.what_if(
         slot="wi_base",
         edit_slot="Body Armour",
@@ -1337,7 +1312,6 @@ def test_eval_item_warnings_brick_demotion_and_auto_inferred_min_spirit(
     assert st.spirit_unreserved >= 0
     assert st.fire_resist == 75.0 and st.cold_resist == 75.0 and st.lightning_resist == 75.0
 
-    # Paper-DPS brick: +100% Spell Damage / +200 Mana, but drops Spirit < 0 & uncaps all resists!
     brick_chest = (
         "Rarity: RARE\nPaper Trap\nHexer's Robe\nImplicits: 0\n"
         "+250 to maximum Mana\n+150 to maximum Energy Shield"
@@ -1436,14 +1410,12 @@ def test_eval_item_warnings_brick_demotion_and_auto_inferred_min_spirit(
         expected_min_spirit = max(0, 50 - st.spirit_unreserved)
         assert expected_min_spirit > 0
         assert any(f"min_spirit={expected_min_spirit}" in w for w in report.warnings)
-        # Verify the Spirit constraint was injected into trade2 search queries
         broad_stats = captured_search_bodies[0]["query"]["stats"]  # type: ignore[index]
         assert any(
             flt.get("value", {}).get("min") == expected_min_spirit
             for grp in broad_stats
             for flt in grp.get("filters", [])
         )
-        # Clean candidate MUST outrank higher-Paper-DPS brick!
         assert [c.listing.item_name for c in report.candidates] == ["Safe Upgrade", "Paper Trap"]
         assert report.candidates[0].upgrade_diff.is_brick is False
         assert report.candidates[1].upgrade_diff.is_brick is True
@@ -1489,23 +1461,19 @@ def test_import_warnings_skill_group_audit_and_duplicate_lineage_check(
     assert any("skill_group_mismatch" in w for w in loaded.import_warnings)
     assert any("dewater_recommended" in w for w in loaded.import_warnings)
 
-    # Audit directly with skill_group=3 (Arc) non-destructively (apply_dewater=False)
     audit_arc = build_service.audit_build(slot, apply_dewater=False, skill_group=3)
     assert audit_arc.sustainable_pinnacle_stats.calculated_skill_group == 3
     assert audit_arc.sustainable_pinnacle_stats.main_skill == "Arc"
     assert "duplicate_lineage_support" in audit_arc.warning_codes
     assert "duplicate_lineage_support" in audit_arc.bottleneck_codes
     assert any("Arjun's Medal" in w for w in audit_arc.warnings)
-    # Original slot remains unmutated when apply_dewater=False!
     still_loaded = build_service.get_stats(slot)
     assert still_loaded.calculated_skill_group == loaded.calculated_skill_group
 
-    # Dewater with enemyIsBoss=Pinnacle & empty customMods clears dewater_recommended
     build_service.set_config({"enemyIsBoss": "Pinnacle"}, custom_mods="", slot=slot)
     clean_cfg = build_service.get_stats(slot)
     assert not any("dewater_recommended" in w for w in clean_cfg.import_warnings)
 
-    # Custom mods alone still triggers dewater_recommended even on Pinnacle Boss
     build_service.set_config(
         {"enemyIsBoss": "Pinnacle"}, custom_mods="10% increased Spell Damage", slot=slot
     )

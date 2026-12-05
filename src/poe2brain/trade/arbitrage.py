@@ -202,7 +202,6 @@ class ArbitrageScanner:
         order_books: list[OrderBookQuote] = []
         traps: list[ArbitrageTrapWarning] = []
 
-        # (A) + (B1): Live trade2/exchange order books, Alva market-making & triangular cycles
         if include_live_exchange and exchange_pairs:
             ob_quotes, ob_opps, ob_traps = self.scan_live_order_books_and_triangles(
                 league=league,
@@ -228,7 +227,6 @@ class ArbitrageScanner:
         opportunities.extend(mm_opps)
         traps.extend(mm_traps)
 
-        # (B2): Numeraire-adjusted cross-denomination spreads + pair history verification
         cd_vol_floor = (
             max(2.0, min_volume_divine)
             if (max_investment_divine is not None and max_investment_divine < 3.0)
@@ -244,7 +242,6 @@ class ArbitrageScanner:
         opportunities.extend(cd_opps)
         traps.extend(cd_traps)
 
-        # (C): Deterministic & empirical-weighted 3-to-1 / Socket Extraction / Runeforge conversions
         conv_opps, conv_traps = self.scan_deterministic_conversions(
             league=league,
             min_volume_divine=min_volume_divine,
@@ -255,7 +252,6 @@ class ArbitrageScanner:
         opportunities.extend(conv_opps)
         traps.extend(conv_traps)
 
-        # (D): Bulk Splinter-Stack & Pinnacle Set Assembly
         frag_opps, frag_traps = self.scan_fragment_and_splinter_sets(
             league=league,
             min_volume_divine=min_volume_divine,
@@ -460,7 +456,6 @@ class ArbitrageScanner:
         snap = self.economy._ensure_snapshot(league, force_refresh=force_refresh)
         div_ex = _divine_exalted(snap)
 
-        # Gather full spectrum of hideout-executable opportunities from micro (<0.5 Div) to high
         full_scan = self.scan_all(
             league=league,
             min_volume_divine=min_volume_divine,

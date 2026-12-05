@@ -289,10 +289,6 @@ class NinjaBuildsService:
             self._owns_build_service = True
         return self._build_service
 
-    # ------------------------------------------------------------------
-    # 1. Corpus & HTTP Helpers
-    # ------------------------------------------------------------------
-
     def _ensure_corpus_loaded(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Load builds from explicit `corpus_path` (if provided) or the local `BuildStore`."""
         if self.corpus_path is None:
@@ -532,10 +528,6 @@ class NinjaBuildsService:
         """Fetch and decode a live `NDIC` v2 dictionary from `poe.ninja/api/lookup/poe2/...`."""
         return _fetch_dictionary(self, dict_hash, force_refresh=force_refresh)
 
-    # ------------------------------------------------------------------
-    # 2. Live Snapshot & Build Index State
-    # ------------------------------------------------------------------
-
     def _resolve_class_and_asc(self, raw_cls: str) -> tuple[str, str | None]:
         resolved = self.meta_service._resolve_character_class_and_ascendancy(raw_cls)
         if resolved is not None:
@@ -553,10 +545,6 @@ class NinjaBuildsService:
         `HC SSF Forbidden Rites`.
         """
         return _get_snapshot_state(self, league, force_refresh=force_refresh)
-
-    # ------------------------------------------------------------------
-    # 3. Multi-Facet Build Search & Aggregations
-    # ------------------------------------------------------------------
 
     @staticmethod
     def _validate_not_poe1_trap(query: str | None) -> None:
@@ -673,10 +661,6 @@ class NinjaBuildsService:
             entries=entries,
             notes=notes,
         )
-
-    # ------------------------------------------------------------------
-    # 4. Live Character & Multi-Site PoB2 Share URL Import -> Pob2Bridge
-    # ------------------------------------------------------------------
 
     def _find_corpus_fallback(
         self, account: str, character: str, *, league_slug: str | None = None

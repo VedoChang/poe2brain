@@ -67,7 +67,6 @@ def test_locale_catalog_is_cached_and_populated() -> None:
 
 
 def test_resolve_entity_across_locales_and_dds_icon_fallback() -> None:
-    # zh-CN -> en / zh-TW (including divergent Taiwan official PoE2 terms)
     assert resolve_entity("驱炎使", category="ascendancy", target_locale="en") == "Infernalist"
     assert resolve_entity("驱炎使", category="ascendancy", target_locale="zh-TW") == "獄火師"
     assert resolve_entity("神谕者", category="ascendancy", target_locale="zh-TW") == "天啟先知"
@@ -78,12 +77,10 @@ def test_resolve_entity_across_locales_and_dds_icon_fallback() -> None:
     assert resolve_entity("异灵之体", category="passive", target_locale="en") == "Chaos Inoculation"
     assert resolve_entity("异灵之体", category="passive", target_locale="zh-TW") == "異靈之體"
 
-    # zh-TW -> en / zh-CN
     assert resolve_entity("獄火師", category="ascendancy", target_locale="en") == "Infernalist"
     assert resolve_entity("獄火師", category="ascendancy", target_locale="zh-CN") == "驱炎使"
     assert resolve_entity("女巫獵人", category="ascendancy", target_locale="zh-CN") == "猎巫人"
 
-    # en -> zh-CN / zh-TW
     assert (
         resolve_entity("Stormweaver", category="ascendancy", target_locale="zh-CN") == "风暴编织者"
     )
@@ -93,10 +90,8 @@ def test_resolve_entity_across_locales_and_dds_icon_fallback() -> None:
     assert resolve_entity("Comet", category="skill", target_locale="zh-CN") == "彗星落"
     assert resolve_entity("Comet", category="skill", target_locale="zh-TW") == "彗星"
 
-    # Inline markup stripped automatically
     assert resolve_entity("[Ascendancy|驱炎使]", category="ascendancy") == "Infernalist"
 
-    # DDS / icon URL fallback for unknown/new mainland labels
     fox_icon = _make_icon_url(
         "2DItems/Currency/TormentedSpiritSocketables/AzmeriSocketableFox",
         "AzmeriSocketableFox",
@@ -120,7 +115,6 @@ def test_resolve_entity_across_locales_and_dds_icon_fallback() -> None:
     runic_icon = _make_icon_url("2DItems/Amulets/Uniques/RunicDiviner", "RunicDiviner")
     assert resolve_entity("", category="unique", icon_url=runic_icon) == "Runeseeker's Call"
 
-    # Base item DDS fallback via catalog
     catalog = get_locale_catalog()
     sample_dds, sample_entries = next(
         (k, v) for k, v in catalog.dds_to_bases.items() if len(v) == 1
@@ -131,7 +125,6 @@ def test_resolve_entity_across_locales_and_dds_icon_fallback() -> None:
         == sample_entries[0][0]
     )
 
-    # Unknown entity returns None; unknown locale raises ValueError
     assert resolve_entity("完全不存在的词条") is None
     assert resolve_entity("") is None
     with pytest.raises(ValueError, match="Unsupported locale"):
@@ -151,18 +144,15 @@ def test_translate_text_glossary_locked_and_pure_python_fallback(
     assert "彗星" in tw_out and "彗星落" not in tw_out
     assert "異靈之體" in tw_out
     assert "天啟先知" in tw_out
-    # Surrounding prose converted from Simplified to Traditional via pure-Python fallback
     assert "後期" in tw_out
     assert "護盾" in tw_out
 
-    # zh-TW -> zh-CN roundtrip keeps canonical mainland terms
     tw_prose = "獄火師與智勇軍師搭配異靈之體很強。"
     cn_out = translate_text(tw_prose, source_locale="zh-TW", target_locale="zh-CN")
     assert "驱炎使" in cn_out
     assert "战术家" in cn_out
     assert "异灵之体" in cn_out
 
-    # English <-> Chinese respects ASCII word boundaries
     en_prose = "Spark Stormweaver uses Mageblood, not Sparkling wine."
     en_to_cn = translate_text(en_prose, source_locale="en", target_locale="zh-CN")
     assert "电球" in en_to_cn
@@ -292,7 +282,6 @@ def test_trade_item_labels_and_check_gaps_cli() -> None:
     assert paired["base_item"]["Iron Rune"] == "钢铁符文"
     assert "Only One" not in paired["base_item"]
 
-    # Offline SQLite gap check (API + CLI)
     report = sync_mod.check_localization_gaps()
     assert set(report.keys()) == {"uniques", "bases", "augments", "gems"}
     for cat_stats in report.values():
@@ -319,7 +308,6 @@ def test_sqlite_dds_file_and_art_leaf_resolution_without_slang_hotfix() -> None:
     from poe2brain.i18n.slang import UNIQUE_ICON_LEAF_MAP
     from poe2brain.knowledge.db import GamedataDB
 
-    # Verify build-time dds_file/art_leaf ingestion in SQLite
     with GamedataDB(auto_sync=False) as db:
         u_cnt = int(
             db.query_one("SELECT COUNT(*) AS n FROM uniques WHERE dds_file IS NOT NULL")["n"]
@@ -334,12 +322,10 @@ def test_sqlite_dds_file_and_art_leaf_resolution_without_slang_hotfix() -> None:
     assert g_cnt >= 1500
     assert a_cnt >= 300
 
-    # Per-unique hotfix map pruned down to only upstream %NOT_FOUND% fallback
     assert "uhtredslegacy" not in UNIQUE_ICON_LEAF_MAP
     assert "ritualjewel" not in UNIQUE_ICON_LEAF_MAP
     assert "courtlydiscord" not in UNIQUE_ICON_LEAF_MAP
 
-    # Resolve unknown CN unique labels purely from SQLite dds_file / art_leaf
     uhtred_icon = _make_icon_url("2DItems/Flasks/Uniques/UhtredsLegacy", "UhtredsLegacy")
     assert resolve_entity("未知圣杯", category="unique", icon_url=uhtred_icon) == "Uhtred's Chalice"
 
@@ -353,7 +339,6 @@ def test_sqlite_dds_file_and_art_leaf_resolution_without_slang_hotfix() -> None:
     )
     assert resolve_entity("未知法杖", category="unique", icon_url=adonia_icon) == "Adonia's Ego"
 
-    # Unique & base jewel radii come directly from SQLite
     unique_radii, base_radii = get_jewel_radius_defaults()
     assert unique_radii["From Nothing"] == "Small"
     assert unique_radii["Against the Darkness"] == "Small"

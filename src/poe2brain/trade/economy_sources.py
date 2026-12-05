@@ -1305,7 +1305,6 @@ def _build_league_snapshot(
         if raw_low and raw_low not in alias_to_id:
             alias_to_id[raw_low] = target_id
 
-    # 1. Ingest poe2scout bulk /Items snapshot (currencies + 800+ uniques)
     for row in scout_items:
         api_id_raw = row.get("ApiId")
         category = str(row.get("CategoryApiId") or "currency").strip().lower()
@@ -1394,7 +1393,6 @@ def _build_league_snapshot(
             _register_alias(ref_slug, ref_slug)
             _register_alias(ref_name, ref_slug)
 
-    # 2. Enrich & merge with poe.ninja exchange overviews (volume, sparklines, VWAP rates)
     for extype, payload in ninja_payloads.items():
         core = payload.get("core") if isinstance(payload.get("core"), Mapping) else {}
         ninja_cat = _NINJA_TYPE_TO_CATEGORY.get(extype, extype.lower())
@@ -1478,7 +1476,6 @@ def _build_league_snapshot(
             _register_alias(details_id, target_id)
             _register_alias(display_name, target_id)
 
-    # 2b. Enrich with poe.ninja documented stash item overviews (Uniques, Charms, Precursor Tablets)
     for itype, payload in (ninja_item_payloads or {}).items():
         core = payload.get("core") if isinstance(payload.get("core"), Mapping) else {}
         item_cat = _NINJA_ITEM_TYPE_TO_CATEGORY.get(itype, itype.lower())
@@ -1557,7 +1554,6 @@ def _build_league_snapshot(
             if details_id and details_id not in entries_by_id:
                 _register_alias(details_id, target_id)
 
-    # 3. Resolve self-consistent reference rates (`exalted=1`, `chaos.chaos=1`, `divine.divine=1`)
     if "divine" in entries_by_id:
         resolved_div, _ = _pick_exalted_price(
             "divine",
@@ -1581,7 +1577,6 @@ def _build_league_snapshot(
     if rates.chaos_exalted > 0:
         rates.chaos_per_divine = rates.divine_exalted / rates.chaos_exalted
 
-    # 4. Finalize normalized CurrencyQuote (`exalted = 1.0` unit) & populate rates_in_exalted
     for cid, entry in entries_by_id.items():
         chosen_ex, source = _pick_exalted_price(
             cid,

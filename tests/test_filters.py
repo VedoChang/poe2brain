@@ -46,12 +46,10 @@ def test_sqlite_item_class_translation_and_055_index() -> None:
     assert to_filter_class("Meta Skill Gem", idx) is None
     assert to_filter_class("PinnacleKey_OLD", idx) is None
 
-    # Live 0.5.5 items including Gold & Reliquary Keys exist
     assert "Gold" in idx.basetype_to_classes
     assert "Zarokh's Reliquary Key: Temporalis" in idx.live_poe2_basetypes
     assert "Origin Core" in idx.live_poe2_basetypes
 
-    # Stale 0.10.4a & dormant PoE1/0.4/0.5 items are excluded/blocked
     assert "Fist of Kalguur" not in idx.basetype_to_classes
     assert "Fragments of the Past" not in idx.basetype_to_classes
     assert "Orb of Alteration" in idx.dormant_or_removed_basetypes
@@ -98,7 +96,6 @@ Show
     assert "statement_after_continue" in codes
     assert "shadowed_rule" in codes
 
-    # Valid PoE2 0.5.5 syntax passes with 0 errors and 0 warnings
     good_filter = """
 Show
 \tClass == "Quarterstaves"
@@ -155,7 +152,6 @@ def test_builtin_themes_and_agentic_composer_wcag_and_hierarchy() -> None:
     assert composed.tiers["s_plus"].font_size == 45
     assert composed.tiers["b"].beam is None
     assert composed.tiers["c"].contrast_ratio >= 4.5
-    # Monotonic hierarchy S+ >= S >= A >= B >= C >= D
     fonts = [composed.tiers[k].font_size for k in ("s_plus", "s", "a", "b", "c", "d")]
     assert fonts == sorted(fonts, reverse=True)
 
@@ -176,7 +172,6 @@ def test_builtin_themes_and_agentic_composer_wcag_and_hierarchy() -> None:
 def test_soundpack_generator_synth_and_voice_callout(tmp_path: Path) -> None:
     gen = SoundPackGenerator()
 
-    # 1. Pure-Python polyphonic synth pack with custom musical scale/params
     synth_pack = gen.generate_pack(
         tmp_path,
         style=SoundPackStyle.CYBER_SYNTH,
@@ -205,7 +200,6 @@ def test_soundpack_generator_synth_and_voice_callout(tmp_path: Path) -> None:
     peak = max(abs(s) for s in samples)
     assert 20_000 <= peak <= 32_767
 
-    # 2. Voice + Chime callout pack (local 18455, macOS say, or synth fallback)
     voice_pack = gen.generate_pack(
         tmp_path,
         style=SoundPackStyle.VOICE_CALLOUT,
@@ -325,7 +319,6 @@ Show # $type->exoticmods $tier->cmranged
 \tHasExplicitMod >= 1 "Merciless" "Flaring"
 \tSetFontSize 40
 """
-    # Confirm raw 0.10.4a snippet fails validation before healing
     raw_report = FilterValidator().validate_text(stale_neversink_sample)
     assert not raw_report.valid
 
@@ -354,7 +347,6 @@ Show # $type->exoticmods $tier->cmranged
     assert "Zarokh's Reliquary Key: Temporalis" in healed.filter_text
     assert "HasExplicitMod >=1" in healed.filter_text
 
-    # Also test against the full 5,308-line NeverSink 0.10.4a file if cloned in /tmp
     full_ns_path = Path(
         "/tmp/poe2brain-filter/neversink-poe2/NeverSink's filter 2 - 2-SEMI-STRICT.filter"
     )
@@ -371,7 +363,6 @@ Show # $type->exoticmods $tier->cmranged
         assert full_healed.validation.error_count == 0
         assert "Fist of Kalguur" in full_healed.healed_basetypes
 
-    # Remote NeverSink strictness fetch via Poe2HttpClient.get_text (mocked + live GitHub)
     import os
 
     import httpx
@@ -435,7 +426,6 @@ def test_preview_html_and_bundle_installer(tmp_path: Path) -> None:
         use_live_economy=False,
     )
 
-    # Guard against installing into `onlinefilters/`
     with pytest.raises(ValueError, match="onlinefilters"):
         install_filter_bundle(res, target_dir=tmp_path / "onlinefilters", sound_pack=pack)
 
@@ -492,13 +482,11 @@ def test_endgame_filter_exceptional_bases_gems_jewellery_and_strictness_pruning(
     )
     assert strict_res.validation.valid
     assert strict_res.validation.error_count == 0
-    # Exceptional over-quality (21%+) & over-socket (3+), Lv19 uncut gems, ilvl 81+ jewellery/meta
     assert "Quality >= 21" in strict_res.filter_text
     assert "Sockets >= 3" in strict_res.filter_text
     assert "ItemLevel == 19" in strict_res.filter_text
     assert "jewellery_ilvl81" in strict_res.filter_text
     assert "meta_weapons_ilvl82" in strict_res.filter_text
-    # Routine salvage still present on Strict, endgame junk flasks/charms/jewellery hidden
     assert "$type->salvage $tier->multi_sockets" in strict_res.filter_text
     assert "flasks_charms_endgame" in strict_res.filter_text
     assert "jewellery_normal_magic_endgame" in strict_res.filter_text
@@ -512,13 +500,11 @@ def test_endgame_filter_exceptional_bases_gems_jewellery_and_strictness_pruning(
     )
     assert uber_res.validation.valid
     assert uber_res.validation.error_count == 0
-    # Exceptional bases stay highlighted even on Uber Strict, routine salvage is pruned
     assert "Quality >= 21" in uber_res.filter_text
     assert "Sockets >= 3" in uber_res.filter_text
     assert "$type->salvage $tier->multi_sockets" not in uber_res.filter_text
     assert "uncut_support_low" in uber_res.filter_text
 
-    # Chinese voice callout pack uses Mandarin callout strings cleanly
     zh_pack = SoundPackGenerator().generate_pack(
         tmp_path,
         style=SoundPackStyle.VOICE_CALLOUT,
@@ -556,7 +542,6 @@ def test_restyle_safety_defaults_overwrite_guard_and_strict_validation(
     src_file = tmp_path / "player.filter"
     src_file.write_text(valid_src, encoding="utf-8")
 
-    # 1. Default base_only=True preserves player filter priorities and skips override injection
     branched = adapter.restyle_and_heal(
         source_filter_path=src_file,
         output_path=tmp_path / "player_copy.filter",
@@ -565,7 +550,6 @@ def test_restyle_safety_defaults_overwrite_guard_and_strict_validation(
     assert branched.injected_override_blocks == 0
     assert branched.filter_text == valid_src
 
-    # 2. Refuses overwriting source_filter_path in place unless overwrite=True
     with pytest.raises(ValueError, match="overwrite"):
         adapter.restyle_and_heal(
             source_filter_path=src_file,
@@ -583,7 +567,6 @@ def test_restyle_safety_defaults_overwrite_guard_and_strict_validation(
     assert overwritten.validation.valid
     assert "SetTextColor 11 22 33" not in src_file.read_text(encoding="utf-8")
 
-    # 3. Strict validation error in restyle_and_heal raises and never writes an invalid file
     bad_out = tmp_path / "should_not_exist.filter"
     invalid_report = FilterValidationReport(
         valid=False,
@@ -608,7 +591,6 @@ def test_restyle_safety_defaults_overwrite_guard_and_strict_validation(
         )
     assert not bad_out.exists()
 
-    # 4. Hermetic conftest guard redirects default dir and blocks real PoE2 filter folder
     guarded = filters_pkg.detect_poe2_filter_dir()
     assert guarded == preview_mod.resolve_filter_install_dir(None)
     assert "_poe2_filter_dir_guard" in str(guarded)

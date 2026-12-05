@@ -146,27 +146,23 @@ def test_inspect_all_8_tablets_sqlite_pools_exclude_corrupted_and_sum_to_100() -
         assert report.suffix_pool_count == len(report.suffixes) > 0
         assert report.excluded_corrupted_mod_count > 0
 
-        # Ensure corrupted jewel mods are completely excluded
         all_mods = [*report.prefixes, *report.suffixes]
         assert all(m.affix_side in ("prefix", "suffix") for m in all_mods)
         assert all(not m.mod_id.startswith("CorruptionUpgradeJewel") for m in all_mods)
         assert all("Resistance" not in m.stat_text for m in all_mods)
         assert all(m.value_tags for m in all_mods)
 
-        # Prefix and suffix roll probabilities each sum to ~100%
         prefix_prob_sum = sum(m.roll_probability_pct for m in report.prefixes)
         suffix_prob_sum = sum(m.roll_probability_pct for m in report.suffixes)
         assert prefix_prob_sum == pytest.approx(100.0, abs=0.05)
         assert suffix_prob_sum == pytest.approx(100.0, abs=0.05)
 
-        # Verify no raw zero-value placeholder lines leak into stat_text
         for m in all_mods:
             for ln in m.stat_text.splitlines():
                 assert not ln.startswith("% ")
 
 
 def test_inspect_tablet_breach_clipboard_evaluation_and_verdicts() -> None:
-    # 1. Rare 2P+2S Breach jackpot -> sell_high_value
     jackpot = inspect_tablet(item_text=BREACH_RARE_JACKPOT_CLIPBOARD)
     assert jackpot.base_group_slug == "Breach_Tablet"
     ev = jackpot.item_evaluation
@@ -190,7 +186,6 @@ def test_inspect_tablet_breach_clipboard_evaluation_and_verdicts() -> None:
         "TowerBreachHivebloodQuantity",
     }
 
-    # 2. Magic 1P+0S Breach -> keep + open suffix slot flagged
     open_magic = inspect_tablet(item_text=BREACH_MAGIC_OPEN_SUFFIX_CLIPBOARD)
     ev_m = open_magic.item_evaluation
     assert ev_m is not None
@@ -204,14 +199,12 @@ def test_inspect_tablet_breach_clipboard_evaluation_and_verdicts() -> None:
     assert ev_m.verdict == "keep"
     assert any("Augmentation" in h for h in ev_m.action_hints)
 
-    # 3. Magic junk Breach -> reroll
     junk = inspect_tablet(item_text=BREACH_MAGIC_JUNK_CLIPBOARD)
     ev_j = junk.item_evaluation
     assert ev_j is not None
     assert ev_j.verdict == "reroll"
     assert ev_j.score < 30.0
 
-    # 4. Corrupted Delirium Ctrl+Alt+C with 2 uses remaining -> corrupted + keep (not sell)
     corr = inspect_tablet(item_text=DELIRIUM_CORRUPTED_ADVANCED_CLIPBOARD)
     assert corr.base_group_slug == "Delirium_Tablet"
     ev_c = corr.item_evaluation
@@ -222,7 +215,6 @@ def test_inspect_tablet_breach_clipboard_evaluation_and_verdicts() -> None:
     assert ev_c.verdict == "keep"
     assert any("Corrupted" in h for h in ev_c.action_hints)
 
-    # 5. Normal Ritual tablet (0 explicit mods; implicit line NOT misclassified as explicit)
     norm = inspect_tablet(item_text=RITUAL_NORMAL_CLIPBOARD)
     assert norm.base_group_slug == "Ritual_Tablet"
     ev_n = norm.item_evaluation
@@ -271,12 +263,10 @@ def test_plan_tablets_goals_exact_sqlite_odds_and_stash_regex(
     assert len(plan.slots) == 3
     assert plan.slots[0].base_group_slug == expected_primary_slug
 
-    # Verify stash_regex meets PoE2 50-char limit with 0 false negatives
     assert plan.stash_regex.within_client_limit is True
     assert plan.stash_regex.char_length <= POE2_STASH_REGEX_MAX_CHARS
     assert plan.stash_regex.false_negatives == 0
 
-    # Verify every slot's target mods exist verbatim in SQLite and odds math is exact
     for idx, sp in enumerate(plan.slots, start=1):
         assert sp.slot == idx
         assert sp.target_prefixes
@@ -309,32 +299,27 @@ def test_plan_tablets_goals_exact_sqlite_odds_and_stash_regex(
         assert sp.expected_rolls_1p1s == pytest.approx(1.0 / (p_side * s_side), abs=0.02)
         assert sp.combined_2p2s_at_least_one_each_pct > sp.combined_1p1s_probability_pct
 
-    # Map Device 0.5.5 rule must be present
     assert any("Map Device" in note for note in plan.map_device_notes)
 
 
 def test_plan_tablets_slots_clamping_zh_goals_budgets_and_avoid() -> None:
-    # slots=1..3 exact
     for n_slots in (1, 2, 3):
         p = plan_tablets("breach", slots=n_slots)
         assert p.effective_slots == n_slots
         assert len(p.slots) == n_slots
         assert p.warnings == []
 
-    # slots=5 clamped to 3 with explicit warning
     clamped_hi = plan_tablets("breach", slots=5)
     assert clamped_hi.requested_slots == 5
     assert clamped_hi.effective_slots == POE2_MAP_DEVICE_MAX_TABLET_SLOTS
     assert len(clamped_hi.slots) == 3
     assert any("clamped to 3" in w for w in clamped_hi.warnings)
 
-    # slots=0 clamped to 1 with explicit warning
     clamped_lo = plan_tablets("breach", slots=0)
     assert clamped_lo.effective_slots == 1
     assert len(clamped_lo.slots) == 1
     assert any("clamped to 1" in w for w in clamped_lo.warnings)
 
-    # Chinese goal aliases
     for zh_goal, expected_goal in (
         ("通货", "currency"),
         ("裂隙", "breach"),
@@ -353,7 +338,6 @@ def test_plan_tablets_slots_clamping_zh_goals_budgets_and_avoid() -> None:
     assert zh_plan.slots[0].target_rarity == "Rare (2P+2S)"
     assert any("Sacred Bloom" in n for n in zh_plan.atlas_synergy_notes)
 
-    # Budget ordering: starter has higher 1P+1S hit probability than juice
     starter_p = plan_tablets("currency", slots=3, budget="starter")
     juice_p = plan_tablets("currency", slots=3, budget="juice")
     assert (
@@ -361,7 +345,6 @@ def test_plan_tablets_slots_clamping_zh_goals_budgets_and_avoid() -> None:
         > juice_p.slots[0].combined_1p1s_probability_pct
     )
 
-    # avoid_mechanics filters out avoided tablets (EN & ZH)
     avoided = plan_tablets("currency", slots=3, avoid_mechanics=["ritual", "裂隙"])
     planned_slugs = {s.base_group_slug for s in avoided.slots}
     assert "Ritual_Tablet" not in planned_slugs
@@ -382,7 +365,6 @@ def test_compile_tablet_regex_all_7_presets_under_50_chars_zero_fn(preset_name: 
     assert report.false_positives == 0
     assert report.matched_want_mods
 
-    # Independently verify compiled regex matches every matched SQLite mod's rendered endpoints
     inner = report.want_regex.regex.strip('"')
     cre = re.compile(inner, re.I)
     for mod in report.matched_want_mods:
@@ -392,7 +374,6 @@ def test_compile_tablet_regex_all_7_presets_under_50_chars_zero_fn(preset_name: 
 
 
 def test_compile_tablet_regex_custom_en_zh_want_and_avoid() -> None:
-    # EN custom want + avoid on Breach Tablet
     rep_en = compile_tablet_regex(
         tablets=["breach"],
         want=["Wombgifts", "Hiveblood", "Pack Size"],
@@ -409,7 +390,6 @@ def test_compile_tablet_regex_custom_en_zh_want_and_avoid() -> None:
     assert rep_en.matched_want_mods
     assert rep_en.matched_avoid_mods
 
-    # Verify avoid_regex inner pattern hits avoided mods and skips wanted mods
     avoid_inner = rep_en.avoid_regex.regex[2:-1]
     avoid_re = re.compile(avoid_inner, re.I)
     for mod in rep_en.matched_avoid_mods:
@@ -419,7 +399,6 @@ def test_compile_tablet_regex_custom_en_zh_want_and_avoid() -> None:
         lo_s, _ = _render_roll_endpoints(mod.stat_text)
         assert avoid_re.search(lo_s) is None
 
-    # ZH custom want + avoid on Ritual Tablet
     rep_zh = compile_tablet_regex(
         tablets=["祭坛"],
         want=["预兆", "重掷"],
@@ -432,7 +411,6 @@ def test_compile_tablet_regex_custom_en_zh_want_and_avoid() -> None:
     assert rep_zh.combined_regex is not None
     assert len(rep_zh.combined_regex) <= POE2_STASH_REGEX_MAX_CHARS
 
-    # All-8-tablets default scope when `tablets=None`
     rep_all = compile_tablet_regex(want=["Pack Size", "Waystones"])
     assert len(rep_all.tablets) == 8
     assert rep_all.within_client_limit is True
@@ -462,7 +440,6 @@ def test_tablet_audit_regressions_currencies_boss_suffix_presets_and_combined_le
     from poe2brain.config import get_gamedata_db_path
     from poe2brain.knowledge.tablet import _CATALOG_CACHE, get_tablet_catalog
 
-    # 1. Magic & Rare reroll hints must never hallucinate PoE1 Alteration or full Chaos reroll
     magic_junk = inspect_tablet(item_text=BREACH_MAGIC_JUNK_CLIPBOARD)
     assert magic_junk.item_evaluation is not None
     magic_hints = " ".join(magic_junk.item_evaluation.action_hints)
@@ -491,7 +468,6 @@ Map has 75% increased chance to contain Shrines
     assert "Chaos-reroll" not in rare_hints
     assert "swap 1 random mod with a Chaos Orb" in rare_hints
 
-    # 2. 'Precursor Tablet of the Boss' & magic suffix variants resolve to Irradiated, NOT Overseer
     for irrad_name in (
         "Precursor Tablet of the Boss",
         "Breeding Precursor Tablet of the Boss",
@@ -511,7 +487,6 @@ Item Level: 79
     assert insp_irrad.base_group_slug == "Irradiated_Tablet"
     assert resolve_tablet_slug("Overseer Precursor Tablet of the Exile") == "Overseer_Tablet"
 
-    # 3. Incompatible (tablets, preset) combos raise ValueError cleanly
     with pytest.raises(ValueError, match="incompatible"):
         compile_tablet_regex(tablets=["breach"], preset="ritual_nameless")
     with pytest.raises(ValueError, match="incompatible"):
@@ -520,7 +495,6 @@ Item Level: 79
     compat = compile_tablet_regex(tablets=["breach", "irradiated"], preset="breach_juice")
     assert compat.preset == "breach_juice"
 
-    # 4. report.char_length and within_client_limit reflect combined_regex accurately
     rep_fit = compile_tablet_regex(
         tablets=["breach"],
         want=["Wombgifts", "Hiveblood", "Pack Size"],
@@ -544,7 +518,6 @@ Item Level: 79
     assert rep_over.char_length > 30
     assert rep_over.within_client_limit is False
 
-    # 5. Mtime-keyed catalog cache hits on same file and invalidates when mtime changes
     db_copy = tmp_path / "copy_gamedata.sqlite"
     shutil.copy2(get_gamedata_db_path(), db_copy)
     _CATALOG_CACHE.clear()

@@ -62,7 +62,6 @@ def run_canary_checks(
     detected_league = league or DEFAULT_LEAGUE
 
     try:
-        # 1. poe.ninja Economy Leagues (discovers current challenge league)
         try:
             leagues_data, ms = _timed(
                 lambda: client.get_json(f"{POENINJA_POE2_BASE_URL}/economy/leagues")
@@ -93,7 +92,6 @@ def run_canary_checks(
                 )
             )
 
-        # 2. poe.ninja Exchange Overview (Currency)
         try:
             ex_data, ms = _timed(
                 lambda: client.get_json(
@@ -127,7 +125,6 @@ def run_canary_checks(
                 )
             )
 
-        # 3. poe.ninja Stash Item Overview (UniqueJewels)
         try:
             item_data, ms = _timed(
                 lambda: client.get_json(
@@ -159,7 +156,6 @@ def run_canary_checks(
                 )
             )
 
-        # 4. poe2scout ReferenceCurrencies
         try:
             enc_league = quote(detected_league, safe="")
             refs, ms = _timed(
@@ -190,7 +186,6 @@ def run_canary_checks(
                 )
             )
 
-        # 5. NeverSink upstream base filter
         try:
             fname = STRICTNESS_TO_NEVERSINK_FILE[StrictnessTier.SEMI_STRICT]
             ns_url = f"{NEVERSINK_RAW_BASE_URL}/{quote(fname)}"
@@ -219,7 +214,6 @@ def run_canary_checks(
                 )
             )
 
-        # 6. Global & China Web Playground (/api/version & /api/health)
         for label, ver_url, required_flag in (
             ("Global Web (/api/version)", GLOBAL_VERSION_MANIFEST_URL, True),
             ("China EdgeOne Web (/api/version)", CN_VERSION_MANIFEST_URL, False),
@@ -250,7 +244,6 @@ def run_canary_checks(
                     )
                 )
 
-        # 7. GitCode CN Repo & Public GitHub Proxy Mirrors (advisory telemetry)
         try:
             gc_resp, ms = _timed(
                 lambda: client.get_response(
@@ -306,7 +299,6 @@ def run_canary_checks(
                     )
                 )
 
-        # 8. PoE2DB bilingual catalog reachability (advisory)
         try:
             db_resp, ms = _timed(lambda: client.get_response("https://poe2db.tw/cn/Skill_Gems"))
             db_ok = db_resp.status_code == 200 and "GemEffects" in db_resp.text

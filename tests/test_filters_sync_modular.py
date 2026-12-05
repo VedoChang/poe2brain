@@ -172,7 +172,6 @@ def test_filter_generator_output_parity_and_coop_sections() -> None:
     assert "$type->waystones $tier->waystone_t15_t16" in res_a.filter_text
     assert "$type->safety_fallback $tier->anyremaining" in res_a.filter_text
 
-    # SSF league keeps core crafting orbs in Tier C even on Uber Strict
     ssf_res = fg.generate(
         strictness=StrictnessTier.UBER_STRICT,
         league="SSF Forbidden Rites",
@@ -182,7 +181,6 @@ def test_filter_generator_output_parity_and_coop_sections() -> None:
     assert '"Exalted Orb"' in ssf_res.filter_text
     assert "$type->hidelayer $tier->raresendgame" in ssf_res.filter_text
 
-    # Empty merge fails loudly
     with pytest.raises(ValueError, match="at least one BuildFilterContext"):
         coop.merge_build_filter_contexts([])
 

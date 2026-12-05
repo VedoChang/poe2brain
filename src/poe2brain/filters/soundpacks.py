@@ -654,7 +654,7 @@ def _try_render_tts_wav(
     params: SoundSynthesisParams,
     ffmpeg_bin: str | None,
 ) -> str | None:
-    # 1. Local OpenAI-compatible audio proxy (`127.0.0.1:18455/v1/audio/speech`)
+    # Local OpenAI-compatible audio proxy (`127.0.0.1:18455/v1/audio/speech`)
     if params.prefer_local_ai_tts and ffmpeg_bin:
         tmp_mp3 = out_wav.with_suffix(".tts_tmp.mp3")
         try:
@@ -714,7 +714,6 @@ def _try_render_tts_wav(
         finally:
             tmp_mp3.unlink(missing_ok=True)
 
-    # 2. macOS offline `say` + `afconvert`
     say_bin = shutil.which("say")
     afconvert_bin = shutil.which("afconvert")
     if say_bin and afconvert_bin:

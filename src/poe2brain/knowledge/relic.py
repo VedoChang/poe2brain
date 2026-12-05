@@ -1442,7 +1442,6 @@ def pack_relics(
         # Symmetry breaking: among identical specs, never take one after skipping an earlier copy
         can_take_sym = not (same_as_prev_spec[idx] and prev_skipped)
 
-        # Branch 1: include `sp` if it fits remaining cells AND can contribute positive value
         if can_take_sym and sp.area <= rem_cells:
             can_add_value = (
                 sp.non_hr_score > 0.0
@@ -1466,12 +1465,10 @@ def pack_relics(
                 if shape_counts[sp.shape] == 0:
                     del shape_counts[sp.shape]
 
-        # Branch 2: skip `sp`
         _bb(idx + 1, area_used, cur_non_hr, cur_hr, cur_max_hr_bonus, True)
 
     _bb(0, 0, 0.0, 0.0, 0.0, False)
 
-    # Materialize exact placed coordinates
     coords_pool: dict[tuple[int, int], list[tuple[int, int]]] = {
         sh: list(coords) for sh, coords in best_layout.items()
     }
@@ -1510,7 +1507,6 @@ def pack_relics(
             )
         )
 
-    # Aggregate altar totals
     raw_hr = sum(p.stats.honour_resistance for p in placed_models)
     max_hr_bonus = sum(p.stats.max_honour_res_bonus for p in placed_models)
     eff_cap = _effective_cap(max_hr_bonus)
@@ -1833,7 +1829,6 @@ def plan_relics(
     resolved_goal = resolve_relic_goal(goal)
     catalog = get_relic_catalog(db_path)
 
-    # Synthesize SQLite-verified candidate pool for the goal and solve exact 2D placement
     synth_candidates: list[RelicCandidate] = []
     for slug, p_type, s_type, max_copies in _GOAL_CANDIDATE_RECIPES[resolved_goal]:
         rec = catalog.get(slug)
@@ -1855,7 +1850,6 @@ def plan_relics(
         db_path=db_path,
     )
 
-    # Summarize per-shape exact Prefix/Suffix mod probabilities from SQLite mod_tiers
     grouped_by_slug: dict[str, list[PlacedRelic]] = {}
     placed_mod_types: list[str] = []
     for p in packed.placed:

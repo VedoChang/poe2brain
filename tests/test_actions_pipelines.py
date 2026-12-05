@@ -161,15 +161,12 @@ def test_economy_stash_item_overview_and_remote_bundle_sync(tmp_path: Path) -> N
             assert charm is not None and charm.exalted == pytest.approx(2800.0)
             assert charm.change_7d_pct == pytest.approx(15.0)
 
-            # 1-listing price-fixer outlier rejected
             assert builder_econ.get_price("Price Fixed Junk", "Forbidden Rites") is None
 
-            # Uncorrupted poe2scout floor preserved over corrupted ninja variant
             atd = builder_econ.get_price("Against the Darkness", "Forbidden Rites")
             assert atd is not None and atd.exalted == pytest.approx(1800.0)
             assert atd.change_7d_pct == pytest.approx(-5.0)
 
-            # Precursor tablet variant indexed
             tab = builder_econ.get_price("abyss-tablet-rare", "Forbidden Rites")
             assert tab is not None and tab.exalted == pytest.approx(320.0)
 
@@ -178,7 +175,6 @@ def test_economy_stash_item_overview_and_remote_bundle_sync(tmp_path: Path) -> N
     finally:
         up_http.close()
 
-    # Verify lossless round-trip and 1-request remote bundle consumption (0 upstream calls)
     gz_slice = _gz_bytes(exported)
     slice_sha = hashlib.sha256(gz_slice).hexdigest()
     manifest = {

@@ -576,7 +576,6 @@ def _score_spirit_skill(
     support_flat_reserved: int = 0,
     percent_reserved: float = 0.0,
 ) -> tuple[float, SpiritRole, str]:
-    """Compute objective-aware value score for a Spirit reservation skill or support adder."""
     low = skill_name.strip().lower()
     st_set = {s.lower() for s in skill_types}
     profile = _CURATED_SPIRIT_PROFILES.get(low)

@@ -269,7 +269,6 @@ def what_if(
 
         scenario_matrix: list[WhatIfScenarioPoint] = []
         if include_scenario_matrix:
-            # Preset 1: As Configured
             as_cfg_d = after_stats.effective_dps - base_dps
             as_cfg_p = (as_cfg_d / base_dps * 100.0) if base_dps > 0 else 0.0
             scenario_matrix.append(
@@ -284,7 +283,6 @@ def what_if(
                     spirit_unreserved=after_stats.spirit_unreserved,
                 )
             )
-            # Preset 2: Sustainable Pinnacle Boss (dewatered)
             base_dewater = service.audit_build(slot=slot, apply_dewater=False)
             after_dewater = service.audit_build(slot=work_slot, apply_dewater=False)
             b_sust = base_dewater.sustainable_pinnacle_stats
@@ -305,7 +303,6 @@ def what_if(
                     spirit_unreserved=a_sust.spirit_unreserved,
                 )
             )
-            # Preset 3: Mapping Clear (non-boss enemy + on-kill active)
             map_cfg = {
                 "enemyIsBoss": "None",
                 "conditionKilledRecently": True,

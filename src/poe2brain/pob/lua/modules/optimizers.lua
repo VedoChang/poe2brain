@@ -15,10 +15,6 @@ return function(ctx)
 	local stripPobColorCodes = ctx.stripPobColorCodes
 	local checkParentAlive = ctx.checkParentAlive
 
-	-- ============================================================================
-	-- Candidate Item Evaluation Helpers
-	-- ============================================================================
-
 	local function buildStatComparison(baseOut, newOut)
 		local before = ctx.extractStatsTable(baseOut)
 		local after = ctx.extractStatsTable(newOut)
@@ -180,10 +176,6 @@ return function(ctx)
 			warnings = warnings,
 		}
 	end
-
-	-- ============================================================================
-	-- Support Gem Ranking
-	-- ============================================================================
 
 	methods.list_valid_supports = function(params)
 		local slotName = ctx.normalizeSlotName(params, "slot")
@@ -505,10 +497,6 @@ return function(ctx)
 		}
 	end
 
-	-- ============================================================================
-	-- Budget Combination & Single/Batch Item Upgrade Diffs
-	-- ============================================================================
-
 	methods.measure_budget_combination = function(params)
 		local slotName = ctx.normalizeSlotName(params, "slot")
 		local entry = ctx.ensureSlot(slotName, false)
@@ -618,10 +606,6 @@ return function(ctx)
 			ranking = validRanked,
 		}
 	end
-
-	-- ============================================================================
-	-- Passive Node Diff, Anoint / Notable Ranking, Allocation & Search
-	-- ============================================================================
 
 	methods.diff_passive_nodes = function(params)
 		local slotName = ctx.normalizeSlotName(params, "slot")
@@ -978,10 +962,6 @@ return function(ctx)
 		return { slot = slotName, total = #matches, nodes = out }
 	end
 
-	-- ============================================================================
-	-- TradeQueryGenerator Marginal Stat Weights & Resistance Floors
-	-- ============================================================================
-
 	methods.slot_resistance_floors = function(params)
 		ctx.ensureSlot(ctx.normalizeSlotName(params, "slot"), false)
 		local calc, equipped = ctx.build.calcsTab:GetMiscCalculator()
@@ -1009,7 +989,6 @@ return function(ctx)
 			error("Unknown equipment slot '" .. targetSlot .. "'", 0)
 		end
 
-		-- Normalize statWeights list
 		local mainOut = build.calcsTab and build.calcsTab.mainOutput
 		local hasFullDps = safeNum(mainOut and mainOut.FullDPS, 0) > 0
 		local getStat = data.powerStatList.GetFromOutput
@@ -1119,7 +1098,6 @@ return function(ctx)
 			ctx.closeAllPopups()
 		end)
 
-		-- Clean up temporary probe item if we inserted one
 		if tempItemObj then
 			slotCtrl.selItemId = origSelItemId
 			build.itemsTab:DeleteItem(tempItemObj, true)
@@ -1178,10 +1156,6 @@ return function(ctx)
 			trade2Payload = tradePayload,
 		}
 	end
-
-	-- ============================================================================
-	-- Radius Jewel Socket Optimizer & Passive Tree Budget Planner
-	-- ============================================================================
 
 	local CONTROLLED_METAMORPHOSIS_RINGS = {
 		{ radiusIndex = 5, ringIndex = 1, label = "Very Small Ring (650-950)" },

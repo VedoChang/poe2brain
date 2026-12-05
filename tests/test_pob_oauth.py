@@ -260,7 +260,6 @@ def test_resumable_pkce_flow_permissions_client_id_refresh_and_cxapi(
     if os.name != "nt":
         assert (tok_path.stat().st_mode & 0o777) == 0o600
 
-    # Refresh with a different default GggOAuthClient preserves saved tok.client_id!
     expired = oauth.load_tokens()
     assert expired is not None
     expired.expires_at = 0.0
@@ -273,7 +272,6 @@ def test_resumable_pkce_flow_permissions_client_id_refresh_and_cxapi(
     refreshed = default_client.load_tokens()
     assert refreshed is not None and refreshed.client_id == "custom-app-id"
 
-    # CLI auth start -> complete roundtrip (requires explicit approved client_id)
     monkeypatch.setenv("POE2BRAIN_OAUTH_CLIENT_ID", "custom-app-id")
     runner = CliRunner()
     start_res = runner.invoke(app, ["auth", "start", "--json"])
@@ -309,7 +307,6 @@ def test_default_unapproved_oauth_client_fails_fast_with_zero_auth_alternatives(
     with pytest.raises(GggOAuthError, match="Not authenticated.*invalid_client"):
         oauth.ensure_valid_token()
 
-    # Custom client_id still surfaces helpful invalid_client guidance if GGG rejects it
     custom = GggOAuthClient(client_id="bad-custom-id", token_path=tmp_path / "oauth_tokens.json")
 
     def reject_client(_request: httpx.Request) -> httpx.Response:

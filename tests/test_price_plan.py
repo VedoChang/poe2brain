@@ -169,25 +169,21 @@ def test_universal_securable_defaults_across_trade_layers() -> None:
     assert nat_q["query"]["status"] == {"option": "securable"}
 
     tclient = Trade2Client(economy=_StubEconomy())  # type: ignore[arg-type]
-    # Bare query defaults to securable
     body_default = tclient._prepare_search_body(
         {"type": "Breach Tablet"}, status_option=None, securable_only=None, sort=None
     )
     assert body_default["query"]["status"] == {"option": "securable"}
 
-    # Explicit securable_only=False switches to available even if inner query had securable
     body_opt_out = tclient._prepare_search_body(
         item_q, status_option=None, securable_only=False, sort=None
     )
     assert body_opt_out["query"]["status"] == {"option": "available"}
 
-    # Explicit status_option="online" is honored when securable_only is not forced True
     body_online = tclient._prepare_search_body(
         {"type": "Breach Tablet"}, status_option="online", securable_only=None, sort=None
     )
     assert body_online["query"]["status"] == {"option": "online"}
 
-    # Explicit securable_only=True overrides available in query
     body_forced = tclient._prepare_search_body(
         {"query": {"status": {"option": "available"}, "type": "Breach Tablet"}},
         status_option=None,
@@ -196,7 +192,6 @@ def test_universal_securable_defaults_across_trade_layers() -> None:
     )
     assert body_forced["query"]["status"] == {"option": "securable"}
 
-    # Lua optimizer fallback also defaults to securable (index 1)
     lua_path = (
         Path(__file__).resolve().parents[1]
         / "src"
@@ -245,7 +240,6 @@ def test_tablet_price_plan_prunes_fillers_and_caps_depleted_uses() -> None:
     ids0 = _collect_stat_ids(s0.payload)
     assert ids0[USES_REMAINING_TRADE_ID] == {"min": 9}
 
-    # Ritual Tablet: 3 top-tier mods kept, Gold pruned, top_synergy picks prefix + suffix pair
     ritual = parse_clipboard_item(RITUAL_TABLET_4MOD)
     rplan = build_price_check_plan(ritual)
     assert rplan.steps[0].strategy == "smart_core"
@@ -256,7 +250,6 @@ def test_tablet_price_plan_prunes_fillers_and_caps_depleted_uses() -> None:
     assert any("Rarity of Items" in f for f in non_uses)  # prefix
     assert any("Omens" in f or "rerolling" in f for f in non_uses)  # suffix
 
-    # Depleted tablet (2 uses) caps uses with max<=2 / max<=3 so it never compares vs 10-use
     dep = parse_clipboard_item(DEPLETED_TABLET)
     dplan = build_price_check_plan(dep)
     assert any("Depleted tablet" in w for w in dplan.extra_warnings)
@@ -264,7 +257,6 @@ def test_tablet_price_plan_prunes_fillers_and_caps_depleted_uses() -> None:
     assert dep_ids0[USES_REMAINING_TRADE_ID] == {"max": 2}
     assert "<=2 uses remaining" in dplan.steps[0].matched_filters
 
-    # Pure-filler tablet provides a base_floor step with 0 explicit mods so it quotes real floor
     junk = parse_clipboard_item(PURE_JUNK_TABLET)
     jplan = build_price_check_plan(junk)
     floor_step = jplan.steps[-1]
@@ -314,7 +306,6 @@ def test_advisor_progressive_relaxation_stops_early_or_relaxes_until_3_comps() -
         if "/search/" in path:
             body = json.loads(request.content.decode("utf-8"))
             calls.append(body)
-            # Fail Step 0 (too narrow), return 4 securable comparables on Step 1
             if len(calls) == 1:
                 return httpx.Response(200, json={"id": "q_empty", "total": 0, "result": []})
             return httpx.Response(

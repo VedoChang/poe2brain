@@ -28,16 +28,10 @@ def shared_build_service() -> Iterator[BuildService]:
         svc.close()
 
 
-# ============================================================================
-# Journey 1: "Week-1 vs Week-11 Time-Machine Progression Blueprint"
-# ============================================================================
-
-
 def test_journey1_timeline_discovery_and_slot_progression_diff(
     shared_build_service: BuildService,
     tmp_path: Path,
 ) -> None:
-    # 1. Verify chronological sorting of scrambled poe.ninja timeMachineLabels
     scrambled = [
         "hour-6",
         "week-11",
@@ -61,9 +55,6 @@ def test_journey1_timeline_discovery_and_slot_progression_diff(
         "week-11",
     ]
 
-    # Build two realistic progression snapshots in PoB2:
-    # - Early (week-5 starter): Lv 78 Stormweaver, Rare wand + Rare shield, Life/ES hybrid
-    # - Late (current week-11): Lv 96 Stormweaver, Siphoning Wand + Svalinn + CI + Tier III supports
     bsvc = shared_build_service
     bsvc.create_character("Sorceress", "Stormweaver", level=78, slot="j1_early", name="LateRite")
     bsvc.set_gem_links(
@@ -105,7 +96,6 @@ Implicits: 0
     bsvc.alloc_passive_nodes([int(near_nodes[0]["id"]), int(near_nodes[1]["id"])], slot="j1_early")
     early_code = bsvc.export_build("j1_early", fmt="code")
 
-    # Build Late snapshot in j1_late (refunds one branch, allocates another + CI, adds Svalinn)
     bsvc.clone_slot("j1_early", "j1_late", activate=True)
     bsvc.bridge.call("set_character", {"slot": "j1_late", "level": 96})
     bsvc.dealloc_passive_nodes([int(near_nodes[0]["id"])], slot="j1_late")
@@ -193,7 +183,6 @@ Implicits: 0
         target_slot="Amulet",
         slot="j1_late_clean",
     )
-    # Add PoB-warrior inflation on late snapshot to verify compare_slots(dewater=True) strips it
     bsvc.set_config(
         {"enemyIsBoss": "None", "buffOnslaught": True},
         custom_mods="100% more Spell Damage",
@@ -201,7 +190,6 @@ Implicits: 0
     )
     late_code = bsvc.export_build("j1_late_clean", fmt="code")
 
-    # 2. Mock poe.ninja where character didn't exist in week-1..week-4 (HTTP 404), joined in week-5!
     tm_requests: list[str] = []
     all_weeks = [f"week-{w}" for w in range(1, 12)]
 
@@ -255,7 +243,6 @@ Implicits: 0
             cache_dir=tmp_path / "j1_cache",
             min_uncached_char_interval_seconds=0.0,
         ) as nsvc:
-            # Binary-search timeline probe pinpoints week-5 in <= 7 probes (never all 11+1)!
             timeline = nsvc.probe_character_timeline("LateStarter#1234", "LateRite")
             assert timeline.account == "LateStarter-1234"
             assert timeline.available_time_machine_labels == all_weeks
@@ -264,7 +251,6 @@ Implicits: 0
             assert len(tm_requests) <= 7
             assert any("week-5" in n for n in timeline.notes)
 
-            # Strict mode raises LookupError on missing week-1
             with pytest.raises(LookupError, match="week-1"):
                 nsvc.fetch_character(
                     "LateStarter-1234",
@@ -273,7 +259,6 @@ Implicits: 0
                     fallback_nearest_timemachine=False,
                 )
 
-            # Default graceful mode discovers nearest available week-5 and loads into PoB2 'early'
             early_imp = nsvc.fetch_character(
                 "LateStarter-1234",
                 "LateRite",
@@ -294,12 +279,10 @@ Implicits: 0
             assert late_imp.timemachine is None
             assert late_imp.level == 96
 
-            # 3. Compare dewatered progression between 'early' and 'late'
             raw_diff = bsvc.compare_slots("early", "late", dewater=False)
             dew_diff = bsvc.compare_slots("early", "late", dewater=True)
             assert dew_diff.dewatered is True
             assert dew_diff.level_delta == 18
-            # Dewatering stripped the fake '100% more Spell Damage' customMod on 'late'
             assert dew_diff.effective_dps_after < raw_diff.effective_dps_after * 0.6
             assert dew_diff.effective_dps_delta > 0
             assert dew_diff.total_ehp_delta > 0
@@ -325,16 +308,10 @@ Implicits: 0
         mock_http.close()
 
 
-# ============================================================================
-# Journey 2: "SSF Chase Drop Reroll Architect (Svalinn / Choir / Rakiata's)"
-# ============================================================================
-
-
 def test_journey2_ssf_chase_drop_reroll_architect(
     shared_build_service: BuildService,
     tmp_path: Path,
 ) -> None:
-    # 1. Verify 0.5.5 mechanics via read-only KnowledgeService
     ksvc = KnowledgeService()
     svalinn = ksvc.inspect_unique("Svalinn")
     assert svalinn.base_type == "Crucible Tower Shield"
@@ -350,7 +327,6 @@ def test_journey2_ssf_chase_drop_reroll_architect(
     assert rakiata.gem_kind == "lineage_support"
     assert rakiata.max_copies_per_char == 1
 
-    # 2. Search poe.ninja for SSF-viable ascendancies & skills (with mock snapshot headers)
     def _ssf_snap_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/build-index-state"):
             return httpx.Response(
@@ -393,12 +369,10 @@ def test_journey2_ssf_chase_drop_reroll_architect(
             cache_dir=tmp_path / "j2_cache",
             min_uncached_char_interval_seconds=0.0,
         ) as nsvc:
-            # Choir of the Storm in SSF must warn that 100% of SC corpus rows co-equip Temporalis!
             choir_rep = nsvc.search_builds("SSF Forbidden Rites", unique_item="Choir of the Storm")
             assert choir_rep.matched_builds >= 5
             assert any("Temporalis" in n and "Spark" in n for n in choir_rep.notes)
 
-            # Filter Svalinn builds excluding T0 trade belts/chests for true SSF viability
             ssf_svalinn = nsvc.search_builds(
                 "SSF Forbidden Rites",
                 unique_item="Svalinn",
@@ -415,7 +389,6 @@ def test_journey2_ssf_chase_drop_reroll_architect(
                     & set(b.unique_items)
                 )
 
-            # Also grab a real corpus caster Svalinn build where FullDPS == 0 in poe.ninja XML
             caster_svalinn = nsvc.search_builds(
                 "SSF Forbidden Rites",
                 unique_item="Svalinn",
@@ -429,11 +402,9 @@ def test_journey2_ssf_chase_drop_reroll_architect(
     finally:
         mock_http.close()
 
-    # 3. Load real Svalinn Spark build into PoB2: verify Tier III supports, Anoints, & Sustain!
     bsvc = shared_build_service
     stats = bsvc.load_build(spark_entry.pob_code, slot="j2_svalinn")
 
-    # Mana / Spirit / Attribute self-sufficiency fields on BuildStats
     assert stats.effective_dps > 100_000
     assert stats.mana > 1_000
     assert stats.mana_unreserved > 0
@@ -479,16 +450,10 @@ def test_journey2_ssf_chase_drop_reroll_architect(
     )
 
 
-# ============================================================================
-# Journey 3: "Hardcore Pinnacle Boss One-Shot & Respec Audit"
-# ============================================================================
-
-
 def test_journey3_hc_pinnacle_boss_oneshot_and_respec_audit(
     shared_build_service: BuildService,
     tmp_path: Path,
 ) -> None:
-    # Verify exact Level 92 Gold respec constants from PoB2 Data/Misc.lua
     lvl92_est = estimate_poe2_gold_respec(
         92, refunded_passives=6, refunded_ascendancy=1, allocated_new=6
     )
@@ -496,7 +461,6 @@ def test_journey3_hc_pinnacle_boss_oneshot_and_respec_audit(
     assert lvl92_est.gold_per_ascendancy_point == 29760
     assert lvl92_est.total_gold_cost == 6 * 5952 + 29760
 
-    # Pull a real non-CI high-ES build from corpus (e.g. Invoker with >10k ES, ~1.5k Life, no CI)
     def _noop_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, text="offline")
 
@@ -526,7 +490,6 @@ def test_journey3_hc_pinnacle_boss_oneshot_and_respec_audit(
     bsvc = shared_build_service
     bsvc.load_build(hc_cand.pob_code, slot="j3_hc")
     bsvc.bridge.call("set_character", {"slot": "j3_hc", "level": 92})
-    # Inject PoB-warrior config inflation + low Chaos res to stress-test dewatering + HC audit
     bsvc.set_config(
         {"enemyIsBoss": "None", "buffOnslaught": True},
         custom_mods="+3000 to maximum Energy Shield\n60% more Attack Damage",
@@ -536,7 +499,6 @@ def test_journey3_hc_pinnacle_boss_oneshot_and_respec_audit(
     hc_report = bsvc.audit_hc_rip_risks("j3_hc", apply_dewater=False, top_defensive_nodes=5)
     sust = hc_report.dewatered_audit.sustainable_pinnacle_stats
 
-    # 1. Verify PoB-warrior inflation stripped & all MaxHit + avoidance fields populated
     assert hc_report.dewatered_audit.ehp_inflation_pct > 5.0
     assert sust.phys_max_hit > 0
     assert sust.fire_max_hit > 0
@@ -549,24 +511,17 @@ def test_journey3_hc_pinnacle_boss_oneshot_and_respec_audit(
     assert sust.mana_regen >= 0
     assert set(hc_report.max_hits) == {"physical", "fire", "cold", "lightning", "chaos"}
 
-    # 2. Verify HC Rip-Risk Diagnostics catch Bleed/Poison ES bypass AND Chaos 2x ES vulnerability!
     assert hc_report.has_chaos_inoculation is False
     assert hc_report.bleed_poison_life_pool is not None and hc_report.bleed_poison_life_pool < 2200
     risk_ids = {r.risk_id for r in hc_report.rip_risks}
     assert "bleed_poison_es_bypass" in risk_ids
     assert hc_report.pinnacle_ready is False
 
-    # 3. Verify defensive passive respec ranking + Level 92 Gold respec cost
     assert hc_report.respec_gold_per_point == 5952
     assert len(hc_report.top_defensive_passives) >= 3
     top_def = hc_report.top_defensive_passives[0]
     assert top_def.ehp_delta > 0
     assert top_def.respec_gold_cost == top_def.path_dist * 5952
-
-
-# ============================================================================
-# Live End-to-End Verification Across Journeys 1 & 3 (POE2_LIVE_TESTS=1)
-# ============================================================================
 
 
 @pytest.mark.skipif(not LIVE_ENABLED, reason="Set POE2_LIVE_TESTS=1 for live PoE2 journey tests")
@@ -580,7 +535,6 @@ def test_live_journeys_1_and_3_end_to_end(
         cache_dir=tmp_path / "live_journeys_cache",
         min_uncached_char_interval_seconds=0.6,
     ) as nsvc:
-        # Live Journey 1A: Character absent at week-1 -> smart timeline probe + nearest discovery
         tl = nsvc.probe_character_timeline("xxmice-2877", "daidai_kitava_FR")
         assert tl.available_time_machine_labels == sort_time_machine_labels(
             tl.available_time_machine_labels
@@ -588,7 +542,6 @@ def test_live_journeys_1_and_3_end_to_end(
         assert tl.earliest_available_label is not None
         assert tl.earliest_available_label != "week-1"
 
-        # Live Journey 1B: Week-1 vs Current full progression blueprint in PoB2
         early_live = nsvc.fetch_character(
             "Lugi-3501",
             "BIG_MACE_WINDU",
@@ -607,7 +560,6 @@ def test_live_journeys_1_and_3_end_to_end(
         assert live_diff.level_delta > 0
         assert live_diff.respec_estimate.gold_per_passive_point > 0
 
-        # Live Journey 3: Level 92 HC Pinnacle Boss Audit + <= 15 Div Securable EHP Upgrade!
         bsvc.create_character("Sorceress", "Stormweaver", level=92, slot="live_hc_92")
         bsvc.set_gem_links(["Spark 20/20", "Rapid Casting III"], slot="live_hc_92")
         bsvc.equip_item(
@@ -647,7 +599,6 @@ Implicits: 0
         assert hc_audit.respec_gold_per_point == 5952
         assert any(r.risk_id == "bleed_poison_es_bypass" for r in hc_audit.rip_risks)
 
-        # Query live trade2 (1 query, <= 6 budget) for <= 15 Div securable Helmet upgrade
         div_ex = bsvc._resolve_currency_to_exalted("divine", 1.0, "Forbidden Rites")
         upg_rep = bsvc.find_live_slot_upgrades(
             "Helmet",

@@ -122,7 +122,6 @@ ENDGAME_BOSS_SPECS: tuple[dict[str, Any], ...] = (
 
 
 def drop_pricing_note(drop_name: str, *, is_variable_roll: bool) -> str:
-    """Return pricing caveat note for a boss chase unique drop."""
     if is_variable_roll:
         return VARIABLE_ROLL_FLOOR_WARNING
     if drop_name == "Temporalis":

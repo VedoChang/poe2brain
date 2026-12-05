@@ -245,7 +245,6 @@ async def test_http_client_429_retry_and_disk_ttl_cache(tmp_path: Path) -> None:
     assert calls == 2
     assert slept_async == [pytest.approx(5.0)]
 
-    # Disk TTL cache sync + stale fallback
     fetch_count = 0
     fake_epoch = 1000.0
 
@@ -272,7 +271,6 @@ async def test_http_client_429_retry_and_disk_ttl_cache(tmp_path: Path) -> None:
     assert res2 == {"run": 1}
     assert fetch_count == 1
 
-    # Expired TTL triggers refresh
     res3 = get_cached_json(
         "poe2scout:items",
         ttl_seconds=60.0,
@@ -282,7 +280,6 @@ async def test_http_client_429_retry_and_disk_ttl_cache(tmp_path: Path) -> None:
     )
     assert res3 == {"run": 2}
 
-    # Stale fallback on upstream error
     def broken_fetcher() -> dict[str, int]:
         raise httpx.ConnectError("network down")
 
@@ -529,7 +526,6 @@ def test_domain_models_contracts() -> None:
     assert item.identified is False
     assert item.mods[1].domain == ModDomain.RUNE
 
-    # Knowledge schemas
     fact = MechanicFact(
         slug="es_chaos_bleed",
         title="Energy Shield vs Chaos, Bleeding, and Poison",
@@ -554,7 +550,6 @@ def test_domain_models_contracts() -> None:
         and uniq.price_exalted == 900.0
     )
 
-    # Build schemas (with PoB2 PascalCase alias support)
     raw_stats = BuildStats.model_validate(
         {
             "FullDPS": 125_000.0,
@@ -599,7 +594,6 @@ def test_domain_models_contracts() -> None:
         and len(weights.weights) == 1
     )
 
-    # Trade schemas (Instant Buyout Gold fee vs In-Person whisper)
     quote = CurrencyQuote(
         id="divine",
         name="Divine Orb",
@@ -646,7 +640,6 @@ def test_domain_models_contracts() -> None:
     )
     assert quote.exalted > 400 and pc.listings[0].fee == 12028
 
-    # Crafting schemas (internal_rank_asc vs display_tier=1 best)
     t1_mod = ModTierSpec(
         mod_id="SpellDamageOnWeapon8_",
         family_id="WeaponSpellDamage",

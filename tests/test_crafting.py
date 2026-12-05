@@ -330,7 +330,6 @@ def test_fracturing_orb_and_removed_levers_guard(
 
 
 def test_anti_zero_price_guard_and_end_to_end_plan_craft(planner: CraftingPlanner) -> None:
-    # Refuses to price unknown currencies at 0 when fallback is disabled
     with pytest.raises(ValueError, match="refusing to price unknown currencies at 0"):
         planner.evaluate_step(
             "Attuned Wand",
@@ -360,7 +359,6 @@ def test_anti_zero_price_guard_and_end_to_end_plan_craft(planner: CraftingPlanne
     assert plan.trade_vs_craft is not None
     assert plan.trade_vs_craft.recommendation in ("craft", "buy", "tie")
 
-    # Mid-craft planning from a ParsedItem
     mid_item = ParsedItem(
         rarity=ItemRarity.RARE,
         base_type="Attuned Wand",
@@ -420,7 +418,6 @@ def test_gamedata_no_poe1_keyword_leak_and_removed_omens_not_live(engine: ModPoo
 def test_cross_pool_resolution_sunk_cost_restart_and_fracture_checkpoint(
     engine: ModPoolEngine, planner: CraftingPlanner
 ) -> None:
-    # 1. Cross-slot & cross-pool Essence / Alloy target resolution
     horror_boots = engine.resolve_target(
         "Boots_int", "60% increased effect of Socketed Augment Items", ilvl=80
     )
@@ -433,12 +430,10 @@ def test_cross_pool_resolution_sunk_cost_restart_and_fracture_checkpoint(
     wand_t2_cast = engine.resolve_target("Wands", "T2 Increased Cast Speed", ilvl=82)
     assert "AlloyCastSpeedDamageAsExtraColdHybridOneHand1" in wand_t2_cast.matching_mod_ids
 
-    # Strict T1 Spell Damage must NOT include lower-magnitude T3 Greater Essence of Sorcery
     wand_t1_spell = engine.resolve_target("Wands", "T1 Spell Damage", ilvl=82)
     assert "SpellDamageOnWeapon8_" in wand_t1_spell.matching_mod_ids
     assert "SpellDamageOnWeapon6" not in wand_t1_spell.matching_mod_ids
 
-    # 2. Sunk-cost restart fix: 1-mod +5 Lightning Wand never burns 9,500 Ex Erasure Omens
     league_like_prices = {
         "Exalted Orb": 1.0,
         "Divine Orb": 450.0,
@@ -464,7 +459,6 @@ def test_cross_pool_resolution_sunk_cost_restart_and_fracture_checkpoint(
     )
     assert wand_1m.expected_cost_exalted < 2500.0
 
-    # 3. 2-step Crystallisation setup discovery on Staff (+5 All Spell + T3 Cast Speed)
     staff_plan = planner.plan_craft(
         base="Paralysing Staff",
         ilvl=81,
@@ -479,7 +473,7 @@ def test_cross_pool_resolution_sunk_cost_restart_and_fracture_checkpoint(
         "Perfect Essence of Sorcery" in s.recommended_action for s in staff_plan.policy_steps
     )
 
-    # 4. 3-T1 stochastic Wand: Bellman finds << 250k Ex under league prices AND endogenously
+    # 3-T1 stochastic Wand: Bellman finds << 250k Ex under league prices AND endogenously
     # discovers the 4-mod Fracturing Orb checkpoint when Fracturing Orb lowers Bellman V*!
     wand_3m = planner.plan_craft(
         base="Attuned Wand",
@@ -523,7 +517,6 @@ def test_action_transition_kernel_parity_and_runtime_guardrails(
     jewel = engine.resolve_base("Ruby")
     rng = random.Random(2026)
 
-    # 1. SQLite target_classes bone family & Bone x Base-Class mismatch rejection
     assert engine.bone_family_for_base(bow) == "Jawbone"
     assert engine.bone_family_for_base(robe) == "Rib"
     assert engine.bone_family_for_base(ring) == "Collarbone"
@@ -546,7 +539,6 @@ def test_action_transition_kernel_parity_and_runtime_guardrails(
             CraftingState(base=jewel, ilvl=82, rarity=ItemRarity.RARE), set(), "Preserved Jawbone"
         )
 
-    # 2. Patch 0.5 Orb of Alchemy works on Normal & Magic in evaluate_action + sample_transition
     cold_t1 = engine.resolve_target("Bows", "ColdDamage", ilvl=82).matching_entries[0]
     crit_t3 = engine.resolve_target("Bows", "t3 CriticalStrikeChanceIncrease", ilvl=82)
     st_norm = CraftingState(base=bow, ilvl=82, rarity=ItemRarity.NORMAL)
@@ -576,7 +568,6 @@ def test_action_transition_kernel_parity_and_runtime_guardrails(
             alch_hits += 1
     assert abs((alch_hits / 1500.0) - ev_magic.hit_probability) < 0.025
 
-    # 3. Omen of Greater Exaltation (+2 mods without replacement, exact hypergeometric parity)
     st_rare_1m = CraftingState(
         base=bow, ilvl=82, rarity=ItemRarity.RARE, mods=[CraftingMod.from_entry(cold_t1)]
     )
@@ -605,7 +596,6 @@ def test_action_transition_kernel_parity_and_runtime_guardrails(
         for a in legal_rare
     )
 
-    # 4. Perfect Essence open-slot check on 3P/1S Rare (never appends 4th prefix!)
     bow_mods = engine.get_mod_tiers("Bows", "normal")
     prefs: list[CraftingMod] = []
     suffs: list[CraftingMod] = []
@@ -639,7 +629,6 @@ def test_action_transition_kernel_parity_and_runtime_guardrails(
         )
         assert nxt_pe_bare.prefix_count <= 3
 
-    # 5. Desecration bone full-side overwrite check matches in evaluate_action & sample_transition
     ev_bone_full_p = engine.evaluate_action(
         st_3p1s, set(), "Preserved Jawbone", ["Omen of Sinistral Necromancy"]
     )
@@ -651,7 +640,6 @@ def test_action_transition_kernel_parity_and_runtime_guardrails(
     assert nxt_bone.has_desecrated is True
     assert len(nxt_bone.mods) == 4
 
-    # 6. PoE2 two-tier Essence rarity hints
     reg_on_rare = engine.evaluate_action(st_3p1s, set(), "Greater Essence of Seeking")
     assert reg_on_rare.hit_probability == 0.0
     assert "Magic" in reg_on_rare.notes and "Perfect Essence" in reg_on_rare.notes
@@ -659,7 +647,6 @@ def test_action_transition_kernel_parity_and_runtime_guardrails(
     assert perf_on_magic.hit_probability == 0.0
     assert "Rare" in perf_on_magic.notes and "Regal" in perf_on_magic.notes
 
-    # 7. Fracturing Orb 5-mod / 6-mod explicit warning
     st_5m = CraftingState(base=bow, ilvl=82, rarity=ItemRarity.RARE, mods=[*prefs, *suffs])
     ev_frac5 = engine.evaluate_action(st_5m, {prefs[0].mod_id}, "Fracturing Orb")
     assert ev_frac5.hit_probability == pytest.approx(0.2)

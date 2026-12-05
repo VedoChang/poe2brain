@@ -105,18 +105,15 @@ def test_render_comparison_markdown() -> None:
 
 def test_engine_regression_fixes_from_benchmark_loop() -> None:
     ks = KnowledgeService()
-    # 1. wiki mechanic relevance pruning & compact mode eliminate Negative-IIR noise on 'quality'
     q_full = ks.explain_mechanic("quality")
     assert [f.slug for f in q_full.facts] == ["quality_multiplicative_more"]
     q_compact = ks.explain_mechanic("quality", compact=True)
     assert q_compact.keywords == [] and q_compact.trap_warnings == []
 
-    # 2. Chinese gem lookup preserves original query in resolved_from
     gem = ks.inspect_gem("拉基亚塔的流光")
     assert gem.name == "Rakiata's Flow"
     assert gem.resolved_from == "拉基亚塔的流光"
 
-    # 3. Waystone regex: es_ci detects CI, 12-32% max-res copy, exact 125% & 100%/1000% bounds
     eng = WaystoneRegexEngine()
     plan = eng.build_plan(archetypes=["es_ci"], min_waystone_drop_pct=120, min_pack_size_pct=20)
     assert "ci" in plan.detected_archetypes
@@ -133,7 +130,6 @@ def test_engine_regression_fixes_from_benchmark_loop() -> None:
     assert re.search(jrx_125, "Waystone Drop Chance: +125% (augmented)", re.I)
     assert not re.search(jrx_125, "Waystone Drop Chance: +124% (augmented)", re.I)
 
-    # 4. Offline triage respects live_trade=False and counts Normal base open 3P/3S
     dump_text = (REPO_ROOT / "benchmarks" / "fixtures" / "triage_dump_0_5_5.txt").read_text(
         encoding="utf-8"
     )

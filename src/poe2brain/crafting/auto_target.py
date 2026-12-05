@@ -474,7 +474,6 @@ def _match_stat_to_ladder(
         if ld.pattern:
             by_pattern.setdefault(ld.pattern, []).append(ld)
 
-    # 1. Exact mod_type or family_id match on stat_id or stat_label
     for raw in (entry.stat_id, entry.stat_label):
         low = raw.strip().lower()
         if not low:
@@ -484,7 +483,6 @@ def _match_stat_to_ladder(
         if low in by_family:
             return by_family[low][0]
 
-    # 2. Canonical symbolic PoB stat alias lookup (e.g. AddedColdDamage, CritChance, Spirit)
     for raw in (entry.stat_id, entry.stat_label):
         ckey = _compact_key(raw)
         probes = _STAT_ALIAS_CANDIDATES.get(ckey)
@@ -497,12 +495,10 @@ def _match_stat_to_ladder(
             if plow in by_family:
                 return by_family[plow][0]
 
-    # 3. Exact normalized stat-line pattern match (PoB2 trade stat text -> SQLite stat_text)
     label_pat = _normalize_pattern(entry.stat_label)
     if label_pat and label_pat in by_pattern:
         return by_pattern[label_pat][0]
 
-    # 4. Strict content-word overlap against single-line craftable mods
     q_tokens = _content_tokens(entry.stat_label)
     if len(q_tokens) >= 2:
         want_adds = "adds" in q_tokens
@@ -909,7 +905,6 @@ def derive_auto_craft_targets(
                 )
                 continue
 
-            # Accept verified craftable target!
             selected_specs.append(spec)
             used_families.update(cand_families)
             used_families.add(spec.family_id)

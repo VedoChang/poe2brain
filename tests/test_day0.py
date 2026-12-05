@@ -61,7 +61,6 @@ def test_day0_trigger_and_enabler_catalog_has_zero_economy_leak() -> None:
 
 
 def test_day0_geared_pob2_probes_unlock_slots_inflation_and_subascendancy() -> None:
-    # 1. Infernalist geared crit & resource_replacement
     inf = probe_ascendancy_day0("Infernalist")
     assert inf.template == "caster_es_crit"
     assert inf.baseline_dps > 1000.0
@@ -70,28 +69,23 @@ def test_day0_geared_pob2_probes_unlock_slots_inflation_and_subascendancy() -> N
     assert inf_by["Grinning Immolation"].dps_mult == pytest.approx(1.309, abs=0.08)
     assert "resource_replacement" in inf_by["Pyromantic Pact"].unmodeled_tags
 
-    # 2. Unlock-aware 2H Staff + Focus on Disciple of Varashta
     dv = probe_ascendancy_day0("Disciple of Varashta")
     dv_by = {nd.notable_name: nd for nd in dv.notable_deltas}
     assert dv_by["Instruments of Power"].dps_mult > 1.2
     assert dv.best_8pt_ehp is not None and dv.best_8pt_ehp.ehp_mult > 1.35
 
-    # 3. Unlock-aware +5 Rune slots on Martial Artist
     ma = probe_ascendancy_day0("Martial Artist")
     ma_by = {nd.notable_name: nd for nd in ma.notable_deltas}
     assert ma_by["Runic Meridians"].ehp_mult > 1.08
 
-    # 4. Sub-ascendancy Abyssal Lich resolves shared Lich nodes properly
     al = probe_ascendancy_day0("Abyssal Lich")
     assert al.best_8pt_ehp is not None and al.best_8pt_ehp.ehp_mult > 1.2
     assert al.hc_tail_risk is not None and al.hc_tail_risk.bleed_poison_es_safe is True
 
-    # 5. Stack-inflation warning triggers automatically on static max-remnant placeholders
     ch = probe_ascendancy_day0("Acolyte of Chayula")
     assert len(ch.inflation_warnings) >= 1
     assert ch.hc_tail_risk is not None and ch.hc_tail_risk.zero_spirit_tax is True
 
-    # 6. Optional notable taxes don't false-flag mandatory negative_passive_tax; Block-cap scales
     sw = probe_ascendancy_day0("Spirit Walker")
     assert sw.hc_tail_risk is not None and sw.hc_tail_risk.negative_passive_tax is False
     wb = probe_ascendancy_day0("Warbringer")

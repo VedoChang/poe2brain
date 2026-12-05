@@ -228,7 +228,6 @@ def test_journey14_boss_ev_and_zh_economy_and_tablet_jewel_profit_recipes(
     assert olroth["entry_cost_exalted"] == 80.0
     assert olroth["jackpot_to_ticket_ratio"] > 100.0
 
-    # Verify new Tablet & Sapphire Jewel profit recipes simulate cleanly offline
     scanner = CraftProfitScanner()
     report = scanner.scan(live_trade=False)
     ids = {r.recipe_id for r in report.evaluations}
@@ -244,7 +243,6 @@ def test_journeys_12_and_13_pob2_weapon_swap_megalomaniac_and_rune_optimizer() -
     svc = BuildService()
     try:
         svc.load_build(code, slot="comm_j12")
-        # Equip a Weapon 1 Swap to exercise Weapon Swap Safety Audit
         svc.bridge.call(
             "equip_item",
             {
@@ -259,13 +257,11 @@ def test_journeys_12_and_13_pob2_weapon_swap_megalomaniac_and_rune_optimizer() -
         assert audit.weapon_swap_audit.has_weapon_swap is True
         assert audit.weapon_swap_audit.alternate_full_dps > 0
 
-        # Journey 13a: Megalomaniac Build-Specific Finder + clickable Trade2 URL
         mega = svc.find_megalomaniac_upgrades(slot="comm_j12", top_notables=15, top_combos=5)
         assert mega.matched_trade2_stat_count >= 10
         assert len(mega.top_2_notable_combos) >= 3
         assert mega.trade_url and "pathofexile.com/trade2/search/poe2/" in mega.trade_url
 
-        # Journey 13b: Rune & Soul Core Socket Optimizer with PoB2 verification
         before = svc.get_stats(slot="comm_j12")
         with patch.object(svc, "clone_slot", wraps=svc.clone_slot) as clone:
             runes = svc.optimize_rune_sockets(
@@ -357,7 +353,6 @@ def test_bilibili_untested_journeys_fuzzy_zh_10slot_budget_totem_swap_hc_and_non
     from poe2brain.pob.budget import BudgetOffer
     from poe2brain.pob.local_sync import candidate_local_pob2_build_dirs
 
-    # 1. Tri-locale (en + zh-CN + zh-TW) + CJK trigram FTS5 + PoB2 ground-truth SQLite tables
     ks = KnowledgeService()
     ms = MetaService()
     assert ks.inspect_unique("法血").name == "Mageblood"
@@ -384,13 +379,11 @@ def test_bilibili_untested_journeys_fuzzy_zh_10slot_budget_totem_swap_hc_and_non
     cjk_tri_hits = ks.search("霜星连击", limit=5)
     assert any(h.title == "Ice Strike" for h in cjk_tri_hits)
 
-    # 2. Hardcore / SSF Chinese & English league normalization (cnfwxs '专家服')
     assert normalize_league_name("专家服") == "HC Forbidden Rites"
     assert normalize_league_name("hc") == "HC Forbidden Rites"
     assert normalize_league_name("独狼") == "SSF Forbidden Rites"
     assert normalize_league_name("专家独狼") == "HC SSF Forbidden Rites"
 
-    # 3. Non-C: drive portable PoB2 discovery on Windows (好想tt你)
     monkeypatch.setenv("LOCALAPPDATA", "D:/Users/Gamer/AppData/Local")
     win_dirs = [p.as_posix() for p in candidate_local_pob2_build_dirs(platform_override="win32")]
     assert "D:/Path of Building Community (PoE2)/Builds" in win_dirs
@@ -399,7 +392,6 @@ def test_bilibili_untested_journeys_fuzzy_zh_10slot_budget_totem_swap_hc_and_non
         in win_dirs
     )
 
-    # 4. Native PoE2 Timeless Jewel (英雄悲剧 / Heroic Tragedy) socket & tribute evaluation (wan-so)
     slot = "bili_journeys_slot"
     shared_pob_service.create_character("Monk", "Invoker", level=85, slot=slot)
     shared_pob_service.set_gem_links(["Ice Strike 20/20"], slot=slot)
@@ -410,7 +402,6 @@ def test_bilibili_untested_journeys_fuzzy_zh_10slot_budget_totem_swap_hc_and_non
     with pytest.raises(ValueError, match="poe2_pob_eval_item"):
         shared_pob_service.rank_radius_jewels("从无到有", slot=slot)
 
-    # 5. 10-slot full-character budget gear plan + '500d' ceiling (小浪奇遇记: never overspend)
     class _FakeRates:
         divine_exalted = 10.0
 
@@ -455,7 +446,6 @@ def test_bilibili_untested_journeys_fuzzy_zh_10slot_budget_totem_swap_hc_and_non
     assert 4000.0 <= best_plan["spent_exalted"] <= 5000.0
     assert len(best_plan["picks"]) >= 8
 
-    # 6. Weapon-swap Sceptre Aura (Malice) + Set 1 main weapon Spirit isolation (青鸟鸟鸟)
     swap_slot = "bili_swap_sceptre"
     shared_pob_service.create_character(
         "Mercenary", "Gemling Legionnaire", level=88, slot=swap_slot
@@ -481,7 +471,6 @@ def test_bilibili_untested_journeys_fuzzy_zh_10slot_budget_totem_swap_hc_and_non
     assert swap_audit.active_skill_telemetry is not None
     assert len(swap_audit.active_skill_telemetry.parts) >= 1
 
-    # 7. Passive Tree Graph Search & Steiner Multi-Cluster Pathing (Lv 1-90 survival routing)
     tree_plan = shared_pob_service.search_passive_tree(
         "Chaos Resistance", slot=swap_slot, max_path_dist=35, budget_points=25
     )

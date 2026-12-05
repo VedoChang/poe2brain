@@ -610,7 +610,6 @@ def build_price_check_plan(
     non_filler = [sm for sm in ranked if sm.tier >= 1]
     has_filler = len(non_filler) < len(ranked)
 
-    # Step 1: exact (if <=2 mods or no filler) or smart_core (auto-prune filler when >=3 mods)
     s1_min, s1_max = _uses_bounds(1)
     if len(ranked) >= 3 and has_filler and len(non_filler) >= 2:
         _add_step("smart_core", non_filler, roll_tolerance, uses_min=s1_min, uses_max=s1_max)
@@ -621,7 +620,6 @@ def build_price_check_plan(
     else:
         _add_step("exact", ranked, roll_tolerance, uses_min=s1_min, uses_max=s1_max)
 
-    # Step 2: relaxed_core — keep tier>=2 drivers (up to 3; or top 2) at softer 0.80 roll
     high_drivers = [sm for sm in ranked if sm.tier >= 2]
     s2_mods = high_drivers[:3] if len(high_drivers) >= 2 else (non_filler[:2] or ranked[:2])
     s2_min, s2_max = _uses_bounds(2)
@@ -629,7 +627,6 @@ def build_price_check_plan(
         "relaxed_core", s2_mods, min(roll_tolerance, 0.80), uses_min=s2_min, uses_max=s2_max
     )
 
-    # Step 3: top_synergy — top 2 value drivers (Tablet: best prefix + best suffix) at 0.75 roll
     s3_mods = _select_top_synergy(non_filler or ranked, is_tablet=is_tablet)
     s3_min, s3_max = _uses_bounds(3)
     _add_step(
@@ -641,7 +638,6 @@ def build_price_check_plan(
         drop_sockets=True,
     )
 
-    # Step 4: base_floor — top 1 core driver (or 0 explicit mods for pure-filler item)
     s4_mods = non_filler[:1] if non_filler else []
     s4_min = 8 if (not s4_mods and uses_val is not None and uses_val >= 8) else None
     s4_max = 3 if (not s4_mods and is_depleted_tablet) else None

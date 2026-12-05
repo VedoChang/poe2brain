@@ -96,11 +96,6 @@ Adds 76 to 118 Cold Damage
 """
 
 
-# ---------------------------------------------------------------------------
-# J1: @子零 Cold+Crit Bow (plan_craft & craft_next T3 + T1 + Essence warning)
-# ---------------------------------------------------------------------------
-
-
 def test_j01_bow_cold_crit_bellman_plan_and_unified_next_step() -> None:
     eng = ModPoolEngine()
     planner = CraftingPlanner(pool_engine=eng)
@@ -115,8 +110,6 @@ def test_j01_bow_cold_crit_bellman_plan_and_unified_next_step() -> None:
     )
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
-    # Exact Bellman policy rolls T1 Cold then finishes with Greater Essence of Seeking (p=1.0),
-    # slashing expected cost from v0.2.10's 98,674.59 Ex down to ~15 Ex.
     assert 0.0 < plan.expected_cost_exalted < 100.0
     assert elapsed_ms < 2000.0
     seeking_steps = [
@@ -125,7 +118,6 @@ def test_j01_bow_cold_crit_bellman_plan_and_unified_next_step() -> None:
     assert seeking_steps, f"Expected Greater Essence of Seeking in policy: {plan.policy_steps}"
     assert any(s.transition_probability >= 0.99 for s in seeking_steps)
 
-    # craft_next (T3 Crit): must rank Greater Essence of Seeking #1 ahead of Orb of Augmentation
     next_t3 = recommend_craft_next(
         eng,
         planner,
@@ -145,8 +137,6 @@ def test_j01_bow_cold_crit_bellman_plan_and_unified_next_step() -> None:
         assert seek_opt.expected_total_cost_ex is not None
         assert aug_opt.expected_total_cost_ex > seek_opt.expected_total_cost_ex
 
-    # craft_next (omitted tier -> T1 Crit): must NOT rank basic Orb of Augmentation #1
-    # once miss/reacquisition cost is priced, AND must warn about Greater Essence of Seeking (T3).
     next_t1 = recommend_craft_next(
         eng,
         planner,
@@ -161,11 +151,6 @@ def test_j01_bow_cold_crit_bellman_plan_and_unified_next_step() -> None:
         tok in top_label for tok in ("Perfect Orb of Augmentation", "Greater Orb of Augmentation")
     )
     assert any("Greater Essence of Seeking" in w for w in next_t1.warnings)
-
-
-# ---------------------------------------------------------------------------
-# J2: Neighboring crafting journeys & ActionTransitionKernel parity
-# ---------------------------------------------------------------------------
 
 
 def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
@@ -185,7 +170,6 @@ def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
         bow.poe2db_slug, "IncreasedAttackSpeed", ilvl=82
     ).matching_entries[0]
 
-    # 1) Magic Alchemy reroll (Patch 0.5): works in BOTH evaluate_action & sample_transition
     magic_bow = CraftingState(
         base=bow, ilvl=82, rarity=ItemRarity.MAGIC, mods=(CraftingMod.from_entry(cold_entry),)
     )
@@ -202,7 +186,6 @@ def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
         assert alch_out.rarity == ItemRarity.RARE
         assert len(alch_out.mods) >= 4
 
-    # 2) Omen of Greater Exaltation (+2 mods without replacement) in eval & sample
     rare_1mod = CraftingState(
         base=bow, ilvl=82, rarity=ItemRarity.RARE, mods=(CraftingMod.from_entry(cold_entry),)
     )
@@ -223,7 +206,6 @@ def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
     )
     assert len(ge_sample.mods) == len(rare_1mod.mods) + 2
 
-    # 3) Perfect Essence open-slot parity: never append a 4th prefix onto 3P Rare
     rare_3p1s = CraftingState(
         base=bow,
         ilvl=82,
@@ -235,8 +217,6 @@ def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
             CraftingMod.from_entry(ias_entry),
         ),
     )
-    # Perfect Essence of Abrasion grants a Bow Prefix; on 3P/1S it can only succeed
-    # if removing a prefix and must NEVER leave > 3 prefixes in sample_transition.
     for seed in range(10):
         pe_out = eng.sample_transition(
             rare_3p1s, "Perfect Essence of Abrasion", None, set(), random.Random(seed)
@@ -244,7 +224,6 @@ def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
         assert pe_out.prefix_count <= 3
         assert pe_out.suffix_count <= 3
 
-    # 4) Bone x Base-Class mismatch rejection naming the exact matching bone
     with pytest.raises(ValueError, match="(?i)jawbone"):
         eng.evaluate_action(rare_1mod, set(crit_target.matching_mod_ids), "Preserved Rib")
 
@@ -253,12 +232,10 @@ def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
     with pytest.raises(ValueError, match="(?i)rib"):
         eng.evaluate_action(rare_boots, set(ms_target.matching_mod_ids), "Preserved Jawbone")
 
-    # 5) PoE1 reset currencies raise RemovedLeverError (not generic ValueError)
     for poe1_lever in ("Orb of Scouring", "Orb of Alteration", "Orb of Fusing", "Chromatic Orb"):
         with pytest.raises(RemovedLeverError):
             eng.evaluate_action(rare_1mod, set(crit_target.matching_mod_ids), poe1_lever)
 
-    # 5b) Two-tier Essence rarity hints (Greater Essence on Rare / Perfect Essence on Magic)
     greater_on_rare = eng.evaluate_action(
         rare_1mod, set(crit_target.matching_mod_ids), "Greater Essence of Seeking"
     )
@@ -271,7 +248,6 @@ def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
     assert perfect_on_magic.hit_probability == 0.0
     assert "rare" in perfect_on_magic.notes.lower() or "greater" in perfect_on_magic.notes.lower()
 
-    # 6) 5-mod Fracturing Orb emits explicit suboptimal warning vs 4-mod 25% lock
     five_mod_rare = CraftingState(
         base=bow,
         ilvl=82,
@@ -288,7 +264,6 @@ def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
     assert frac_ev.hit_probability == pytest.approx(0.2)
     assert any(tok in frac_ev.notes.lower() for tok in ("4-mod", "suboptimal", "25%", "warning"))
 
-    # 7) Boots 35% MS currency-floor exemption + neighboring Wand & Boots plans
     boots_elig = eng.eligible_pool(rare_boots, source_pool="normal", min_mod_level=50)
     boots_by_fam: dict[str, set[int]] = {}
     for mod, _ in boots_elig:
@@ -314,11 +289,6 @@ def test_j02_neighboring_crafting_kernel_guardrails_and_plans() -> None:
     assert 0.0 < wand_plan.expected_cost_exalted < 10_000.0
 
 
-# ---------------------------------------------------------------------------
-# J3: Ascendancy edge cases & unified version-agnostic PassiveTree
-# ---------------------------------------------------------------------------
-
-
 def test_j03_ascendancies_and_unified_passive_tree() -> None:
     from poe2brain.knowledge.tree import load_passive_tree
 
@@ -328,7 +298,6 @@ def test_j03_ascendancies_and_unified_passive_tree() -> None:
     assert len(tree.ascendancies) >= 20
     assert len(tree.jewel_slots) >= 10
 
-    # Blood Mage 0-pt Sanguimancy
     bm_free = tree.free_entry_nodes("Blood Mage")
     assert any(tree.nodes[nid].name == "Sanguimancy" for nid in bm_free)
     svc = MetaService()
@@ -339,7 +308,6 @@ def test_j03_ascendancies_and_unified_passive_tree() -> None:
     assert bm_by["Sanguimancy"].min_points == 0
     assert bm_by["Sunder the Flesh"].min_points == 2
 
-    # Ritualist 1-of-3 parallel bridges + shortest paths + legal 8-pt enumeration
     rit = svc.inspect_ascendancy("Ritualist", blind=True).primary
     assert rit is not None
     unfurled = next(n for n in rit.notables if n.name == "Unfurled Finger")
@@ -358,15 +326,9 @@ def test_j03_ascendancies_and_unified_passive_tree() -> None:
     assert len(legal_paths) > 0
 
 
-# ---------------------------------------------------------------------------
-# J4: PoB2 unmodeled mechanics + duplicate Lineage Support + audit/stats flags
-# ---------------------------------------------------------------------------
-
-
 def test_j04_pob2_unmodeled_mechanics_lineage_dup_and_import_warnings(
     shared_pob_service: BuildService,
 ) -> None:
-    # 1) All 5 unmodeled PoE2 mechanics flagged cleanly
     stats = BuildStats(
         main_skill="Tempest Bell",
         active_skills=["Tempest Bell", "Hammer of the Gods", "Cast on Critical"],
@@ -382,7 +344,6 @@ def test_j04_pob2_unmodeled_mechanics_lineage_dup_and_import_warnings(
         "unmodeled_headhunter_buffs",
     }.issubset(codes)
 
-    # 2) skill_group_mismatch & dewater_recommended emitted into BuildStats.import_warnings
     mismatch_stats = _to_build_stats(
         {
             "EffectiveDPS": 50000.0,
@@ -403,7 +364,6 @@ def test_j04_pob2_unmodeled_mechanics_lineage_dup_and_import_warnings(
     assert "skill_group_mismatch" in joined_iw or "mismatch" in joined_iw
     assert "dewater" in joined_iw
 
-    # 3) Real PoB2 audit_build accepts skill_group=... AND catches duplicate Lineage Support
     sig = inspect.signature(BuildService.audit_build)
     assert "skill_group" in sig.parameters
 
@@ -422,15 +382,9 @@ def test_j04_pob2_unmodeled_mechanics_lineage_dup_and_import_warnings(
     assert any("Atziri's Allure" in w for w in audit.warnings)
 
 
-# ---------------------------------------------------------------------------
-# J5: Paper-DPS upgrade brick defense & min_spirit auto-inference
-# ---------------------------------------------------------------------------
-
-
 def test_j05_paper_dps_brick_warnings_demotion_and_min_spirit_autoinfer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # 1) _to_item_upgrade_diff preserves Lua warnings and marks Spirit/Resist bricks
     brick_raw = {
         "targetSlot": "Body Armour",
         "label": "Glass Cannon Trap",
@@ -477,8 +431,6 @@ def test_j05_paper_dps_brick_warnings_demotion_and_min_spirit_autoinfer(
     assert diff_brick.uncaps_resists is True
     assert diff_brick.is_brick is True
 
-    # 2) find_live_slot_upgrades demotes bricked Paper-DPS trap below clean upgrade
-    #    AND auto-infers min_spirit when equipped Body Armour provides Spirit needed to stay >= 0.
     clean_raw = {
         "targetSlot": "Body Armour",
         "label": "Clean Upgrade Chest",
@@ -632,11 +584,6 @@ def test_j05_paper_dps_brick_warnings_demotion_and_min_spirit_autoinfer(
     assert any("min_spirit=35" in w for w in report.warnings)
 
 
-# ---------------------------------------------------------------------------
-# J6: CN Realm / WeGame journey + MCP lang persistence + _runtime_notices
-# ---------------------------------------------------------------------------
-
-
 def test_j06_cn_realm_mcp_lang_wegame_and_runtime_notices(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -644,7 +591,6 @@ def test_j06_cn_realm_mcp_lang_wegame_and_runtime_notices(
     monkeypatch.delenv("POE2BRAIN_LANG", raising=False)
     monkeypatch.delenv("POE2BRAIN_REALM", raising=False)
 
-    # 1) Unset realm injects `_runtime_notices` via `_safe_tool_call`
     unset_payload = _safe_tool_call(lambda: {"ok": True})
     assert "_runtime_notices" in unset_payload
     assert any(
@@ -652,14 +598,12 @@ def test_j06_cn_realm_mcp_lang_wegame_and_runtime_notices(
         for n in unset_payload["_runtime_notices"]
     )
 
-    # 2) `poe2_init(realm=GameRealm.CN)` switches auto preferred language to zh-CN
     assert "lang" in inspect.signature(knowledge_tools.poe2_init).parameters
     init_res = knowledge_tools.poe2_init(realm=GameRealm.CN)
     assert init_res.get("game_realm") == "cn"
     assert init_res.get("language") == "zh-CN"
     assert get_preferred_language() == "zh-CN"
 
-    # 3) All 13+ MCP tools with `lang` param default to None (zero hardcoded "en")
     for mod in (pob_tools, ninja_tools, knowledge_tools, filter_tools):
         for name, fn in inspect.getmembers(mod, inspect.isfunction):
             if not name.startswith("poe2_"):
@@ -670,7 +614,6 @@ def test_j06_cn_realm_mcp_lang_wegame_and_runtime_notices(
                     f"{name} still hardcodes lang={sig.parameters['lang'].default!r}"
                 )
 
-    # 4) Cached patch_outdated injects `_runtime_notices` with upgrade + reload hint
     set_game_realm(GameRealm.CN)
     import poe2brain.setup_tools as setup_tools_mod
 
@@ -690,14 +633,12 @@ def test_j06_cn_realm_mcp_lang_wegame_and_runtime_notices(
     assert "_runtime_notices" in outdated_payload
     assert any(n.get("code") == "patch_outdated" for n in outdated_payload["_runtime_notices"])
 
-    # 5) CN bootstrap mirror order prioritizes CN mirrors ahead of raw GitHub
     monkeypatch.delenv("POE2BRAIN_GITHUB_MIRROR", raising=False)
     raw_url = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/archive/abc.zip"
     cn_urls = _candidate_github_urls(raw_url, cn=True)
     assert cn_urls[0] != raw_url
     assert cn_urls[-1] == raw_url
 
-    # 6) WeGame DDS + Chakra + Fists of Stone + Fox Idol + Carved Majesty + inverse-polarity mods
     assert (
         canonical_item_modifier("[Presence|在场]范围降低 40%")
         == "40% reduced Presence Area of Effect"
@@ -750,15 +691,9 @@ def test_j06_cn_realm_mcp_lang_wegame_and_runtime_notices(
     assert "Farrul's Rune of the Chase" in xml_str
 
 
-# ---------------------------------------------------------------------------
-# J7: Alva 687-currency Gold fee + Trade 1-securable fixer + BudgetPlan.total_gold_fee
-# ---------------------------------------------------------------------------
-
-
 def test_j07_alva_gold_fees_trade_fixer_defense_and_budget_total_gold(
     shared_pob_service: BuildService,
 ) -> None:
-    # 1) Alva 687-currency table + Vaal Cultivation Orb 250g + 4*800g = 3,450g
     alva_table = _load_alva_gold_fees()
     assert len(alva_table) >= 600
     assert estimate_alva_gold_per_unit("vaal-cultivation-orb", 1800.0) == 250
@@ -768,7 +703,6 @@ def test_j07_alva_gold_fees_trade_fixer_defense_and_budget_total_gold(
     )
     assert vco_roundtrip == 3_450
 
-    # 2) Trade whisper-fixer defense with just ONE securable Instant Buyout listing
     listings = [
         TradeListing(
             listing_id="w1",
@@ -806,7 +740,6 @@ def test_j07_alva_gold_fees_trade_fixer_defense_and_budget_total_gold(
     assert res.price_basis
     assert res.securable_median_gold_fee == 2500
 
-    # 3) BudgetPlan.total_gold_fee sums gold fees across selected picks
     assert "total_gold_fee" in BudgetPlan.model_fields
     shared_pob_service.create_character("Sorceress", "Stormweaver", level=85, slot="j7_gold")
     shared_pob_service.set_gem_links(["Spark 1/0"], slot="j7_gold", label="Spark")
@@ -834,13 +767,7 @@ def test_j07_alva_gold_fees_trade_fixer_defense_and_budget_total_gold(
     assert b_report.plans[0].total_gold_fee == 2000
 
 
-# ---------------------------------------------------------------------------
-# J8: Sekhema Relic 2D 75% HR cap + articulation-safe leaf prune & WS1/2 24pt
-# ---------------------------------------------------------------------------
-
-
 def test_j08_sekhema_relic_75_cap_and_tree_articulation_ws24(tmp_path: Path) -> None:
-    # 1) Sekhema Relic 2D 75% Honour Resistance cap stops wasting cells
     cands = [
         {"name": f"HR Tapestry #{i}", "base": "Tapestry Relic", "honour_resistance": 38}
         for i in range(1, 5)
@@ -851,7 +778,6 @@ def test_j08_sekhema_relic_75_cap_and_tree_articulation_ws24(tmp_path: Path) -> 
     assert rep.totals.honour_resistance_capped == POE2_HONOUR_RESISTANCE_CAP == 75.0
     assert rep.totals.honour_resistance_wasted == 1.0
 
-    # 2) Passive Tree articulation-point-safe leaf prune & WS1/WS2 24pt audit
     tree_data = {
         "nodes": {
             "1": {"skill": 1, "name": "Witch", "classStartIndex": 0, "out": ["2", "10"]},
@@ -969,13 +895,7 @@ def test_j08_sekhema_relic_75_cap_and_tree_articulation_ws24(tmp_path: Path) -> 
     assert ws.ws2_unused_points == 16
 
 
-# ---------------------------------------------------------------------------
-# J9: Filter safety (base_only=True, overwrite block, strict validation, guard)
-# ---------------------------------------------------------------------------
-
-
 def test_j09_filter_safety_defaults_overwrite_and_hermetic_guard(tmp_path: Path) -> None:
-    # 1) Default base_only=True on adapter, execute helper, and MCP tool
     assert (
         inspect.signature(NeverSinkAdapter.restyle_and_heal).parameters["base_only"].default is True
     )
@@ -987,7 +907,6 @@ def test_j09_filter_safety_defaults_overwrite_and_hermetic_guard(tmp_path: Path)
         inspect.signature(filter_tools.poe2_filter_restyle).parameters["base_only"].default is True
     )
 
-    # 2) Refuses in-place overwrite unless overwrite=True is explicitly set
     adapter = NeverSinkAdapter()
     src = tmp_path / "my_filter.filter"
     original = 'Show\n    Class == "Currency"\n    SetFontSize 40\n'
@@ -1002,7 +921,6 @@ def test_j09_filter_safety_defaults_overwrite_and_hermetic_guard(tmp_path: Path)
         )
     assert src.read_text(encoding="utf-8") == original
 
-    # Explicit output path succeeds cleanly
     dst = tmp_path / "my_filter_restyled.filter"
     res = adapter.restyle_and_heal(
         source_filter_path=src,
@@ -1013,7 +931,6 @@ def test_j09_filter_safety_defaults_overwrite_and_hermetic_guard(tmp_path: Path)
     assert res.validation.valid is True
     assert dst.is_file()
 
-    # Strict validation refuses to silently emit an invalid filter
     bad_src = tmp_path / "invalid_syntax.filter"
     bad_src.write_text(
         'Show\n    UnknownBrokenOperator "Oops"\n    SetFontSize 999\n', encoding="utf-8"
@@ -1028,7 +945,6 @@ def test_j09_filter_safety_defaults_overwrite_and_hermetic_guard(tmp_path: Path)
         )
     assert not bad_dst.exists()
 
-    # 3) Hermetic conftest guard blocks writes into real user PoE2 filter folder
     detected = filter_preview_mod.detect_poe2_filter_dir()
     resolved = filter_preview_mod.resolve_filter_install_dir(None)
     real_home = Path.home().resolve()
@@ -1037,11 +953,6 @@ def test_j09_filter_safety_defaults_overwrite_and_hermetic_guard(tmp_path: Path)
             low = str(p.resolve()).lower()
             assert "my games" not in low or str(real_home).lower() not in low
             assert "application support/path of exile 2" not in low
-
-
-# ---------------------------------------------------------------------------
-# J10: Warm CLI PoB2 auto-daemon actually attaches under POE2BRAIN_POB_AUTO_DAEMON=1
-# ---------------------------------------------------------------------------
 
 
 def test_j10_warm_cli_pob2_auto_daemon_attaches_and_preserves_explicit_isolation() -> None:

@@ -92,7 +92,6 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
     assert "CN_REALM.md" not in skill_text
     assert (REPO_ROOT / "docs" / "zh" / "CN_REALM.md").is_file()
 
-    # Automated count-drift checks across docs & CLI/MCP --help
     assert f"{full_count} MCP tools" in readme_text
     assert f"{core_count} core tools" in readme_text
     assert f"{full_count} 个" in readme_zh_text
@@ -388,7 +387,6 @@ def test_cli_wiki_and_trade_parse(isolated_cli_env: dict[str, str]) -> None:
     assert p_data["fractured"] is True
     assert "Rarity: RARE" in p_data["pob_item_text"]
 
-    # New Pillar 1 Ascendancy list + inspection + PoE1 LookupError JSON trap
     asc_list_res = runner.invoke(app, ["wiki", "ascendancy", "--json"])
     assert asc_list_res.exit_code == 0
     asc_list = json.loads(asc_list_res.stdout)
@@ -419,7 +417,6 @@ def test_cli_wiki_and_trade_parse(isolated_cli_env: dict[str, str]) -> None:
     assert necro_err["error_type"] == "LookupError"
     assert "Necromancer" in necro_err["error"]
 
-    # Waystone & Precursor Tablet <=50-char stash regex compiler + clipboard check
     sample_ws = (
         "Item Class: Waystones\nRarity: Rare\nDoomed Trail\nWaystone (Tier 15)\n--------\n"
         "Waystone Tier: 15\nRevives Available: 0 (augmented)\n"
@@ -452,7 +449,6 @@ def test_cli_wiki_and_trade_parse(isolated_cli_env: dict[str, str]) -> None:
     assert rx_data["item_check"]["matches_juicing_regex"] is True
     assert runner.invoke(app, ["wiki", "regex", "--archetype", "ci"]).exit_code == 0
 
-    # Multi-item dump triage (both blank-line & zero-blank-line header boundaries)
     multi_dump = (
         f"{SAMPLE_RARE_WAND_CTRL_C.strip()}\n"
         "Item Class: Body Armours\nRarity: Rare\nHexer's Robe\n--------\n"
@@ -483,7 +479,6 @@ def test_cli_craft_odds_plan_and_removed_lever_structured_error(
     del isolated_cli_env
     runner = CliRunner()
 
-    # 1. Single-step odds on Greater Exalted Orb without item_text (auto-infers Rare state)
     odds_res = runner.invoke(
         app,
         [
@@ -507,7 +502,6 @@ def test_cli_craft_odds_plan_and_removed_lever_structured_error(
     assert odds_data["hit_probability"] > 0.0
     assert odds_data["step_cost_exalted"] > 0.0
 
-    # 2. Multi-step crafting plan with buy-vs-craft verdict
     plan_res = runner.invoke(
         app,
         [
@@ -533,7 +527,6 @@ def test_cli_craft_odds_plan_and_removed_lever_structured_error(
     assert plan_data["p80_cost_exalted"] >= plan_data["p50_cost_exalted"]
     assert plan_data["trade_vs_craft"]["recommendation"] in ("buy", "craft", "tie")
 
-    # 3. Removed Patch 0.4 Omen of Homogenising Exaltation -> structured JSON error, zero traceback
     rem_res = runner.invoke(
         app,
         [
@@ -558,7 +551,6 @@ def test_cli_craft_odds_plan_and_removed_lever_structured_error(
     assert rem_err["error_type"] == "RemovedLeverError"
     assert "0.4" in rem_err["error"]
 
-    # 4. Profitable craft scanner (`poe2 craft profit --budget low --offline-prices --json`)
     prof_res = runner.invoke(
         app,
         [
@@ -579,7 +571,6 @@ def test_cli_craft_odds_plan_and_removed_lever_structured_error(
     assert prof_data["top_overall"][0]["expected_roi_pct"] > 0.0
     assert len(prof_data["top_overall"][0]["execution_steps"]) >= 3
 
-    # 5. Mid-craft collateral protection (`--protect-existing`) on half-finished Rare
     half_finished = (
         "Item Class: Body Armours\nRarity: Rare\nVortex Mantle\nHexer's Robe\n--------\n"
         "Item Level: 82\n--------\n"
@@ -790,7 +781,6 @@ def test_cli_meta_and_arbitrage_commands_mocked(
     )
     assert arb_human.exit_code == 0, arb_human.stdout
 
-    # Capital ceiling + compounding ladder mode (`--ladder-start-exalted`, `--gold-budget`)
     cap_res = runner.invoke(
         app,
         [
@@ -859,7 +849,6 @@ def test_cross_process_cli_pob_slot_persistence(isolated_cli_env: dict[str, str]
         )
         return json.loads(proc.stdout)
 
-    # Process 1: Create Lv85 Stormweaver with PoB-warrior config inflation & equip wand
     created = _run_poe2(
         "pob",
         "slots",
@@ -885,7 +874,6 @@ def test_cross_process_cli_pob_slot_persistence(isolated_cli_env: dict[str, str]
     assert created["slot"] == "main"
     assert float(created["full_dps"]) > 100.0  # type: ignore[arg-type]
 
-    # Process 2: Export share code in a brand-new OS process, then load into 'ref' slot
     exported = _run_poe2("pob", "export", "--slot", "main", "--format", "code")
     share_code = str(exported["exported"])
     assert share_code.startswith("eN")
@@ -894,7 +882,6 @@ def test_cross_process_cli_pob_slot_persistence(isolated_cli_env: dict[str, str]
     assert loaded_ref["slot"] == "ref"
     assert float(loaded_ref["full_dps"]) == pytest.approx(float(created["full_dps"]), rel=1e-3)  # type: ignore[arg-type]
 
-    # Process 3: Separate OS process runs dewatering audit & candidate item evaluation on 'main'
     audit = _run_poe2("pob", "audit", "--slot", "main")
     assert float(audit["dps_inflation_pct"]) > 50.0  # type: ignore[arg-type]
     assert len(audit["stripped_flags"]) >= 2  # type: ignore[arg-type]
@@ -914,7 +901,6 @@ def test_cross_process_cli_pob_slot_persistence(isolated_cli_env: dict[str, str]
     assert float(diff["full_dps_delta"]) > 0.0  # type: ignore[arg-type]
     assert float(diff["dps_per_exalted"]) > 0.0  # type: ignore[arg-type]
 
-    # Process 4: Equip wand into 'main', then compare 'ref' vs 'main', run hc-audit, & wiki regex
     _run_poe2(
         "pob",
         "equip",
@@ -1013,7 +999,6 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
 
     runner = CliRunner()
 
-    # 1. poe2 ninja snapshots (--json & human)
     snap_res = runner.invoke(app, ["ninja", "snapshots", "--json"])
     assert snap_res.exit_code == 0, snap_res.stdout
     snap_data = json.loads(snap_res.stdout)
@@ -1022,7 +1007,6 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
     assert "week-3" in snap_data["primary"]["time_machine_labels"]
     assert runner.invoke(app, ["ninja", "snapshots"]).exit_code == 0
 
-    # 2. poe2 ninja search (--json, human, and PoE1 trap structured LookupError)
     srch_res = runner.invoke(
         app,
         ["ninja", "search", "--ascendancy", "Martial Artist", "--limit", "5", "--json"],
@@ -1094,7 +1078,6 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
     assert trap_err["ok"] is False
     assert trap_err["error_type"] == "LookupError"
 
-    # 3. poe2 ninja character structured LookupError (missing char) & ValueError (/api/protected/)
     miss_char = runner.invoke(
         app,
         ["ninja", "character", "nobody-0000", "--name", "GhostChar999", "--json"],
@@ -1114,7 +1097,6 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
     assert prot_err["error_type"] == "ValueError"
     assert "protected" in prot_err["error"].lower()
 
-    # 4. poe2 filter presets, generate, restyle, install (--install-dir tmp), and validate
     presets_res = runner.invoke(app, ["filter", "presets", "--json"])
     assert presets_res.exit_code == 0, presets_res.stdout
     presets_data = json.loads(presets_res.stdout)
@@ -1169,7 +1151,6 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
     assert (install_target / "cyber_strict.filter").is_file()
     assert (install_target / "poe2brain_cyber_synth" / "s_plus.wav").is_file()
 
-    # NeverSink 0.10.4a stale BaseType + HasExplicitMod spacing auto-healing
     stale_ns = tmp_path / "stale_neversink.filter"
     stale_ns.write_text(
         "\n".join(
@@ -1219,7 +1200,6 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
     assert "Fragments of the Past" in restyle_data["healed_basetypes"]
     assert restyle_data["injected_override_blocks"] >= 1
 
-    # Refuse overwriting source filter in place unless --overwrite is passed
     overwrite_denied = runner.invoke(
         app,
         ["filter", "restyle", str(healed_out), "--out", str(healed_out), "--json"],
@@ -1241,7 +1221,6 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
     )
     assert overwrite_ok.exit_code == 0, overwrite_ok.stdout
 
-    # Also test `poe2 filter restyle strict` remote NeverSink fetch via Poe2HttpClient.get_text
     from poe2brain.filters import NeverSinkAdapter
 
     ns_http = Poe2HttpClient(
@@ -1291,7 +1270,6 @@ def test_cli_ninja_and_filter_commands_and_structured_errors(
     assert bad_report["valid"] is False
     assert bad_report["error_count"] >= 2
 
-    # 5. Filter Doctor (`poe2 filter heal`) + CVD / Warm-Night / Callout flags
     broken_poe1_filter = (
         'Show\n\tClass == "Body Armour"\n\tBaseType "Expert Hexer\'s Robe" "Orb of Alteration"\n'
         '\tHasExplicitMod >= 2 "Merciless"\n\tSetFontSize 55\n\tContinue\n'
@@ -1355,7 +1333,6 @@ def test_cross_process_ninja_character_to_pob_and_filter_generate(
         NinjaBuildsService,
     )
 
-    # Pick a real Martial Artist character from the deterministic test fixture
     sample_fixture = Path(__file__).resolve().parent / "fixtures" / "sample_builds_0.5.5.json.gz"
     corpus_svc = NinjaBuildsService(corpus_path=sample_fixture)
     _, corpus_rows = corpus_svc._ensure_corpus_loaded()
@@ -1434,7 +1411,6 @@ def test_cross_process_ninja_character_to_pob_and_filter_generate(
         )
         return json.loads(proc.stdout)
 
-    # Process 1: Import poe.ninja character into persistent PoB2 slot 'ninja_main'
     imported = _run_poe2(
         "ninja",
         "character",
@@ -1449,7 +1425,6 @@ def test_cross_process_ninja_character_to_pob_and_filter_generate(
     assert imported["pob_slot"] == "ninja_main"
     assert Path(str(imported["snapshot_path"])).is_file()
 
-    # Process 2: Separate OS process compiles build-tailored filter + soundpack from 'ninja_main'
     out_filter = tmp_path / "ninja_bundle" / "martial_artist.filter"
     out_html = tmp_path / "ninja_bundle" / "martial_artist.html"
     compiled = _run_poe2(
@@ -1476,7 +1451,6 @@ def test_cross_process_ninja_character_to_pob_and_filter_generate(
     assert out_filter.is_file()
     assert out_html.is_file()
 
-    # Process 3: Separate OS process validates the written .filter bundle
     validated = _run_poe2("filter", "validate", str(out_filter))
     assert validated["valid"] is True
     assert validated["error_count"] == 0
@@ -1592,7 +1566,6 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
             assert fv_json["valid"] is True
             assert fv_json["error_count"] == 0
 
-            # Exercise all 5 new Wave 9 MCP tools + enriched Journey flags over stdio
             wr_res = await session.call_tool(
                 "poe2_waystone_regex",
                 {
@@ -1881,19 +1854,16 @@ def test_pob_audit_skill_group_and_cn_auto_lang_e2e(
     svc.set_gem_links(["Arc 20/20"], set_main=False, slot="sg_test")
     mcp_mod.save_pob_slot_snapshot(svc, "sg_test")
 
-    # 1. Single-call poe2_pob_audit(skill_group=2) audits Arc non-destructively without reloading
     mcp_mod.poe2_init(GameRealm.INTERNATIONAL)
     audit_arc = mcp_mod.poe2_pob_audit(slot="sg_test", skill_group=2)
     assert audit_arc["sustainable_pinnacle_stats"]["calculated_skill_group"] == 2
     assert audit_arc["sustainable_pinnacle_stats"]["main_skill"] == "Arc"
     assert "_runtime_notices" not in audit_arc
 
-    # Main slot remains on group 1 (Spark) because apply_dewater=False
     still_spark = mcp_mod.poe2_pob_stats(slot="sg_test")
     assert still_spark["main_skill"] == "Spark"
     assert "names_zh" not in still_spark
 
-    # CLI parity: `poe2 pob audit --slot sg_test --skill-group 2 --json`
     runner = CliRunner()
     cli_arc = runner.invoke(
         app, ["pob", "audit", "--slot", "sg_test", "--skill-group", "2", "--json"]
@@ -1903,7 +1873,6 @@ def test_pob_audit_skill_group_and_cn_auto_lang_e2e(
     assert cli_arc_json["sustainable_pinnacle_stats"]["calculated_skill_group"] == 2
     assert cli_arc_json["sustainable_pinnacle_stats"]["main_skill"] == "Arc"
 
-    # 2. CN realm auto-defaults language to zh-CN across MCP tools without explicit lang
     mcp_mod.poe2_init(GameRealm.CN)
     svc = mcp_mod.get_build_service()
     svc.create_character("Sorceress", "Stormweaver", level=85, slot="cn_lang")

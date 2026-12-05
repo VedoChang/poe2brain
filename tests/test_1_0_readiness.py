@@ -128,7 +128,6 @@ def test_meta_live_tree_wins_over_poe1_trap_guard_for_1_0_classes(tmp_path: Path
     assert svc._resolve_character_class_and_ascendancy("Duelist") == ("Duelist", None)
     assert svc._resolve_character_class_and_ascendancy("Slayer") == ("Duelist", "Slayer")
     assert svc._resolve_character_class_and_ascendancy("Assassin") == ("Shadow", "Assassin")
-    # Classes genuinely absent from the loaded tree still raise trap guidance
     with pytest.raises(LookupError, match="Scion"):
         svc.inspect_ascendancy("Scion")
 
@@ -233,6 +232,5 @@ def test_archive_upgrade_rolls_back_on_permission_error(
     with pytest.raises(RuntimeError, match="File locked during upgrade"):
         updater._refresh_archive_checkout(root, archive_urls=["https://example.test/main.zip"])
 
-    # src/ must be rolled back intact instead of deleted
     assert (root / "src" / "keep.py").read_text(encoding="utf-8") == "old_src"
     assert (root / "data" / "keep.db").read_text(encoding="utf-8") == "old_data"

@@ -33,11 +33,6 @@ from poe2brain.pob.service import BuildService
 AMAZON_FIXTURE = REPO_ROOT / "benchmarks" / "fixtures" / "amazon_ice_shot_0_5_5.xml"
 
 
-# ---------------------------------------------------------------------------
-# Lightweight fake BuildService for deterministic unit tests
-# ---------------------------------------------------------------------------
-
-
 class _FakeBridge:
     def __init__(self, *, fail_xml: bool = False) -> None:
         self.fail_xml = fail_xml
@@ -196,11 +191,6 @@ def _make_synthetic_tree() -> PassiveTree:
     return PassiveTree.from_raw_dict(raw, tree_version="test")
 
 
-# ---------------------------------------------------------------------------
-# 1. Deterministic unit tests for ablate_build
-# ---------------------------------------------------------------------------
-
-
 def test_ablate_invalid_kind_raises() -> None:
     svc = _FakeBuildService(base_stats=BuildStats(effective_dps=1000.0, total_ehp=5000.0))
     with pytest.raises(ValueError, match="Unsupported ablation kind"):
@@ -291,7 +281,6 @@ def test_ablate_completeness_and_skipped_candidates() -> None:
     assert any("incomplete" in note.lower() for note in rep.summary_notes)
     assert "main" not in svc.mutated_slots
 
-    # All failing (0 evaluated) => complete must be False
     svc_zero = _FakeBuildService(
         base_stats=base,
         items=[{"slot": "Weapon 1", "name": "Bow", "baseName": "Heavy Bow"}],
@@ -381,13 +370,7 @@ def test_ablate_item_skips_inactive_flasks_and_tracks_spirit() -> None:
     assert any("attribute" in n.lower() for n in amulet.notes)
 
 
-# ---------------------------------------------------------------------------
-# 2. Deterministic unit tests for derive_auto_craft_targets & list_crafting_omens
-# ---------------------------------------------------------------------------
-
-
 def test_derive_auto_craft_targets_unit_mocked_bow_and_boots() -> None:
-    # A. Heavy Bow with symbolic PoB2 weights (plus an uncraftable stat that MUST be skipped!)
     bow_weights = SlotStatWeights(
         equipment_slot="Weapon 1",
         objective="FullDPS",
@@ -421,7 +404,6 @@ def test_derive_auto_craft_targets_unit_mocked_bow_and_boots() -> None:
     assert skipped_ms.selected is False
     assert skipped_ms.skip_reason == "not_in_base_mod_pool"
 
-    # B. Drakeskin Boots via directly injected stat_weights dict (service=None!)
     rep_boots = derive_auto_craft_targets(
         None,
         "Boots",
@@ -443,7 +425,6 @@ def test_derive_auto_craft_targets_unit_mocked_bow_and_boots() -> None:
     assert rep_boots.plan.expected_cost_exalted > 0
     assert len(rep_boots.plan.policy_steps) >= 1
 
-    # C. Siphoning Wand caster stats (SpellGemLevel + CastSpeed)
     rep_wand = derive_auto_craft_targets(
         None,
         "Weapon 1",
@@ -506,7 +487,6 @@ def test_list_crafting_omens_complete_and_accurate() -> None:
     report = list_crafting_omens(offline_prices=True)
     assert isinstance(report, CraftOmenCatalogReport)
 
-    # Exact match against SQLite crafting_levers table
     conn = sqlite3.connect(get_gamedata_db_path())
     try:
         db_count = conn.execute(
@@ -520,7 +500,6 @@ def test_list_crafting_omens_complete_and_accurate() -> None:
     assert report.modeled_count >= 20
     assert report.unmodeled_count >= 20
 
-    # Exact parity with ActionTransitionKernel compatible_omens
     with ModPoolEngine() as engine:
         kernel_omens = {
             om_id
@@ -551,11 +530,6 @@ def test_list_crafting_omens_complete_and_accurate() -> None:
             assert entry.price_exalted >= 0.0
 
 
-# ---------------------------------------------------------------------------
-# 3. Real headless LuaJIT PoB2 integration tests on amazon_ice_shot_0_5_5.xml
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture(scope="module")
 def amazon_service() -> Iterator[tuple[BuildService, BuildStats]]:
     svc = BuildService(owns_bridge=True)
@@ -572,7 +546,6 @@ def test_real_pob2_ablate_all_modes_and_invariance(
     svc, baseline = amazon_service
     insp_before = svc.inspect_build("main", include_item_raw=False)
 
-    # 1. Gem ablation: finds top support and flags zero-impact supports
     gem_rep = ablate_build(svc, "main", kind="gem", top_k=12)
     assert gem_rep.complete is True
     assert gem_rep.evaluated_candidates >= 3
@@ -583,7 +556,6 @@ def test_real_pob2_ablate_all_modes_and_invariance(
     assert len(zero_gems) >= 1
     assert any("zero measured" in n.lower() for n in zero_gems[0].notes)
 
-    # 2. Item ablation: captures Weapon 1 DPS, Helmet/Belt/Boots EHP, and Amulet Spirit loss
     item_rep = ablate_build(svc, "main", kind="item", top_k=12, max_candidates_per_kind=10)
     assert item_rep.complete is True
     assert item_rep.evaluated_candidates == 10
@@ -592,7 +564,6 @@ def test_real_pob2_ablate_all_modes_and_invariance(
     assert item_by_id["item:Amulet"].spirit_delta is not None
     assert item_by_id["item:Amulet"].spirit_delta < 0.0
 
-    # 3. Node ablation: verifies orphaned_nodes & path_contribution via load_passive_tree()
     node_rep = ablate_build(svc, "main", kind="node", top_k=12, max_candidates_per_kind=10)
     assert node_rep.complete is True
     assert node_rep.evaluated_candidates == 10
@@ -603,7 +574,6 @@ def test_real_pob2_ablate_all_modes_and_invariance(
     assert len(leaf_nodes) >= 1
     assert all(e.orphaned_nodes == 0 for e in leaf_nodes)
 
-    # 4. Config ablation: exposes Rage & Blind config inflation
     cfg_rep = ablate_build(svc, "main", kind="config", top_k=12, max_candidates_per_kind=10)
     assert cfg_rep.complete is True
     assert cfg_rep.evaluated_candidates >= 5
@@ -611,7 +581,6 @@ def test_real_pob2_ablate_all_modes_and_invariance(
     assert "config:multiplierRage" in cfg_by_id
     assert cfg_by_id["config:multiplierRage"].dps_delta_pct < -20.0
 
-    # 5. Combined kind="all": mixes kinds, sorted by impact score, respects top_k
     all_rep = ablate_build(svc, "main", kind="all", top_k=8, max_candidates_per_kind=6)
     assert all_rep.complete is True
     assert len(all_rep.entries) == 8
@@ -620,7 +589,6 @@ def test_real_pob2_ablate_all_modes_and_invariance(
     assert scores == sorted(scores, reverse=True)
     assert all(isinstance(e, AblationItem) for e in all_rep.entries)
 
-    # 6. Non-destructive invariance: main slot is untouched after all ablations
     after_stats = svc.get_stats("main")
     insp_after = svc.inspect_build("main", include_item_raw=False)
     assert after_stats.effective_dps == pytest.approx(baseline.effective_dps, rel=1e-6)
@@ -636,7 +604,6 @@ def test_real_pob2_derive_auto_craft_targets(
 ) -> None:
     svc, _baseline = amazon_service
 
-    # Weapon 1 (Heavy Bow) -> verified craftable bow mods + Bellman MDP plan
     bow_plan = derive_auto_craft_targets(
         svc,
         "Weapon 1",
@@ -653,7 +620,6 @@ def test_real_pob2_derive_auto_craft_targets(
     assert bow_plan.plan.expected_cost_exalted > 0.0
     assert len(bow_plan.plan.policy_steps) >= 1
 
-    # Boots (Drakeskin Boots) -> defensive/balanced weights + Bellman MDP plan
     boots_plan = derive_auto_craft_targets(
         svc,
         "Boots",

@@ -31,10 +31,6 @@ from poe2brain.upgrade_auditor import (
 from poe2brain.upgrade_card import render_upgrade_card_html
 from poe2brain.web_app import AuditWebEngine, create_audit_http_server
 
-# ---------------------------------------------------------------------------
-# 1. Pure Math, Budget Parsing, Allocation & Safety Guardrail Unit Tests
-# ---------------------------------------------------------------------------
-
 
 def test_parse_divine_budget_and_priority_validation() -> None:
     assert parse_divine_budget(None) == 10.0
@@ -110,25 +106,17 @@ def test_priority_scoring_and_spirit_resist_safety() -> None:
         dps_heavy, baseline, "ehp"
     )
 
-    # Pre-existing negative Spirit (-40) stays allowed when Spirit deficit does not grow
     assert _is_safe_upgrade(
         dps_heavy,
         baseline,
         ["Insufficient Spirit after swap (SpiritUnreserved = -40)"],
         "balanced",
     )
-    # Growing the Spirit deficit (-40 -> -60) is rejected
     worsened_spirit = dps_heavy.model_copy(update={"spirit_unreserved_delta": -20})
     assert not _is_safe_upgrade(worsened_spirit, baseline, [], "balanced")
 
-    # Uncapping a previously capped elemental resistance (75% -> 60%) is rejected
     uncaps_fire = dps_heavy.model_copy(update={"resist_deltas": {"fire": -15.0}})
     assert not _is_safe_upgrade(uncaps_fire, baseline, [], "balanced")
-
-
-# ---------------------------------------------------------------------------
-# 2. Headless PoB2 Offline & Mocked-Live Auditor Integration Tests
-# ---------------------------------------------------------------------------
 
 
 def test_offline_upgrade_auditor_ranks_top3_and_preserves_caller_slot(
@@ -166,7 +154,6 @@ def test_offline_upgrade_auditor_ranks_top3_and_preserves_caller_slot(
     assert report.projected_ehp > report.baseline_ehp
     assert report.projected_resists["cold"] >= 75.0
 
-    # Ranked strictly descending by priority_score_per_divine
     rois = [u.priority_score_per_divine for u in report.top_upgrades]
     assert rois == sorted(rois, reverse=True)
     for u in report.top_upgrades:
@@ -180,7 +167,6 @@ def test_offline_upgrade_auditor_ranks_top3_and_preserves_caller_slot(
         assert u.trade_filter_hint_en and u.trade_filter_hint_zh
         assert all(any("\u4e00" <= ch <= "\u9fff" for ch in chip) for chip in u.key_affixes_zh)
 
-    # Caller's active PoB2 slot was not mutated or overwritten
     assert shared_pob_service.get_stats("caller_keep") == before_stats
 
 
@@ -188,7 +174,6 @@ def test_auditor_graceful_fallback_on_network_failure_and_live_buyout_path(
     shared_pob_service: BuildService,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # 1. Network / Cloudflare challenge triggers clean offline fallback
     def _boom_rates(_league: str) -> object:
         raise BrowserVerificationRequired(
             "https://poe.ninja/challenge",
@@ -208,7 +193,6 @@ def test_auditor_graceful_fallback_on_network_failure_and_live_buyout_path(
     assert len(fallback_rep.top_upgrades) >= 2
     assert fallback_rep.projected_ehp > fallback_rep.baseline_ehp
 
-    # 2. Live Trade2 buyout path converts Exalted -> Divine accurately
     monkeypatch.setattr(
         shared_pob_service._economy_service,
         "get_reference_rates",
@@ -286,11 +270,6 @@ def test_auditor_graceful_fallback_on_network_failure_and_live_buyout_path(
     assert live_rep.top_upgrades[0].listing_id is not None
 
 
-# ---------------------------------------------------------------------------
-# 3. Bilingual Shareable HTML Card & XSS Escape Tests
-# ---------------------------------------------------------------------------
-
-
 def test_bilingual_shareable_html_card_and_xss_escaping(
     shared_pob_service: BuildService,
 ) -> None:
@@ -316,15 +295,9 @@ def test_bilingual_shareable_html_card_and_xss_escaping(
     assert "导出高清 PNG 卡" in html_zh
     assert "亚马逊" in html_zh
 
-    # Strict XSS protection in both HTML body and embedded JSON script block
     assert '<script>alert("xss")</script>' not in html_en
     assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in html_en
     assert "\\u003cscript\\u003e" in html_en
-
-
-# ---------------------------------------------------------------------------
-# 4. HTTP '/' & '/api/audit' Validation, Security & Live Server Tests
-# ---------------------------------------------------------------------------
 
 
 def test_http_validation_and_security_boundaries(
@@ -337,7 +310,6 @@ def test_http_validation_and_security_boundaries(
         max_payload_bytes=4096,
     )
 
-    # GET / EN & ZH + HEAD + 404 + 405
     r_en = engine.handle_request("GET", "/", {})
     assert r_en.status == 200
     assert "text/html" in r_en.content_type
@@ -354,11 +326,9 @@ def test_http_validation_and_security_boundaries(
     assert engine.handle_request("GET", "/api/audit", {}).status == 405
     assert engine.handle_request("GET", "/unknown", {}).status == 404
 
-    # 415 wrong Content-Type
     r_415 = engine.handle_request("POST", "/api/audit", {"Content-Type": "text/plain"}, b"{}")
     assert r_415.status == 415 and r_415.json()["error_code"] == "unsupported_media_type"
 
-    # 413 oversized payload
     r_413 = engine.handle_request(
         "POST",
         "/api/audit",
@@ -367,14 +337,12 @@ def test_http_validation_and_security_boundaries(
     )
     assert r_413.status == 413 and r_413.json()["error_code"] == "payload_too_large"
 
-    # 400 empty / invalid JSON / non-object JSON
     for bad_body in (b"", b"{not-json", b"[1, 2, 3]"):
         r_400 = engine.handle_request(
             "POST", "/api/audit", {"Content-Type": "application/json"}, bad_body
         )
         assert r_400.status == 400
 
-    # 422 schema validation errors: extra field, negative budget, bad priority, XXE, URL, local file
     secret_xml = tmp_path / "secret_build.xml"
     secret_xml.write_text("<PathOfBuilding2><Build level='1'/></PathOfBuilding2>", encoding="utf-8")
 
@@ -450,11 +418,6 @@ def test_local_http_server_end_to_end_roundtrip(shared_pob_service: BuildService
         srv.server_close()
 
 
-# ---------------------------------------------------------------------------
-# 5. CLI 'poe2 audit-card' & 'poe2 web' Subcommand Tests
-# ---------------------------------------------------------------------------
-
-
 def test_cli_audit_card_and_web_validation(
     pob_daemon_socket: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -524,13 +487,11 @@ def test_web_and_auditor_regressions_xss_lock_corrupted_blood_rejection_and_mcp_
     from poe2brain.mcp import _MCP_TOOL_REGISTRY
     from poe2brain.web_app import render_web_studio_html
 
-    # 1. renderWeaknesses uses DOM textContent/setAttribute instead of raw innerHTML
     studio_html = render_web_studio_html()
     assert "box.innerHTML" not in studio_html
     assert 'row.setAttribute("title", tip)' in studio_html
     assert "lblSpan.textContent = lbl" in studio_html
 
-    # 2. Dynamic MCP tool count in EN & ZH shareable upgrade cards (not hardcoded 48)
     rep = audit_build_upgrades(
         "example:amazon", budget_divine=10.0, live_trade=False, service=shared_pob_service
     )
@@ -541,7 +502,6 @@ def test_web_and_auditor_regressions_xss_lock_corrupted_blood_rejection_and_mcp_
     assert f"{expected_cnt} 个 MCP 工具" in card_zh
     assert "48 MCP tools" not in card_en
 
-    # 3. AuditWebEngine releases self._lock around Trade2 network HTTP calls
     engine = AuditWebEngine(service=shared_pob_service, default_live_trade=True)
     lock_states_during_http: list[bool] = []
     entered_http = threading.Event()
@@ -587,7 +547,6 @@ def test_web_and_auditor_regressions_xss_lock_corrupted_blood_rejection_and_mcp_
     assert entered_http.wait(timeout=15.0)
     assert engine._lock.locked() is False
 
-    # Concurrent offline request succeeds while live_trade request is blocked in network I/O!
     offline_resp = engine.handle_request(
         "POST",
         "/api/audit",
@@ -601,8 +560,6 @@ def test_web_and_auditor_regressions_xss_lock_corrupted_blood_rejection_and_mcp_
     assert live_res_holder == [200]
     assert all(locked is False for locked in lock_states_during_http)
 
-    # 4. Standalone 'Corrupted' line check: 'Corrupted Blood cannot be inflicted on you'
-    #    on an uncorrupted Helmet must NOT suppress missing_quality_or_runes top-off!
     cb_xml = """<PathOfBuilding2>
       <Build level="85" targetVersion="0_1" mainSocketGroup="1"/>
       <Tree activeSpec="1">
@@ -632,7 +589,6 @@ Corrupted Blood cannot be inflicted on you
     helm_weak = next(w for w in rep_cb.slot_weaknesses if w.slot == "Helmet")
     assert "missing_quality_or_runes" in helm_weak.weakness_tags
 
-    # 5. measure_budget_combination rejections are surfaced instead of force-equipping combos
     orig_call = shared_pob_service.bridge.call
     equip_called = False
 

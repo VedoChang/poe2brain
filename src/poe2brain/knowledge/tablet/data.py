@@ -19,7 +19,6 @@ ALL_TABLET_SLUGS: tuple[str, ...] = (
 
 # Canonical alias -> SQLite `base_group_slug` (`*_Tablet`).
 TABLET_ALIASES: dict[str, str] = {
-    # Breach
     "breach": "Breach_Tablet",
     "breach tablet": "Breach_Tablet",
     "breach precursor tablet": "Breach_Tablet",
@@ -32,7 +31,6 @@ TABLET_ALIASES: dict[str, str] = {
     "裂隙石板": "Breach_Tablet",
     "裂痕": "Breach_Tablet",
     "裂痕碑牌": "Breach_Tablet",
-    # Delirium
     "delirium": "Delirium_Tablet",
     "delirium tablet": "Delirium_Tablet",
     "delirium precursor tablet": "Delirium_Tablet",
@@ -49,7 +47,6 @@ TABLET_ALIASES: dict[str, str] = {
     "譫妄": "Delirium_Tablet",
     "谵妄碑牌": "Delirium_Tablet",
     "譫妄碑牌": "Delirium_Tablet",
-    # Expedition
     "expedition": "Expedition_Tablet",
     "expedition tablet": "Expedition_Tablet",
     "expedition precursor tablet": "Expedition_Tablet",
@@ -65,7 +62,6 @@ TABLET_ALIASES: dict[str, str] = {
     "炸墳": "Expedition_Tablet",
     "炸坟碑牌": "Expedition_Tablet",
     "先祖秘藏": "Expedition_Tablet",
-    # Ritual
     "ritual": "Ritual_Tablet",
     "ritual tablet": "Ritual_Tablet",
     "ritual precursor tablet": "Ritual_Tablet",
@@ -82,7 +78,6 @@ TABLET_ALIASES: dict[str, str] = {
     "祭祀": "Ritual_Tablet",
     "祭祀碑牌": "Ritual_Tablet",
     "禁忌秘仪": "Ritual_Tablet",
-    # Irradiated (Generic)
     "irradiated": "Irradiated_Tablet",
     "irradiated tablet": "Irradiated_Tablet",
     "irradiated precursor tablet": "Irradiated_Tablet",
@@ -100,7 +95,6 @@ TABLET_ALIASES: dict[str, str] = {
     "輻照碑牌": "Irradiated_Tablet",
     "通用碑牌": "Irradiated_Tablet",
     "先驱石板": "Irradiated_Tablet",
-    # Overseer (Map Boss)
     "overseer": "Overseer_Tablet",
     "overseer tablet": "Overseer_Tablet",
     "overseer precursor tablet": "Overseer_Tablet",
@@ -118,7 +112,6 @@ TABLET_ALIASES: dict[str, str] = {
     "總督": "Overseer_Tablet",
     "总督碑牌": "Overseer_Tablet",
     "總督碑牌": "Overseer_Tablet",
-    # Abyss
     "abyss": "Abyss_Tablet",
     "abyss tablet": "Abyss_Tablet",
     "abyss precursor tablet": "Abyss_Tablet",
@@ -129,7 +122,6 @@ TABLET_ALIASES: dict[str, str] = {
     "深淵": "Abyss_Tablet",
     "深渊碑牌": "Abyss_Tablet",
     "深淵碑牌": "Abyss_Tablet",
-    # Temple (Incursion / Vaal)
     "temple": "Temple_Tablet",
     "temple tablet": "Temple_Tablet",
     "temple precursor tablet": "Temple_Tablet",
@@ -148,7 +140,6 @@ TABLET_ALIASES: dict[str, str] = {
 }
 
 GOAL_ALIASES: dict[str, TabletGoal] = {
-    # currency
     "currency": "currency",
     "divine": "currency",
     "exalted": "currency",
@@ -162,7 +153,6 @@ GOAL_ALIASES: dict[str, TabletGoal] = {
     "搬砖": "currency",
     "打金": "currency",
     "收益": "currency",
-    # breach
     "breach": "breach",
     "xesht": "breach",
     "wombgift": "breach",
@@ -172,7 +162,6 @@ GOAL_ALIASES: dict[str, TabletGoal] = {
     "裂隙": "breach",
     "裂痕": "breach",
     "刷裂隙": "breach",
-    # delirium
     "delirium": "delirium",
     "simulacrum": "delirium",
     "splinters": "delirium",
@@ -185,7 +174,6 @@ GOAL_ALIASES: dict[str, TabletGoal] = {
     "谵妄": "delirium",
     "譫妄": "delirium",
     "梦魇": "delirium",
-    # expedition
     "expedition": "expedition",
     "logbook": "expedition",
     "logbooks": "expedition",
@@ -198,7 +186,6 @@ GOAL_ALIASES: dict[str, TabletGoal] = {
     "炸坟": "expedition",
     "炸墳": "expedition",
     "先祖秘藏": "expedition",
-    # ritual
     "ritual": "ritual",
     "omen": "ritual",
     "omens": "ritual",
@@ -214,7 +201,6 @@ GOAL_ALIASES: dict[str, TabletGoal] = {
     "圣花": "ritual",
     "荒林": "ritual",
     "预兆": "ritual",
-    # boss_rush
     "boss_rush": "boss_rush",
     "boss rush": "boss_rush",
     "boss": "boss_rush",
@@ -233,7 +219,6 @@ GOAL_ALIASES: dict[str, TabletGoal] = {
     "首领": "boss_rush",
     "监督者": "boss_rush",
     "总督": "boss_rush",
-    # abyss
     "abyss": "abyss",
     "abyssal": "abyss",
     "depths": "abyss",
@@ -241,7 +226,6 @@ GOAL_ALIASES: dict[str, TabletGoal] = {
     "深渊": "abyss",
     "深淵": "abyss",
     "亵渎": "abyss",
-    # temple
     "temple": "temple",
     "incursion": "temple",
     "vaal": "temple",
@@ -253,7 +237,6 @@ GOAL_ALIASES: dict[str, TabletGoal] = {
     "瓦尔": "temple",
     "瓦尔神庙": "temple",
     "穿越": "temple",
-    # xp
     "xp": "xp",
     "exp": "xp",
     "experience": "xp",
@@ -265,7 +248,6 @@ GOAL_ALIASES: dict[str, TabletGoal] = {
     "經驗": "xp",
     "练级": "xp",
     "冲级": "xp",
-    # ssf
     "ssf": "ssf",
     "solo": "ssf",
     "self_found": "ssf",
@@ -355,7 +337,6 @@ ZH_TABLET_KEYWORD_MAP: tuple[tuple[str, str], ...] = (
 
 # Exact SQLite `mod_id` -> value tags for scoring, planning & inspection.
 _MOD_VALUE_TAGS: dict[str, tuple[str, ...]] = {
-    # Shared Prefixes (13)
     "TowerPackSizeIncrease1": ("pack_size", "density", "juice", "currency", "xp", "top_tier"),
     "TowerRarePackIncrease1": ("rare_monsters", "density", "juice", "currency", "top_tier"),
     "TowerDroppedItemRarityIncrease1": ("item_rarity", "currency", "juice", "top_tier"),
@@ -375,7 +356,6 @@ _MOD_VALUE_TAGS: dict[str, tuple[str, ...]] = {
     "TowerAdditionalExile1": ("rogue_exile", "extra_content", "utility"),
     "TowerRareChestCount1": ("chests", "ssf", "utility"),
     "TowerAdditionalStoneCircle": ("summoning_circle", "extra_content", "utility"),
-    # Shared Suffixes (11)
     "TowerMapDroppedMapsIncrease": ("waystone_sustain", "boss_rush", "ssf", "top_tier"),
     "TowerMapAdditionalModifier": ("juice", "currency", "density", "high_value"),
     "TowerMapAdditionalUniqueMonsterModifier": ("boss_loot", "juice", "high_value"),
@@ -387,7 +367,6 @@ _MOD_VALUE_TAGS: dict[str, tuple[str, ...]] = {
     "TowerAdditionalSpiritChance": ("azmeri_spirit", "extra_content_chance", "low_value"),
     "TowerAdditionalStrongboxChance": ("strongbox", "extra_content_chance", "low_value"),
     "TowerStoneCircleChance": ("summoning_circle", "extra_content_chance", "low_value"),
-    # Breach Suffixes (7)
     "TowerBreachWombgiftQuantity": ("breach", "wombgift", "currency", "juice", "top_tier"),
     "TowerBreachHivebloodQuantity": ("breach", "hiveblood", "currency", "juice", "top_tier"),
     "TowerBreachMonsterQuantity": ("breach", "pack_size", "density", "juice", "top_tier"),
@@ -395,7 +374,6 @@ _MOD_VALUE_TAGS: dict[str, tuple[str, ...]] = {
     "TowerBreachBossChance": ("breach", "boss", "jackpot", "high_value"),
     "TowerBreachWombgiftLevelChance": ("breach", "wombgift", "crafting_base", "high_value"),
     "TowerBreachRareMonsterPotency": ("breach", "monster_effectiveness", "juice", "high_value"),
-    # Delirium Suffixes (9)
     "TowerDeliriumMonsterSplinterIncrease": ("delirium", "splinters", "currency", "top_tier"),
     "TowerDeliriumPackSizeIncrease": ("delirium", "pack_size", "density", "xp", "top_tier"),
     "TowerDeliriumBossChance": ("delirium", "boss", "splinters", "top_tier"),
@@ -405,7 +383,6 @@ _MOD_VALUE_TAGS: dict[str, tuple[str, ...]] = {
     "TowerDeliriumDoodadsIncrease": ("delirium", "density", "mid_value"),
     "TowerDeliriumFogPersistence": ("delirium", "fog_sustain", "mid_value"),
     "TowerDeliriumFogDissipationDelayNew": ("delirium", "fog_sustain", "mid_value"),
-    # Expedition Suffixes (13)
     "TowerExpeditionLogbookIncrease": ("expedition", "logbook", "currency", "ssf", "top_tier"),
     "TowerExpeditionRunicMonsters": ("expedition", "runic_monsters", "logbook", "top_tier"),
     "TowerExpeditionChanceForTwinnedElites": (
@@ -430,7 +407,6 @@ _MOD_VALUE_TAGS: dict[str, tuple[str, ...]] = {
     "TowerExpeditionVaalRemnants": ("expedition", "vaal", "mid_value"),
     "TowerExpeditionAdditionalSentinels": ("expedition", "verisium", "mid_value"),
     "TowerExpeditionExplosionRadius": ("expedition", "qol", "mid_value"),
-    # Ritual Suffixes (9)
     "TowerRitualOmenChance": ("ritual", "omen", "currency", "jackpot", "top_tier"),
     "TowerRitualAdditionalReroll": ("ritual", "reroll", "omen", "top_tier"),
     "TowerRitualTributeIncrease": ("ritual", "tribute", "top_tier"),
@@ -440,7 +416,6 @@ _MOD_VALUE_TAGS: dict[str, tuple[str, ...]] = {
     "TowerRitualMagicMonsters": ("ritual", "rare_monsters", "tribute", "high_value"),
     "TowerRitualDeferSpeed": ("ritual", "defer", "mid_value"),
     "TowerRitualRareMonsters": ("ritual", "magic_monsters", "mid_value"),
-    # Overseer Suffixes (8)
     "TowerMapBossQuantity": ("boss_rush", "boss_loot", "currency", "top_tier"),
     "TowerMapBossRarity": ("boss_rush", "boss_loot", "currency", "top_tier"),
     "TowerMapBossWaystoneChance": ("boss_rush", "waystone_sustain", "ssf", "top_tier"),
@@ -449,7 +424,6 @@ _MOD_VALUE_TAGS: dict[str, tuple[str, ...]] = {
     "TowerMapBossAdditionalSpirit": ("boss_rush", "azmeri_spirit", "wisp", "high_value"),
     "TowerMapBossAdditionalStrongbox": ("boss_rush", "strongbox", "ssf", "high_value"),
     "TowerMapBossAdditionalShrine": ("boss_rush", "shrine", "xp", "speed", "high_value"),
-    # Abyss Suffixes (9)
     "TowerAbyss4AdditionalChance": ("abyss", "density", "currency", "jackpot", "top_tier"),
     "TowerAbyssAdditionalChance": ("abyss", "density", "top_tier"),
     "TowerAbyssExtraTickets": ("abyss", "desecrated", "currency", "ssf", "top_tier"),
@@ -459,7 +433,6 @@ _MOD_VALUE_TAGS: dict[str, tuple[str, ...]] = {
     "TowerAbyssMonsterIncrease": ("abyss", "density", "xp", "high_value"),
     "TowerAbyssExtraModifiers": ("abyss", "juice", "high_value"),
     "TowerAbyssEffectivenessPerChasm": ("abyss", "monster_effectiveness", "juice", "high_value"),
-    # Temple Suffixes (7)
     "TowerIncursionTokenChance": ("temple", "crystal", "currency", "top_tier"),
     "TowerIncursionBossChance": ("temple", "boss", "currency", "top_tier"),
     "TowerIncursionRareChestChance": ("temple", "chests", "currency", "top_tier"),

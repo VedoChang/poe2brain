@@ -670,10 +670,8 @@ def probe_ascendancy_day0(
         )
         return bs.load_build(xml, slot=slot)
 
-    # 1. Unascended class baseline (same gear + 60 small tree nodes, NO unlocked slots/runes)
     base_st = eval_nodes([], "None", 0, "", [])
 
-    # 2. Per-notable marginal probe (all shortest connected paths from PassiveTree)
     deltas: list[NotableProbeDelta] = []
     best_opt_choice: dict[str, tuple[str | None, int | None, set[int]]] = {}
     inflation_warnings: list[str] = []
@@ -755,7 +753,6 @@ def probe_ascendancy_day0(
             )
         )
 
-    # 3. Exact branch-and-bound legal <=8-pt joint Offensive & Defensive combos via PassiveTree
     def build_optimal_combo(metric: Literal["dps", "ehp"]) -> ComboProbeResult:
         # Log-multiplicative per-notable score (dampening inflated single-notable stacks)
         scores: dict[str, float] = {}
@@ -834,7 +831,6 @@ def probe_ascendancy_day0(
     best_dps = build_optimal_combo("dps") if deltas else None
     best_ehp = build_optimal_combo("ehp") if deltas else None
 
-    # 4. Structured HC Tail-Risk Vector (purely from notable + small passive text + PoB2 EHP)
     small_passive_text = " ".join(s.lower() for sp in detail.small_passives for s in sp.stats)
     full_asc_text = " ".join([*notable_text_map.values(), small_passive_text])
     hc_vec = HcTailRiskVector(

@@ -154,8 +154,6 @@ class AblationItem(Poe2Model):
 
 
 class BuildAblationReport(Poe2Model):
-    """Ranked non-destructive build contribution ablation report."""
-
     slot: str = "main"
     kind: str = "all"
     baseline_dps: float = 0.0
@@ -578,7 +576,6 @@ def _ablate_nodes(
             "Local PoB2 TreeData unavailable; using PoB2 bridge dependent-node counts for orphans."
         )
 
-    # Collect allocated Keystones, Ascendancy Notables, and Main-tree Notables.
     raw_candidates: dict[int, tuple[int, str, str]] = {}
 
     def _register(entry: Mapping[str, Any], prio: int, default_type: str) -> None:

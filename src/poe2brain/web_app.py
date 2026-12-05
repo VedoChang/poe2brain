@@ -1198,7 +1198,6 @@ def create_audit_http_server(
     default_lang: CardLang = "en",
     default_live_trade: bool = True,
 ) -> ThreadingHTTPServer:
-    """Create a stdlib `ThreadingHTTPServer` bound to `(host, port)`."""
     app_engine = engine or AuditWebEngine(
         default_league=default_league,
         default_lang=default_lang,

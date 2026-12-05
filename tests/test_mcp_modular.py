@@ -17,7 +17,6 @@ from poe2brain.mcp import common
 from poe2brain.setup_tools import CORE_MCP_TOOL_NAMES
 
 EXPECTED_MCP_TOOL_NAMES: list[str] = [
-    # Pillar 1: Knowledge, Meta, Waystone Regex, Tablets, Relics, Status/Init (13)
     "poe2_init",
     "poe2_status",
     "poe2_search_knowledge",
@@ -31,7 +30,6 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_waystone_regex",
     "poe2_tablet_plan",
     "poe2_relic_plan",
-    # Pillar 2: Headless PoB2 (20)
     "poe2_pob_load",
     "poe2_pob_stats",
     "poe2_pob_audit",
@@ -52,7 +50,6 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_pob_spirit",
     "poe2_pob_tree",
     "poe2_pob_ablate",
-    # Pillar 3: Economy, Farming, Arbitrage, Trade & Triage (10)
     "poe2_currency_price",
     "poe2_market_scan",
     "poe2_boss_ev",
@@ -63,18 +60,15 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_find_upgrades",
     "poe2_plan_upgrades",
     "poe2_triage_dump",
-    # Pillar 4: Crafting (6)
     "poe2_craft_odds",
     "poe2_craft_plan",
     "poe2_scan_craft_profit",
     "poe2_craft_next",
     "poe2_craft_sweetspot",
     "poe2_craft_omens",
-    # Pillar 5: poe.ninja (3)
     "poe2_ninja_snapshots",
     "poe2_ninja_search",
     "poe2_ninja_character",
-    # Pillar 6: Loot Filter Studio (5)
     "poe2_filter_presets",
     "poe2_filter_generate",
     "poe2_filter_restyle",
@@ -174,21 +168,17 @@ def test_mcp_lang_defaults_none_and_cn_auto_zh_cn(
     monkeypatch.delenv("POE2BRAIN_LANG", raising=False)
     assert get_preferred_language() == "en"
 
-    # CN realm auto-defaults preferred language to zh-CN when no explicit env/file exists
     init_cn = mcp_server.poe2_init(GameRealm.CN)
     assert init_cn == {"game_realm": "cn", "language": "zh-CN"}
     assert get_preferred_language() == "zh-CN"
 
-    # Explicit lang on poe2_init overrides default
     init_tw = mcp_server.poe2_init(GameRealm.CN, lang="zh-TW")
     assert init_tw == {"game_realm": "cn", "language": "zh-TW"}
     assert get_preferred_language() == "zh-TW"
 
-    # POE2BRAIN_LANG env takes highest precedence
     monkeypatch.setenv("POE2BRAIN_LANG", "en")
     assert get_preferred_language() == "en"
 
-    # Switching back to CN + zh-CN flows through _safe_tool_call with lang=None
     monkeypatch.delenv("POE2BRAIN_LANG", raising=False)
     mcp_server.poe2_init(GameRealm.CN, lang="zh-CN")
     localized = common._safe_tool_call(
@@ -208,7 +198,6 @@ def test_runtime_notices_mcp_and_cli_json(
 
     runner = CliRunner()
 
-    # 1. Unset game_realm injects game_realm_unset on normal MCP & CLI JSON, skips status/init
     mech_mcp = mcp_server.poe2_explain_mechanic("block")
     assert "_runtime_notices" in mech_mcp
     assert any(n["code"] == "game_realm_unset" for n in mech_mcp["_runtime_notices"])
@@ -223,7 +212,6 @@ def test_runtime_notices_mcp_and_cli_json(
     assert ver_cli.exit_code == 0
     assert "_runtime_notices" not in json.loads(ver_cli.stdout)
 
-    # 2. Setting game_realm with clean cache makes _runtime_notices completely silent
     init_res = mcp_server.poe2_init(GameRealm.INTERNATIONAL)
     assert "_runtime_notices" not in init_res
     clean_mcp = mcp_server.poe2_explain_mechanic("block")
@@ -232,7 +220,6 @@ def test_runtime_notices_mcp_and_cli_json(
     assert clean_cli.exit_code == 0
     assert "_runtime_notices" not in json.loads(clean_cli.stdout)
 
-    # 3. Cached patch_outdated injects patch_outdated with upgrade_command + mcp_reload_hint
     set_game_realm(GameRealm.INTERNATIONAL)
     (cache_dir / "update_check.json").write_text(
         json.dumps(

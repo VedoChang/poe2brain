@@ -73,11 +73,6 @@ def _load_fixture_code(fixture_id: str) -> str:
     return next(row["pob_code"] for row in rows if row["fixture_id"] == fixture_id)
 
 
-# ==============================================================================
-# 1. Unit tests: engine-backed spiritBreakdown, % + support flat, duplicates, WS2
-# ==============================================================================
-
-
 def test_spirit_optimizer_prefers_engine_breakdown_percent_and_duplicate_item_grants() -> None:
     """Engine spiritBreakdown overrides heuristics, separates % from support flat Spirit,
     tags itemGranted/noReservation (0 base Spirit), and drops manual duplicate of Sands of Silk.
@@ -204,7 +199,6 @@ def test_spirit_optimizer_prefers_engine_breakdown_percent_and_duplicate_item_gr
     }
 
     svc = _fake_service(_FakeAuditBridge(summary=summary))
-    # Cap budget below 200 (via Spirit=140) to test duplicate demotion cleanly
     summary["stats"]["Spirit"] = 140
     summary["stats"]["SpiritReserved"] = 200
     summary["stats"]["SpiritUnreserved"] = -60
@@ -212,14 +206,12 @@ def test_spirit_optimizer_prefers_engine_breakdown_percent_and_duplicate_item_gr
     rep = optimize_spirit_reservations(svc, slot="main", objective="balanced")
     by_grp = {r.group_index: r for r in rep.current_reservations}
 
-    # Companion separates 30% reservation from +10 flat support Spirit
     comp = by_grp[1]
     assert comp.percent_reserved == 30.0
     assert comp.flat_reserved == 0
     assert comp.support_flat_reserved == 10
     assert comp.cost == 70
 
-    # Sands of Silk Blink is tagged itemGranted/noReservation with 0 base + 10 support = 10
     granted_blink = by_grp[3]
     assert granted_blink.item_granted is True
     assert granted_blink.no_reservation is True
@@ -228,13 +220,11 @@ def test_spirit_optimizer_prefers_engine_breakdown_percent_and_duplicate_item_gr
     assert granted_blink.cost == 10
     assert granted_blink.slot_name == "Body Armour"
 
-    # Engine-backed cost (50) beats any 30 heuristic fallback for unknown skills
     mystery = by_grp[4]
     assert mystery.flat_reserved == 42
     assert mystery.support_flat_reserved == 8
     assert mystery.cost == 50
 
-    # Duplicate manual Blink detected, demoted, and dropped before real skills
     manual_blink = by_grp[2]
     assert manual_blink.duplicate_of_item_grant is True
     assert "Blink" in rep.duplicate_granted_skills
@@ -360,7 +350,6 @@ def test_dual_ws_overlap_vs_tree_only_ws2_spirit_overload_unit() -> None:
         }
         return summary, audit_payload
 
-    # Populated dual-WS: no false spirit_over_reserved; overlap explained cleanly
     sum_pop, aud_pop = _make_payload(ws2_pop=True, ws2_tree=False)
     svc_pop = _fake_service(_FakeAuditBridge(summary=sum_pop, audit_payload=aud_pop))
     audit_pop = audit_build(svc_pop)
@@ -374,7 +363,6 @@ def test_dual_ws_overlap_vs_tree_only_ws2_spirit_overload_unit() -> None:
     assert sp_pop.spirit_overloaded is False
     assert sp_pop.weapon_set_pools[0].overlap_explained is True
 
-    # Tree-only WS2 (no swap gear/skills): true Spirit overload MUST remain flagged
     sum_tree, aud_tree = _make_payload(ws2_pop=False, ws2_tree=True)
     svc_tree = _fake_service(_FakeAuditBridge(summary=sum_tree, audit_payload=aud_tree))
     audit_tree = audit_build(svc_tree)
@@ -386,11 +374,6 @@ def test_dual_ws_overlap_vs_tree_only_ws2_spirit_overload_unit() -> None:
     assert sp_tree.ws2_populated is False
     assert sp_tree.ws2_tree_configured is True
     assert sp_tree.spirit_overloaded is True
-
-
-# ==============================================================================
-# 2. Unit tests: Bonded silencing, Charm 1..3 filtering, Reverie + Herbalism
-# ==============================================================================
 
 
 def test_bonded_noise_silenced_without_shaman_or_fox_idol_unit() -> None:
@@ -423,7 +406,6 @@ def test_bonded_noise_silenced_without_shaman_or_fox_idol_unit() -> None:
     )
     assert [u["line"] for u in filtered_no_fox] == ["Some genuine unmodeled weapon mechanic"]
 
-    # Adding Fox Idol restores full Bonded auditing
     items_with_fox = [
         {"slot": "Body Armour", "name": "Hexer's Robe", "runes": ["Rabbit Idol", "Fox Idol"]}
     ]
@@ -433,7 +415,6 @@ def test_bonded_noise_silenced_without_shaman_or_fox_idol_unit() -> None:
     )
     assert len(filtered_with_fox) == 3
 
-    # Shaman allocating Wisdom of the Maji preserves Bonded lines
     shaman_maji = BuildStats(
         class_name="Druid",
         ascendancy_name="Shaman",
@@ -449,7 +430,6 @@ def test_bonded_noise_silenced_without_shaman_or_fox_idol_unit() -> None:
         == 3
     )
 
-    # Shaman with explicit non-Maji ascendancy notables (and no Fox Idol) silences Bonded noise
     shaman_no_maji = BuildStats(
         class_name="Druid",
         ascendancy_name="Shaman",
@@ -475,7 +455,6 @@ def test_charm_mundane_red_text_filtering_preserves_uniques_and_charge_mechanics
         {"slot": "Charm 3", "name": "Beira's Anguish, Dousing Charm", "rarity": "UNIQUE"},
     ]
     raw_unparsed = [
-        # Mundane non-unique EN lines -> filtered
         {
             "source": "Charm 1",
             "item_name": "Sunburst Thawing Charm",
@@ -516,22 +495,18 @@ def test_charm_mundane_red_text_filtering_preserves_uniques_and_charge_mechanics
             "item_name": "Sunburst Thawing Charm",
             "line": "Recover 260 Life when Used",
         },
-        # Charge-generation on non-unique charm -> PRESERVED
         {
             "source": "Charm 1",
             "item_name": "Sunburst Thawing Charm",
             "line": "25% Chance to gain a Charge when you kill an enemy",
         },
-        # Mundane non-unique CJK lines -> filtered
         {"source": "Charm 2", "item_name": "解冻咒符", "line": "当你被冰冻时使用"},
         {"source": "Charm 2", "item_name": "解冻咒符", "line": "额外获得 350 点护卫"},
-        # CJK charge-generation -> PRESERVED
         {
             "source": "Charm 2",
             "item_name": "解冻咒符",
             "line": "击杀敌人时有 25% 几率获得 1 次充能",
         },
-        # Unique charm -> ALL lines PRESERVED
         {
             "source": "Charm 3",
             "item_name": "Beira's Anguish, Dousing Charm",
@@ -589,11 +564,6 @@ def test_reverie_constant_life_flask_detection_requires_non_unique_flask_unit() 
     assert flask_u is None
 
 
-# ==============================================================================
-# 3. Real headless LuaJIT PoB2 integration tests
-# ==============================================================================
-
-
 def test_real_pob2_spirit_breakdown_duplicates_and_ws2_flags(
     shared_pob_service: BuildService,
 ) -> None:
@@ -601,15 +571,12 @@ def test_real_pob2_spirit_breakdown_duplicates_and_ws2_flags(
     separates support flat Spirit, handles Sands of Silk + manual Blink duplicate, and never
     crashes on minimal builds.
     """
-    # 1) Minimal empty build: defensive nil safety
     shared_pob_service.create_character("Sorceress", "Stormweaver", level=1, slot="p1_minimal")
     min_summary = shared_pob_service.bridge.call("get_build_summary", {"slot": "p1_minimal"})
     assert min_summary["stats"]["spiritBreakdown"] == []
     assert min_summary["stats"]["ws2Populated"] is False
     assert min_summary["stats"]["ws2TreeConfigured"] is False
 
-    # 2) Real Sands of Silk Blink + manual Blink + Clarity I + Arctic Armour + Herbalism I
-    #    + Herald of Ice + incompatible Herbalism I
     xml_dup = """<PathOfBuilding2>
   <Build level="85" targetVersion="0_1" mainSocketGroup="1"/>
   <Tree activeSpec="1">
@@ -702,7 +669,6 @@ Grants Skill: Level 20 Blink
         r.skill_name == "Blink" and r.duplicate_of_item_grant for r in sp_rep.current_reservations
     )
 
-    # 3) Real WS2-exclusive active skill group WITHOUT swap weapons -> ws2Populated=True
     xml_ws2_skill = """<PathOfBuilding2>
   <Build level="80" targetVersion="0_1" mainSocketGroup="1"/>
   <Tree activeSpec="1">
@@ -723,7 +689,6 @@ Grants Skill: Level 20 Blink
     assert ws2_sum["stats"]["ws2Populated"] is True
     assert ws2_sum["stats"]["ws2TreeConfigured"] is False
 
-    # 4) Real tree-only WS2 build (`oracle-05`): ws2Populated=False, ws2TreeConfigured=True
     shared_pob_service.load_build(_load_fixture_code("oracle-05"), slot="p1_oracle05")
     o5_sum = shared_pob_service.bridge.call("get_build_summary", {"slot": "p1_oracle05"})
     assert o5_sum["stats"]["ws2Populated"] is False
@@ -732,7 +697,6 @@ Grants Skill: Level 20 Blink
     assert "spirit_over_reserved" in o5_audit.warning_codes
     assert "spirit_dual_weapon_set_overlap" not in o5_audit.warning_codes
 
-    # 5) Real populated dual-WS fixture (`witchhunter`): ws2Populated=True, no false overload
     shared_pob_service.load_build(
         _load_fixture_code("ninja-2026-10-13-mercenary-witchhunter-crossbow-shot-084d3b2ad49a"),
         slot="p1_wh",
@@ -756,8 +720,6 @@ def test_real_pob2_bonded_charm_and_reverie_herbalism_refinements(
         ["Arctic Armour 20/0", "Herbalism I 20/0"], slot=slot, set_main=False
     )
 
-    # Non-Shaman + Rabbit Idol (unparsed Bonded Gold line) + ordinary Guard/Freeze/Bleed charms
-    # + Unique Nascent Hope charm + active non-unique Life Flask WITHOUT Reverie
     shared_pob_service.equip_item(
         "Rarity: RARE\nBonded Chest\nHexer's Robe\nSockets: S\nRune: Rabbit Idol\n"
         "Implicits: 0\n+50 to maximum Energy Shield",
@@ -794,12 +756,10 @@ def test_real_pob2_bonded_charm_and_reverie_herbalism_refinements(
 
     audit_before = shared_pob_service.audit_build(slot=slot)
 
-    # 1) Non-Shaman Bonded noise silenced read-only (item XML untouched!)
     assert not any(m.line.startswith("Bonded:") for m in audit_before.unparsed_modifiers)
     xml_after = shared_pob_service.export_build(slot=slot, fmt="xml")
     assert "Rune: Rabbit Idol" in xml_after
 
-    # 2) Mundane Charm 1..2 lines filtered, while Charm 2 charge-gen & Unique Charm 3 preserved
     charm_lines = {
         (m.source, m.line)
         for m in audit_before.unparsed_modifiers
@@ -812,12 +772,10 @@ def test_real_pob2_bonded_charm_and_reverie_herbalism_refinements(
     assert ("Charm 2", "25% Chance to gain a Charge when you kill an enemy") in charm_lines
     assert ("Charm 3", "Energy Shield Recharge starts on use") in charm_lines
 
-    # 3) Without Reverie: active Life Flask stripped + Herbalism flask-uptime padding flagged
     assert any(sf.flag == "Flask 1" for sf in audit_before.stripped_flags)
     assert "herbalism_flask_uptime_padding" in audit_before.warning_codes
     assert "reverie_constant_life_flask_synergy" not in audit_before.warning_codes
 
-    # 4) Equipping Fox Idol restores Bonded auditing for non-Shaman
     shared_pob_service.equip_item(
         "Rarity: RARE\nFox Chest\nHexer's Robe\nSockets: S S\n"
         "Rune: Rabbit Idol\nRune: Fox Idol\nImplicits: 0\n+50 to maximum Energy Shield",
@@ -827,12 +785,10 @@ def test_real_pob2_bonded_charm_and_reverie_herbalism_refinements(
     audit_fox = shared_pob_service.audit_build(slot=slot)
     assert any(m.line.startswith("Bonded:") for m in audit_fox.unparsed_modifiers)
 
-    # 5) Real Shaman fixture (`shaman-01`) preserves full Shaman Bonded auditing
     shared_pob_service.load_build(_load_fixture_code("shaman-01"), slot="p1_shaman01")
     shaman_audit = shared_pob_service.audit_build(slot="p1_shaman01")
     assert any(m.line.startswith("Bonded:") for m in shaman_audit.unparsed_modifiers)
 
-    # 6) Equipping Reverie + non-unique Life Flask exempts Flask 1 & Herbalism and emits info note
     shared_pob_service.equip_item(
         "Rarity: UNIQUE\nReverie\nShaman Mantle\nVariant: Current\nSelected Variant: 3\n"
         "Implicits: 1\nGrants Skill: Level 20 Rite of Restoration\n"
@@ -858,7 +814,6 @@ def test_real_pob2_bonded_charm_and_reverie_herbalism_refinements(
     assert "Herbalism I" in rev_um.skill_or_item
     assert "does not natively model" in rev_um.reason
 
-    # 7) Replacing non-unique Life Flask with UNIQUE Life Flask removes Reverie exemption
     shared_pob_service.equip_item(
         "Rarity: UNIQUE\nOlroth's Resolve\nUltimate Life Flask\nVersion: Current\n"
         "Implicits: 0\n100% increased Charges per use\n"

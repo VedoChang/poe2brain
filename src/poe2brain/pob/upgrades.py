@@ -210,7 +210,6 @@ def _equipped_slot_spirit(
     build_slot: str,
     items: Sequence[Mapping[str, Any]],
 ) -> int:
-    """Return the Spirit supplied by the currently equipped item in `slot_name`."""
     equipped = next(
         (it for it in items if isinstance(it, Mapping) and str(it.get("slot") or "") == slot_name),
         None,
@@ -587,7 +586,6 @@ def compare_slots(
         ),
     }
 
-    # Equipment & Unique diffs
     items_a = {
         str(it["slot"]): it
         for it in insp_a["items"]
@@ -666,7 +664,6 @@ def compare_slots(
                 )
             )
 
-    # Skill & Support diffs
     def _index_skill_groups(
         skills_blk: Mapping[str, Any],
     ) -> dict[str, tuple[int | None, set[str]]]:
@@ -746,7 +743,6 @@ def compare_slots(
                 )
             )
 
-    # Tree / Keystone / Notable / Ascendancy / Gold Respec diff
     tree_a = insp_a["tree"]
     tree_b = insp_b["tree"]
     ks_a = {

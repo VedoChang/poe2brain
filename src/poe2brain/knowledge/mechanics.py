@@ -494,7 +494,6 @@ def explain_mechanic(
 
     fact_scores: dict[str, float] = {}
 
-    # Exact slug/category/tag substring checks across all 49 mechanics_facts
     all_facts = db.query_all("SELECT * FROM mechanics_facts")
     tokens = [
         t.lower()
@@ -594,7 +593,6 @@ def explain_mechanic(
             trap_warnings=[],
         )
 
-    # Related official GGG KeywordPopups
     kw_scores: dict[str, tuple[float, sqlite3.Row]] = {}
     exact_kw = db.query_all(
         "SELECT * FROM keywords WHERE lower(term) = ? OR lower(id) = ? LIMIT 4",

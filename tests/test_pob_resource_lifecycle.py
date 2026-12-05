@@ -116,7 +116,6 @@ def test_singleton_bridge_reuse_across_services(monkeypatch: pytest.MonkeyPatch)
             assert svc_mcp.bridge is b_default
             assert svc_ninja.bridge is b_default
 
-            # Closing non-owning BuildService wrappers must not kill the shared bridge
             b_default.ping()
             assert b_default._proc is not None
             shared_pid = b_default._proc.pid
@@ -162,7 +161,6 @@ def test_four_slot_single_build_rss_and_fast_audit() -> None:
         )
         assert rss_four_slots < 460.0
 
-        # Verify undo stack cap <= 5
         for lvl in range(80, 88):
             svc.reset_slot("candidate", class_name="Sorceress", level=lvl)
         slots_meta = {s["slot"]: s for s in svc.list_slots()["slots"]}
@@ -185,7 +183,6 @@ def test_idle_auto_hibernation_and_transparent_slot_rehydration(
         first_pid = bridge._proc.pid
         assert _is_pid_alive(first_pid)
 
-        # Wait for automatic idle hibernation to snapshot slots and reap LuaJIT
         deadline = time.monotonic() + 4.0
         while time.monotonic() < deadline and bridge.is_running:
             time.sleep(0.1)
@@ -194,7 +191,6 @@ def test_idle_auto_hibernation_and_transparent_slot_rehydration(
         assert bridge.is_hibernated is True
         assert not _is_pid_alive(first_pid)
 
-        # Next RPC transparently boots a new LuaJIT VM and restores all slots + undo stack
         cand_stats = svc.get_stats("candidate")
         assert bridge.is_running is True
         assert bridge.is_hibernated is False
@@ -266,7 +262,6 @@ def test_parent_sigkill_triggers_luajit_getppid_self_termination() -> None:
         luajit_pid = int(luajit_pid_line)
         assert _is_pid_alive(luajit_pid)
 
-        # Hard-kill parent Python process (simulating killed agent/pytest worker)
         if os.name == "nt":
             py_proc.kill()
         else:
@@ -302,13 +297,11 @@ def test_zero_luajit_xml_fast_path_for_filter_generation(
     mcp_mod.close_services()
     close_default_pob2_bridge()
 
-    # Forbid Pob2Bridge.ensure_started completely to prove 0 LuaJIT processes are spawned!
     def _forbid_luajit_boot(self: Pob2Bridge) -> None:
         raise AssertionError("LuaJIT Pob2Bridge.ensure_started must NOT be called on XML fast path")
 
     monkeypatch.setattr(Pob2Bridge, "ensure_started", _forbid_luajit_boot)
 
-    # 1. Direct extract_build_filter_context with pob_code & None service
     ctx_cold = extract_build_filter_context(None, pob_code=sample_code)
     t0 = time.perf_counter()
     ctx_direct = extract_build_filter_context(None, pob_code=sample_code)
@@ -319,7 +312,6 @@ def test_zero_luajit_xml_fast_path_for_filter_generation(
     assert ctx_direct.class_name is not None
     assert len(ctx_direct.weapon_filter_classes) >= 1
 
-    # 2. CLI `poe2 filter generate --pob <code> --slot main --offline --json`
     runner = CliRunner()
     out_filter_1 = tmp_path / "fast_pob.filter"
     res_pob = runner.invoke(
@@ -342,7 +334,6 @@ def test_zero_luajit_xml_fast_path_for_filter_generation(
     assert payload_pob["validation"]["valid"] is True
     assert (cache_dir / "pob_slots" / "main.xml").is_file()
 
-    # 3. CLI `poe2 filter generate --slot main --offline --json` (persisted slot XML fast path)
     out_filter_2 = tmp_path / "fast_slot.filter"
     res_slot = runner.invoke(
         app,

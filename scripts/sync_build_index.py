@@ -620,7 +620,6 @@ def sync_build_index(
 
     client = Poe2HttpClient()
     try:
-        # 1. Load previous incremental state
         slices: dict[tuple[str, str], list[dict[str, Any]]] = {}
         if previous_dir is not None:
             slices.update(_load_previous_from_dir(previous_dir))
@@ -660,7 +659,6 @@ def sync_build_index(
                     clean.setdefault("pob_hash", compute_pob_hash(clean.get("pob_code")))
                     bucket[ident] = clean
 
-        # 2. Official GGG OAuth 2.1 Ladder ingestion across all 4 modes (when credentials exist)
         ggg_id = os.environ.get("GGG_OAUTH_CLIENT_ID", "").strip()
         ggg_secret = os.environ.get("GGG_OAUTH_CLIENT_SECRET", "").strip()
         ladder_asset_name: str | None = None
@@ -724,7 +722,6 @@ def sync_build_index(
                 "skipping GGG OAuth ladder sync."
             )
 
-        # 3. Opt-in community & creator submissions feeds (skipping closed poe.ninja batch URLs)
         submissions = _load_community_submissions(client, community_feeds)
         if submissions:
             with NinjaBuildsService(
@@ -808,7 +805,6 @@ def sync_build_index(
                     f"(skipped {skipped_closed} closed-API URLs)."
                 )
 
-        # 4. Headless PoB2 dewatering audit (only changed/unaudited/patch-bumped builds)
         all_records_flat = [rec for bucket in by_slice.values() for rec in bucket.values()]
         if not skip_pob_audit:
             audited = _enrich_records_with_pob2(
@@ -818,7 +814,6 @@ def sync_build_index(
             )
             print(f"[sync_build_index] PoB2 dewatered {audited} new/changed builds.")
 
-        # 5. Write deterministic slice archives, manifest.json, and multi-mode web_builds.json
         manifest_slices: list[dict[str, Any]] = []
         modes_summary: dict[str, int] = {}
         all_sources: set[str] = set()

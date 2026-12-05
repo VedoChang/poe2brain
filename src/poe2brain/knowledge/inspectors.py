@@ -419,7 +419,6 @@ def inspect_gem(db: GamedataDB, name_or_id: str) -> GemInspection:
 
     q_norm = q.replace("\u2019", "'")
 
-    # 1. Exact ID match
     by_id = db.query_all(
         "SELECT * FROM gems WHERE lower(id) = lower(?) AND is_live_poe2 = 1",
         (q_norm,),
@@ -432,7 +431,6 @@ def inspect_gem(db: GamedataDB, name_or_id: str) -> GemInspection:
         res_from = orig_raw if orig_raw.lower() != str(by_id[0]["name"]).lower() else None
         return merge_gem_rows(db, siblings or by_id, resolved_from=res_from)
 
-    # 2. Exact name match (strip trailing " Support" if caller included PoE1 suffix)
     stripped_sup = re.sub(r"\s+support$", "", q_norm, flags=re.IGNORECASE).strip()
     for candidate in (q_norm, stripped_sup):
         by_name = db.query_all(
@@ -443,7 +441,6 @@ def inspect_gem(db: GamedataDB, name_or_id: str) -> GemInspection:
             resolved = orig_raw if orig_raw.lower() != str(by_name[0]["name"]).lower() else None
             return merge_gem_rows(db, by_name, resolved_from=resolved)
 
-    # 3. Tiered support base name without Roman numeral (e.g. "Pierce" -> "Pierce I")
     for roman in ("I", "II", "III"):
         tiered_name = f"{stripped_sup} {roman}"
         by_tier = db.query_all(
@@ -453,7 +450,7 @@ def inspect_gem(db: GamedataDB, name_or_id: str) -> GemInspection:
         if by_tier:
             return merge_gem_rows(db, by_tier, resolved_from=q)
 
-    # 4. Internal metadata ID match for renamed 0.1 gems (e.g. "Persistence")
+    # Internal metadata ID match for renamed 0.1 gems (e.g. "Persistence")
     condensed = re.sub(r"[^A-Za-z0-9]", "", stripped_sup).lower()
     if condensed:
         id_matches = db.query_all(
@@ -479,7 +476,6 @@ def inspect_gem(db: GamedataDB, name_or_id: str) -> GemInspection:
             )
             return merge_gem_rows(db, siblings or id_matches, resolved_from=q)
 
-    # 5. Prefix / substring fallback
     fuzzy = db.query_all(
         """
         SELECT * FROM gems
@@ -625,7 +621,6 @@ def inspect_base_item(db: GamedataDB, name_or_slug: str, ilvl: int = 82) -> Base
     if not q:
         raise LookupError("Base item name or poe2db_slug cannot be empty.")
 
-    # 1. Check stale Patch 0.1 "Expert " / "Advanced " prefix trap FIRST!
     stale_match = STALE_BASE_PREFIX_RE.match(q)
     if stale_match:
         stale_prefix = stale_match.group(1)
@@ -679,7 +674,6 @@ def inspect_base_item(db: GamedataDB, name_or_slug: str, ilvl: int = 82) -> Base
             top_suffixes=top_affixes_for_slug(db, slug, ilvl, "suffix"),
         )
 
-    # 2. Exact base item name or metadata ID
     exact_row = db.query_one(
         """
         SELECT * FROM base_items
@@ -711,7 +705,6 @@ def inspect_base_item(db: GamedataDB, name_or_slug: str, ilvl: int = 82) -> Base
         res.is_live_poe2 = is_live_override
         return res
 
-    # 3. Exact poe2db_slug or item_class lookup (e.g. "Wands", "Body_Armours_int", "Wand")
     slug_rows = db.query_all(
         """
         SELECT * FROM base_items
@@ -734,7 +727,6 @@ def inspect_base_item(db: GamedataDB, name_or_slug: str, ilvl: int = 82) -> Base
             matching_bases=matching[:8],
         )
 
-    # 4. Explicit PoE1 non-existent base item trap check!
     q_low = q.lower()
     if q_low in POE1_BASE_TRAP_MAP:
         ic, slug, poe1_note = POE1_BASE_TRAP_MAP[q_low]
@@ -759,7 +751,6 @@ def inspect_base_item(db: GamedataDB, name_or_slug: str, ilvl: int = 82) -> Base
             top_suffixes=top_affixes_for_slug(db, slug, ilvl, "suffix"),
         )
 
-    # 5. Substring match on live PoE2 bases before falling back to noun-inferred suggestion
     sub_row = db.query_one(
         """
         SELECT * FROM base_items
@@ -775,7 +766,6 @@ def inspect_base_item(db: GamedataDB, name_or_slug: str, ilvl: int = 82) -> Base
     if sub_row is not None:
         return row_to_base_inspection(db, sub_row, ilvl=ilvl)
 
-    # 6. Unknown / PoE1 / non-existent base with inferred item class
     ic, slug = infer_slug_from_name(q)
     suggestions = top_live_bases_for_slug(db, slug, limit=6) if slug else []
     sug_clause = (
@@ -919,7 +909,6 @@ def inspect_augment(db: GamedataDB, query: str, limit: int = 8) -> list[AugmentS
     q_norm = q.replace("\u2019", "'")
     q_low = q_norm.lower()
 
-    # Direct exact/substring name or Ancient Augment / Shaman Bonded / type query
     if q_low in (
         "ancient",
         "ancient augment",

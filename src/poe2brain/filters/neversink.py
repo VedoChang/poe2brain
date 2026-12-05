@@ -425,7 +425,6 @@ def _heal_parsed_filter_detailed(
         for st in non_continue_stmts:
             kw = st.keyword
 
-            # 1. Legacy PoE1 `MapTier` -> `WaystoneTier`
             if kw == "MapTier":
                 old_raw = st.values[0] if st.values else "1"
                 st.keyword = "WaystoneTier"
@@ -438,13 +437,11 @@ def _heal_parsed_filter_detailed(
                     f"`WaystoneTier {st.operator or ''}{st.values[0] if st.values else '1'}`."
                 )
 
-            # 2. Other unsupported PoE1 conditions (`SocketGroup`, `LinkedSockets`, `ShaperItem`)
             if kw in POE1_BLOCKED_CONDITIONS:
                 removed_poe1_condition = True
                 fixes.append(f"L{st.line}: Removed unsupported PoE1 condition `{kw}`.")
                 continue
 
-            # 3. `Class` migration & singular `.datc64` -> plural `.filter` healing
             if kw == "Class":
                 if st.operator not in (None, "==", "="):
                     st.operator = "=="
@@ -478,7 +475,6 @@ def _heal_parsed_filter_detailed(
                 new_stmts.append(st)
                 continue
 
-            # 4. `BaseType` 0.1 prefix stripping (`Expert ` / `Advanced `) + dead PoE1/0.4 pruning
             if kw == "BaseType":
                 if st.operator not in (None, "==", "="):
                     st.operator = "=="
@@ -513,7 +509,6 @@ def _heal_parsed_filter_detailed(
                 new_stmts.append(st)
                 continue
 
-            # 5. `HasExplicitMod >= 2` whitespace glue
             if kw == "HasExplicitMod":
                 if not st.values:
                     fixes.append(f"L{st.line}: Removed empty `HasExplicitMod` condition.")
@@ -532,7 +527,6 @@ def _heal_parsed_filter_detailed(
                 new_stmts.append(st)
                 continue
 
-            # 6. Numeric & boolean condition clamping + contradiction detection
             if kw in POE2_VALID_CONDITIONS:
                 spec = POE2_VALID_CONDITIONS[kw]
                 if spec.kind == "number":
@@ -589,7 +583,6 @@ def _heal_parsed_filter_detailed(
                 new_stmts.append(st)
                 continue
 
-            # 7. Action clamping & path normalization
             if kw in POE2_VALID_ACTIONS:
                 if kw == "SetFontSize":
                     if st.values and st.values[0].lstrip("-").isdigit():
@@ -713,7 +706,6 @@ def _heal_parsed_filter_detailed(
                 new_stmts.append(st)
                 continue
 
-            # 8. Unknown keyword -> drop with fix note
             fixes.append(f"L{st.line}: Removed unknown filter keyword `{kw}`.")
 
         if drop_entire_block:

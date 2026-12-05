@@ -867,7 +867,6 @@ class ActionTransitionKernel:
 
         floor = spec.min_mod_level
 
-        # 1. Pure additive orbs (Transmute, Augment, Regal, Exalt)
         if spec.kind in (
             OperatorKind.TRANSMUTE,
             OperatorKind.AUGMENT,
@@ -925,7 +924,6 @@ class ActionTransitionKernel:
                 notes=", ".join(note_parts),
             )
 
-        # 2. Orb of Alchemy (Normal OR Magic -> wiped 4-mod Rare, Patch 0.5)
         if spec.kind == OperatorKind.ALCHEMY:
             non_frac_protected = [
                 m for m in state.mods if not m.fractured and m.mod_id in protected
@@ -962,7 +960,6 @@ class ActionTransitionKernel:
                 notes=note,
             )
 
-        # 3. Orb of Annulment (+ Sinistral / Dextral / Omen of Light / Greater Annulment)
         if spec.kind == OperatorKind.ANNUL:
             rem = self._engine._removable_indices(
                 state, side_constraint=flags.side_con, only_desecrated=flags.has_light
@@ -999,7 +996,6 @@ class ActionTransitionKernel:
                 + (" (Desecrated only)" if flags.has_light else ""),
             )
 
-        # 4. Chaos / Greater Chaos / Perfect Chaos (+ Whittling / Erasure)
         if spec.kind == OperatorKind.CHAOS:
             rem = self._engine._removable_indices(
                 state, side_constraint=flags.side_con, whittling=flags.has_whittling
@@ -1061,7 +1057,6 @@ class ActionTransitionKernel:
                 notes=", ".join(note_parts),
             )
 
-        # 5. Regular Essences (Lesser / Normal / Greater: Magic -> Rare)
         if spec.kind == OperatorKind.REGULAR_ESSENCE:
             forced = self._catalog.lookup_forced_mod_entry(state.base, lever)
             if forced is None:
@@ -1091,7 +1086,6 @@ class ActionTransitionKernel:
                 notes=f"Deterministic Magic->Rare: {forced.stat_text}",
             )
 
-        # 6. Perfect / Corrupted Essences & Verisium Alloys (Rare remove-1 + forced-add-1)
         if spec.kind == OperatorKind.PERFECT_ESSENCE_OR_ALLOY:
             forced = self._catalog.lookup_forced_mod_entry(state.base, lever)
             if forced is None:
@@ -1131,7 +1125,6 @@ class ActionTransitionKernel:
                 notes=f"Removes 1 ({side_label}) + forces {forced.stat_text}",
             )
 
-        # 7. Fracturing Orb (Rare >= 4 mods, unfractured)
         if spec.kind == OperatorKind.FRACTURE:
             if len(state.mods) < 4 or state.has_fractured:
                 return PoolEvalResult(
@@ -1167,7 +1160,6 @@ class ActionTransitionKernel:
                 warnings=warns,
             )
 
-        # 8. Abyssal Desecration Bones (Jawbone / Rib / Collarbone)
         if spec.kind == OperatorKind.DESECRATION_BONE:
             if state.has_desecrated:
                 return PoolEvalResult(

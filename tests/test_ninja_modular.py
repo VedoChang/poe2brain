@@ -182,7 +182,6 @@ def test_scoring_presets_sleeper_and_ssf_helpers() -> None:
     )
     assert score > 5.0
 
-    # SSF chase co-dependency warning triggers when >=80% equip a T0 chase unique
     t0_norms = {
         ninja_scoring._norm_token(u): u
         for u in ninja_scoring._T0_TRADE_CHASE_UNIQUES
@@ -197,7 +196,6 @@ def test_scoring_presets_sleeper_and_ssf_helpers() -> None:
     assert "Temporalis" in warnings[0]
     assert "Choir of the Storm" in warnings[0]
 
-    # SSF viable ranking prioritizes fewer T0 chase uniques and fewer total uniques
     budget_rec = {
         "main_skill": "Spark",
         "unique_items": [],

@@ -71,7 +71,6 @@ def test_setup_mcp_clients_and_uninstall_roundtrip(tmp_path: Path) -> None:
     (fake_home / ".cursor").mkdir()
     (fake_home / ".codex").mkdir()
 
-    # Preserve an existing unrelated server in cursor config
     cursor_cfg = fake_home / ".cursor" / "mcp.json"
     cursor_cfg.write_text(
         json.dumps({"mcpServers": {"other": {"command": "node", "args": ["x.js"]}}}),
@@ -114,7 +113,6 @@ def test_setup_mcp_clients_and_uninstall_roundtrip(tmp_path: Path) -> None:
     assert Path(ag_res["clients"]["antigravity"]["path"]).is_file()
     assert Path(ag_res["clients"]["windsurf"]["path"]).is_file()
 
-    # Idempotent update to full profile + clean uninstall
     setup_mcp_clients(
         ["codex"],
         profile="full",
@@ -202,7 +200,6 @@ def test_update_check_feature_snooze_and_patch_outdated_alert(
     assert len(seen_urls) == 2
     assert after_snooze.should_notify is True
 
-    # PoE2 1.0 patch transition is NEVER snoozed even after notification
     remote_payload.update(
         {
             "latest_version": "1.0.0",
@@ -378,7 +375,6 @@ def test_run_update_reports_dirty_files_and_real_git_stderr(
             self.stdout = stdout
             self.stderr = stderr
 
-    # Case 1: Dirty tracked file blocks pull
     def _dirty_run(cmd: list[str], **_kwargs: object) -> _FakeProc:
         if "status" in cmd:
             return _FakeProc(0, stdout=" M uv.lock\n M src/poe2brain/config.py\n")
@@ -393,7 +389,6 @@ def test_run_update_reports_dirty_files_and_real_git_stderr(
     assert "uv.lock" in res_dirty["error"]
     assert "git stash && uv run poe2 update --cn" in res_dirty["error"]
 
-    # Case 2: Clean tree fails due to network/TLS error (should NOT falsely blame local edits)
     def _net_err_run(cmd: list[str], **_kwargs: object) -> _FakeProc:
         if "status" in cmd:
             return _FakeProc(0, stdout="")

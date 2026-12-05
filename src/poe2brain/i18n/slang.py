@@ -7,7 +7,6 @@ from __future__ import annotations
 # Longest-match-first bilingual terms covering PoE2 0.5.5 classes, ascendancies,
 # mechanics, popular skills, chase uniques, currencies, crafting levers, and slang.
 ZH_TO_EN_ALIASES: dict[str, str] = {
-    # --- 8 Playable Classes & 23 Ascendancies (zh-CN + zh-TW + community slang) ---
     "风暴编织者": "Stormweaver",
     "風暴編織者": "Stormweaver",
     "塑时术师": "Chronomancer",
@@ -80,7 +79,6 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "神諭": "Oracle",
     "萨满": "Shaman",
     "薩滿": "Shaman",
-    # Base classes
     "女巫": "Witch",
     "魔巫": "Sorceress",
     "魔法师": "Sorceress",
@@ -109,7 +107,6 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "決鬥者": "Duelist",
     "贵族": "Scion",
     "貴族": "Scion",
-    # --- Core PoE2 Mechanics, Defences, Keystones & Ailments ---
     "混沌免疫": "Chaos Inoculation",
     "异能魔力": "Eldritch Battery",
     "異能魔力": "Eldritch Battery",
@@ -161,7 +158,6 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "暴擊": "Critical",
     "穿透": "Penetration",
     "抗性": "Resistance",
-    # --- Popular Skills, Supports & Chase Uniques ---
     "拉基亚塔的流光": "Rakiata's Flow",
     "拉基亞塔的流光": "Rakiata's Flow",
     "可控蜕变": "Controlled Metamorphosis",
@@ -247,7 +243,6 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "冰霜炸彈": "Frost Bomb",
     "幽灵舞步": "Ghost Dance",
     "鬼舞": "Ghost Dance",
-    # --- Currencies, Crafting Levers & Atlas ---
     "神圣石": "Divine Orb",
     "神聖石": "Divine Orb",
     "崇高石": "Exalted Orb",
@@ -315,7 +310,6 @@ ZH_TO_EN_ALIASES: dict[str, str] = {
     "施法速度": "Cast Speed",
     "法术伤害": "Spell Damage",
     "法術傷害": "Spell Damage",
-    # --- High-Frequency Community Uniques, Jewels & Skill Nicknames ---
     "不朽恨意": "Undying Hate",
     "不朽之恨": "Undying Hate",
     "从无到有": "From Nothing",

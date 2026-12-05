@@ -219,14 +219,12 @@ def _max_notables_in_budget(notables: list[AscendancyNotable], budget: int = 8) 
         # Upper-bound prune
         if len(chosen) + (len(names) - idx) <= best:
             return
-        # Option 1: take names[idx] (plus any missing prereqs)
         nm = names[idx]
         req = {nm} | set(by_name[nm].prereq_notables)
         new_nodes = [x for x in req if x not in chosen and x in inc_cost]
         add_cost = sum(inc_cost[x] for x in new_nodes)
         if spent + add_cost <= budget:
             dfs(idx + 1, chosen | set(new_nodes), spent + add_cost)
-        # Option 2: skip
         dfs(idx + 1, chosen, spent)
 
     # Order by min_points ascending so prerequisites appear early
@@ -255,7 +253,6 @@ def analyze_ascendancy_synergies(detail: AscendancyDetail) -> AscendancySynergyP
                 if advisory not in agg_advisories:
                     agg_advisories.append(advisory)
 
-        # Link hydrated granted skills directly
         matched_gs = [
             granted_by_name[sk.lower()]
             for sk in [*n.granted_skills, n.name]
@@ -361,7 +358,6 @@ def compute_patch_novelty_matrix(
             elif added == 0 and removed == 0 and modified == 0:
                 status = "UNCHANGED"
             else:
-                # Detect numerical nerf signals vs buffs/tweaks purely from prev->curr numbers
                 nerf_hits = 0
                 buff_hits = 0
                 for mn in substantive_mods:

@@ -159,7 +159,6 @@ class CraftProfitScanReport(Poe2Model):
 def default_curated_recipes() -> list[CraftRecipeSpec]:
     """Curated Patch 0.5.5 recipes across Low (<5 Div), Mid (5-40 Div), and High (40+ Div)."""
     return [
-        # 1. LOW BUDGET (<5 Div): ilvl 82 Sekhema Sandals 35% MS + Greater Essence ES
         CraftRecipeSpec(
             recipe_id="sekhema_boots_35ms_es",
             name="Sekhema Sandals (ilvl 82): 35% Movement Speed + High Energy Shield",
@@ -214,7 +213,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "exemption), yielding a 1/6 (16.7%) 35% MS hit rate per prefix roll."
             ),
         ),
-        # 2. LOW/MID BUDGET: 2-Socket ES Boots Deterministic 30% MS + 60% Augment Effect
         CraftRecipeSpec(
             recipe_id="boots_30ms_60augment_2s",
             name="2-Socket Sekhema Sandals: 30% MS + 60% Socketed Augment Effect",
@@ -284,7 +282,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "+(31-35)% Lightning Res on 2-Rune-Socket ES Boots via Sinistral Crystallisation."
             ),
         ),
-        # 3. LOW BUDGET (<5 Div): Deterministic +6 All Spell Skills + Cast Speed + Mana Staff
         CraftRecipeSpec(
             recipe_id="staff_plus6_spell_archmage",
             name="Paralysing Staff (ilvl 81): +6 All Spell Skills + (38-43)% Cast Speed + Mana",
@@ -359,7 +356,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "with 100% determinism and 0% risk to Cast Speed!"
             ),
         ),
-        # 4. MID BUDGET (5-40 Div): Galvanic Wand +6 Lightning Spell + Cast Speed + Mana + Ele Dmg
         CraftRecipeSpec(
             recipe_id="wand_plus6_lightning_archmage",
             name=(
@@ -441,7 +437,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "100%-deterministic Alloy & Boss-Bone steps without needing a Fracturing Orb."
             ),
         ),
-        # 5. MID BUDGET (5-40 Div): ilvl 75 Solar Amulet +3 Spell Skills + Global Defences
         CraftRecipeSpec(
             recipe_id="amulet_plus3_spell_defences",
             name=(
@@ -518,7 +513,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "blocking 8,850 weight of ilvl 80-82 mana/resist/attribute tiers!"
             ),
         ),
-        # 6. MID BUDGET (5-40 Div): ilvl 75 Stellar Amulet +3 Projectile Skills + Global Defences
         CraftRecipeSpec(
             recipe_id="amulet_plus3_proj_defences",
             name=(
@@ -582,7 +576,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "implicit) and +3 Projectile levels."
             ),
         ),
-        # 7. MID BUDGET (5-40 Div): Feathered Raiment (ilvl 80) High-ES + Spirit + MoM Desecration
         CraftRecipeSpec(
             recipe_id="robe_high_es_spirit",
             name="Feathered Raiment (ilvl 80): +(45-61) Spirit + High Energy Shield + Kurgal MoM",
@@ -640,7 +633,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "Desecrated suffix, +(47-61) Spirit, and dual/triple Energy Shield prefixes."
             ),
         ),
-        # 8. HIGH BUDGET (40-200+ Div): Fractured Gemini Bow (+Additional Arrow) + +2 Attack
         CraftRecipeSpec(
             recipe_id="fractured_gemini_bow_extra_arrow",
             name=(
@@ -726,7 +718,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "all land deterministically."
             ),
         ),
-        # 9. LOW BUDGET (<5 Div): Prismatic Ring +20% Quality Cap + Chaos Res + Attack Speed
         CraftRecipeSpec(
             recipe_id="ring_breach_quality_mana_chaos",
             name="Prismatic Ring (ilvl 80): +20% Max Quality + Chaos Res + Attack Speed + Spell ES",
@@ -797,7 +788,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "plus Kurgal 2-pool Prefix Desecration with 0% collateral risk."
             ),
         ),
-        # 10. LOW BUDGET: Tasalian Focus +2 All Spell Skills + Transcendent Alloy Cast Speed
         CraftRecipeSpec(
             recipe_id="focus_plus2_spell_transcendent_es",
             name=(
@@ -858,7 +848,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "Transmutation (floor 55/70) has 0.0% hit probability! Basic orbs hit cleanly."
             ),
         ),
-        # 11. HIGH BUDGET: Fractured Galvanic Wand 6-Mod Mirror-Tier
         CraftRecipeSpec(
             recipe_id="fractured_wand_plus6_mirror_tier",
             name=(
@@ -947,7 +936,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "Sovereign 30% Augment Effect) plus +1 All Spell & Amanamu Ele Dmg."
             ),
         ),
-        # 12. LOW BUDGET: Verisium Anvil Runic Fork -> Runemastered (+2 Spell Projectiles Implicit)
         CraftRecipeSpec(
             recipe_id="verisium_runic_fork_proj_transform",
             name="Verisium Anvil: Runic Fork -> Runemastered Runic Fork (+2 Spell Projectiles)",
@@ -983,7 +971,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "1/3 hits (30-50)% chance for Spell Skills to fire 2 additional Projectiles."
             ),
         ),
-        # 13. LOW/MID BUDGET: 0.5.5 Expedition Tablet Rolling (Verisium / Logbooks / Rarity)
         CraftRecipeSpec(
             recipe_id="expedition_tablet_verisium_roll",
             name="Expedition Tablet Rolling (Logbooks / Verisium / Rare Monsters)",
@@ -1026,7 +1013,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "directly into the Map Device (or sell bulk)."
             ),
         ),
-        # 14. MID BUDGET: 5-Mod Energy Shield / Caster Sapphire Jewel Craft
         CraftRecipeSpec(
             recipe_id="sapphire_es_caster_jewel",
             name="ES + Spell / Crit Sapphire Jewel (Mid-Budget Jewel Flip)",
@@ -1081,7 +1067,6 @@ def default_curated_recipes() -> list[CraftRecipeSpec]:
                 "or Crit sells rapidly to CI Stormweaver, Chronomancer, and Blood Mage builds."
             ),
         ),
-        # 15. HIGH BUDGET TRAP CHECK: Chancing Heavy Belt -> Headhunter (Proves Negative EV)
         CraftRecipeSpec(
             recipe_id="headhunter_chance_negative_ev_check",
             name="Chance Check: Heavy Belt + Orb of Chance -> Headhunter (Negative-EV Benchmark)",

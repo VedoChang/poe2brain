@@ -65,7 +65,6 @@ ALL_POE2_CLASSES_AND_ASCENDANCIES: tuple[tuple[str, str, set[str], set[str]], ..
 
 
 def test_journey8_all_8_classes_23_ascendancies_weapon_and_offhand_filter_mapping() -> None:
-    """Verify all 8 PoE2 classes & 23 Ascendancies map cleanly to valid 0.5.5 .filter Classes."""
     idx = get_filter_gamedata_index()
     assert len({cls for cls, _, _, _ in ALL_POE2_CLASSES_AND_ASCENDANCIES}) == 8
     assert len(ALL_POE2_CLASSES_AND_ASCENDANCIES) == 23
@@ -114,7 +113,6 @@ def test_journey8_all_8_classes_23_ascendancies_weapon_and_offhand_filter_mappin
                 assert wb in idx.live_poe2_basetypes
                 assert not wb.startswith(("Runeforged ", "Runemastered "))
 
-            # Verify every requested weapon and offhand filter class has live base representation
             covered_fcs = {
                 fc for wb in top_weapons for fc in idx.basetype_to_classes.get(wb, frozenset())
             }
@@ -130,10 +128,8 @@ def test_journey8_all_8_classes_23_ascendancies_weapon_and_offhand_filter_mappin
 def test_journey8_deuteranopia_cvd_and_2am_tinnitus_safe_spirit_walker_e2e(
     tmp_path: Path,
 ) -> None:
-    """Journey 8: HC SSF Spirit Walker + Deuteranopia/Protanopia CVD theme + 2 AM warm soundpack."""
     idx = get_filter_gamedata_index()
 
-    # 1. Import or construct HC SSF Spirit Walker (Spears + Bucklers + Companion/Dex gear)
     if get_pob2_paths().is_ready:
         from poe2brain.pob.service import BuildService
 
@@ -185,7 +181,6 @@ def test_journey8_deuteranopia_cvd_and_2am_tinnitus_safe_spirit_walker_e2e(
     assert "Spears" in sw_ctx.weapon_filter_classes
     assert "Bucklers" in sw_ctx.offhand_filter_classes
 
-    # 2. Verify CVD colorblind separation & distinct minimap geometry (preset + composed dark look)
     preset_cb = get_visual_theme("colorblind_safe")
     preset_audit = audit_theme_cvd(preset_cb, min_cvd_delta_e=14.0, require_unique_shapes=True)
     assert preset_audit.cvd_safe, f"Preset CVD audit failed: {preset_audit}"
@@ -203,7 +198,6 @@ def test_journey8_deuteranopia_cvd_and_2am_tinnitus_safe_spirit_walker_e2e(
     assert night_audit.duplicate_minimap_shapes == []
     assert night_audit.red_green_conflicts == []
 
-    # Sanity-check that simulate_cvd_color & audit_theme_cvd catch actual red-vs-green hue traps
     bad_rg_theme = get_visual_theme("forbidden_abyss")
     bad_rg_theme.tiers["s"].text_color = RgbaColor(r=220, g=55, b=45)
     bad_rg_theme.tiers["s"].border_color = RgbaColor(r=220, g=55, b=45)
@@ -219,7 +213,6 @@ def test_journey8_deuteranopia_cvd_and_2am_tinnitus_safe_spirit_walker_e2e(
     sim_red = simulate_cvd_color(RgbaColor(r=220, g=55, b=45), ColorVisionDeficiency.DEUTERANOPIA)
     assert abs(sim_red.r - sim_red.g) < 35  # dichromat R/G channels converge
 
-    # 3. Synthesize 2 AM tinnitus-safe warm soundpack vs bright reference pack
     sp_gen = SoundPackGenerator()
     bright_pack = sp_gen.generate_pack(
         tmp_path / "bright",
@@ -259,7 +252,6 @@ def test_journey8_deuteranopia_cvd_and_2am_tinnitus_safe_spirit_walker_e2e(
         pulses = detect_rhythmic_pulses(wl)
         pulse_counts[tier_key] = len(pulses)
 
-    # Distinct rhythmic cadence across tiers even with >2.5 kHz rolled off
     assert pulse_counts["c"] == 1
     assert pulse_counts["b"] == 2
     assert pulse_counts["a"] == 3
@@ -274,7 +266,6 @@ def test_journey8_deuteranopia_cvd_and_2am_tinnitus_safe_spirit_walker_e2e(
     assert len(bu_pulses) >= 3 and len(ws_pulses) >= 3
     assert abs((bu_pulses[1] - bu_pulses[0]) - (ws_pulses[1] - ws_pulses[0])) > 0.03
 
-    # 4. Compile HC SSF very_strict filter, install into temp dir, and verify HTML preview
     fg = FilterGenerator()
     res = fg.generate(
         filter_name="hc_ssf_spirit_walker_2am",
@@ -293,7 +284,6 @@ def test_journey8_deuteranopia_cvd_and_2am_tinnitus_safe_spirit_walker_e2e(
     assert '"Bucklers"' in res.filter_text
     assert '"Grand Spear"' in res.filter_text
     assert '"Desert Buckler"' in res.filter_text
-    # Azmeri Companion Idols and HC SSF Exalted Orbs must remain shown on very_strict!
     assert "pob_azmeri_idols" in res.filter_text
     assert '"Bear Idol"' in res.filter_text
     parsed_sw = parse_filter_text(res.filter_text)
@@ -314,7 +304,6 @@ def test_journey8_deuteranopia_cvd_and_2am_tinnitus_safe_spirit_walker_e2e(
 
 
 def test_journey9_duo_coop_shared_filter_and_custom_voice_callouts(tmp_path: Path) -> None:
-    """Journey 9: Duo Co-op (Martial Artist Carry + Lich/Chronomancer Support) + Voice Callouts."""
     idx = get_filter_gamedata_index()
 
     if get_pob2_paths().is_ready:
@@ -390,7 +379,6 @@ def test_journey9_duo_coop_shared_filter_and_custom_voice_callouts(tmp_path: Pat
     assert any(t in party_ctx.preferred_armour_tags for t in ("dex_int_armour", "dex_armour"))
     assert len(party_ctx.party_members) == 2
 
-    # Custom spoken voice callout pack
     custom_lines = {
         "s_plus": "Split this Divine!",
         "build_upgrade": "Party gear upgrade!",
@@ -409,7 +397,6 @@ def test_journey9_duo_coop_shared_filter_and_custom_voice_callouts(tmp_path: Pat
         assert (Path(coop_pack.pack_dir) / clip.filename_wav).is_file()
         assert clip.duration_seconds >= 0.35
 
-    # 1. Native FilterGenerator with multi-build `build_contexts=[carry_ctx, support_ctx]`
     fg = FilterGenerator()
     native_coop = fg.generate(
         filter_name="duo_coop_native",
@@ -439,7 +426,6 @@ def test_journey9_duo_coop_shared_filter_and_custom_voice_callouts(tmp_path: Pat
             f"Missing {expected_token} in native co-op"
         )
 
-    # 2. Restyled MIT NeverSink 4-VERY-STRICT with multi-build `build_contexts`
     ns_fixture = """# NeverSink's Indepth Loot Filter - for Path of Exile 2
 # VERSION: 0.10.4 - 4-VERY-STRICT
 Show # $type->currency $tier->s
@@ -486,7 +472,6 @@ Show # $type->waystones $tier->t16
 
 
 def test_journey10_broken_legacy_80_line_filter_doctor_and_auto_healer() -> None:
-    """Journey 10: Auto-heal an 80+ line broken PoE1 / PoE2 0.1 .filter to 0 errors."""
     broken_legacy_filter = "\n".join(
         [
             "# ===============================================================",
@@ -581,7 +566,6 @@ def test_journey10_broken_legacy_80_line_filter_doctor_and_auto_healer() -> None
     )
     assert len(broken_legacy_filter.splitlines()) >= 80
 
-    # Confirm validator rejects all legacy traps on the raw filter first
     validator = FilterValidator()
     raw_val = validator.validate_text(broken_legacy_filter)
     assert not raw_val.valid
@@ -597,7 +581,6 @@ def test_journey10_broken_legacy_80_line_filter_doctor_and_auto_healer() -> None
         "font_size_out_of_range",
     }.issubset(raw_codes)
 
-    # Auto-heal the broken legacy filter
     heal_rep = heal_filter_text(broken_legacy_filter)
     assert isinstance(heal_rep, FilterHealReport)
     assert heal_rep.valid
@@ -608,20 +591,17 @@ def test_journey10_broken_legacy_80_line_filter_doctor_and_auto_healer() -> None
 
     healed = heal_rep.healed_text
     healed_code = "\n".join(ln for ln in healed.splitlines() if not ln.lstrip().startswith("#"))
-    # MapTier -> WaystoneTier, PoE1 SocketGroup & LinkedSockets removed
     assert "WaystoneTier >= 15" in healed_code
     assert "MapTier" not in healed_code
     assert "SocketGroup" not in healed_code
     assert "LinkedSockets" not in healed_code
 
-    # Singular Class -> plural .filter Class
     assert '"Body Armours"' in healed_code
     assert '"Wands"' in healed_code
     assert '"Waystones"' in healed_code
     assert '"Bows"' in healed_code
     assert '"Stackable Currency"' in healed_code
 
-    # 0.1 Expert/Advanced stripped + Dualstring Bow -> Gemini Bow
     assert '"Hexer\'s Robe"' in healed_code
     assert '"Attuned Wand"' in healed_code
     assert '"Gemini Bow"' in healed_code
@@ -629,14 +609,12 @@ def test_journey10_broken_legacy_80_line_filter_doctor_and_auto_healer() -> None
     assert "AdvancedAttuned Wand" not in healed_code
     assert "Expert Dualstring Bow" not in healed_code
 
-    # Dead PoE1 / 0.4 items pruned while live currencies survive
     assert "Orb of Alteration" not in healed_code
     assert "Omen of Homogenising Exaltation" not in healed_code
     assert "Chaos Scarab" not in healed_code
     assert '"Divine Orb"' in healed_code
     assert '"Exalted Orb"' in healed_code
 
-    # HasExplicitMod whitespace glued & SetFontSize clamped to [18, 45]
     assert 'HasExplicitMod >=2 "Merciless"' in healed_code
     assert "HasExplicitMod >= 2" not in healed_code
     assert "SetFontSize 45" in healed_code
@@ -645,7 +623,6 @@ def test_journey10_broken_legacy_80_line_filter_doctor_and_auto_healer() -> None
     assert "SetFontSize 48" not in healed_code
     assert "SetFontSize 12" not in healed_code
 
-    # Continue hoisted to the very end of blocks WITHOUT losing actions that were after Continue
     parsed_healed = parse_filter_text(healed)
     continue_blocks = [
         blk for blk in parsed_healed.blocks if any(s.keyword == "Continue" for s in blk.statements)

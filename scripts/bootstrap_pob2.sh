@@ -58,7 +58,6 @@ smoke_test_runtime() {
 
 mkdir -p "${BIN_DIR}"
 
-# 1. Provision LuaJIT + lua-utf8.so
 if [ "${FORCE}" -eq 0 ] && smoke_test_runtime; then
   echo "[bootstrap_pob2] Existing LuaJIT + lua-utf8 runtime verified at ${BIN_DIR}"
 elif [ -x "${SEED_RUNTIME_BIN}/luajit" ] && [ -f "${SEED_RUNTIME_BIN}/lua-utf8.so" ]; then
@@ -119,7 +118,6 @@ fi
 
 smoke_test_runtime
 
-# 2. Provision PathOfBuildingCommunity/PathOfBuilding-PoE2 (MIT)
 swap_repo_dir() {
   local staged="$1"
   local backup=""
