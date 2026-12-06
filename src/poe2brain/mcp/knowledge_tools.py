@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from poe2brain.config import (
     CN_IMPORT_HELP,
@@ -352,14 +354,57 @@ def poe2_meta_ladder(
 
 @common._mcp_tool
 def poe2_regex(
-    domain: RegexDomain = "auto",
-    preset: str | None = None,
-    must_match: list[str] | str | None = None,
-    any_match: list[str] | str | None = None,
-    exclude: list[str] | str | None = None,
-    item_class: list[str] | str | None = None,
-    base_name: list[str] | str | None = None,
-    rarity: list[str] | str | None = None,
+    domain: Annotated[
+        RegexDomain,
+        Field(
+            description=(
+                "Target domain (auto-inferred when omitted): auto, item, vendor, waystone, "
+                "tablet, relic, jewel, flask, charm, gem, stash."
+            )
+        ),
+    ] = "auto",
+    preset: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional preset name (set list_presets=True to list all; omit for custom)."
+            )
+        ),
+    ] = None,
+    must_match: Annotated[
+        list[str] | str | None,
+        Field(
+            description=(
+                "AND clauses (all must match). Accepts mod names, EN/ZH shorthands, numeric bounds "
+                "('movement speed >= 30', '+4 spell skills', 'pack size >= 6'), SQLite mod tiers "
+                "('t1-t2 chaos resistance', 't1 maximum life'), header checks, or raw 're:...'."
+            )
+        ),
+    ] = None,
+    any_match: Annotated[
+        list[str] | str | None,
+        Field(description="OR clauses (at least one must match; same syntax as must_match)."),
+    ] = None,
+    exclude: Annotated[
+        list[str] | str | None,
+        Field(description='NOT clauses compiled into PoE2 !"..." exclusion; same syntax.'),
+    ] = None,
+    item_class: Annotated[
+        list[str] | str | None,
+        Field(description="Item classes/slots (e.g. ['Boots'], ['Rings','Amulets'], ['Wands'])."),
+    ] = None,
+    base_name: Annotated[
+        list[str] | str | None,
+        Field(
+            description=(
+                "Base names (e.g. ['Breach Precursor Tablet'], ['Urn Relic'], ['Sapphire'])."
+            )
+        ),
+    ] = None,
+    rarity: Annotated[
+        list[str] | str | None,
+        Field(description="Item rarities: normal, magic, rare, unique."),
+    ] = None,
     min_ilvl: int | None = None,
     max_ilvl: int | None = None,
     min_req_level: int | None = None,
@@ -389,13 +434,28 @@ def poe2_regex(
     max_uses: int | None = None,
     min_gem_level: int | None = None,
     max_gem_level: int | None = None,
-    avoid_hazards: bool = False,
-    archetypes: list[str] | str | None = None,
+    avoid_hazards: Annotated[
+        bool,
+        Field(
+            description="Opt-in Waystone hazard exclusions (leave False unless requested)."
+        ),
+    ] = False,
+    archetypes: Annotated[
+        list[str] | str | None,
+        Field(
+            description=(
+                "Opt-in Waystone hazard archetypes (es_ci, mana_heavy, leech, crit, evasion)."
+            )
+        ),
+    ] = None,
     slot: str | None = None,
     include_dangerous: bool = False,
     max_chars: int = POE2_STASH_REGEX_MAX_CHARS,
     round_down_10: bool = False,
-    test_items: list[str] | str | None = None,
+    test_items: Annotated[
+        list[str] | str | None,
+        Field(description="Optional Ctrl+C item tooltip(s) to verify against compiled regex."),
+    ] = None,
     list_presets: bool = False,
 ) -> dict[str, Any]:
     """Build verified PoE2 stash/vendor/item/map/tablet/relic/jewel/gem search regexes (<=250c)."""
