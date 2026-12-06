@@ -30,6 +30,7 @@ CORE_MCP_TOOL_NAMES: frozenset[str] = frozenset(
         "poe2_pob_optimize_runes",
         "poe2_currency_price",
         "poe2_parse_item",
+        "poe2_trade_link",
         "poe2_find_upgrades",
         "poe2_plan_upgrades",
         "poe2_triage_dump",

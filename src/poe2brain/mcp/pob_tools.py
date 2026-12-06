@@ -67,6 +67,7 @@ def poe2_pob_audit(
     lang: BuildLanguage | None = None,
     open_browser: bool = False,
     skill_group: int | None = None,
+    overcap_target: int = 15,
     full: bool = False,
 ) -> dict[str, Any]:
     """Dewatering audit: strip PoB-warrior config inflation vs sustainable Pinnacle stats."""
@@ -84,12 +85,21 @@ def poe2_pob_audit(
             slot=slot,
             apply_dewater=apply_dewater,
             skill_group=skill_group,
+            overcap_target=overcap_target,
+            lang=lang,
         )
         if apply_dewater:
             common.save_pob_slot_snapshot(svc, slot)
         return project_pob_audit(audit.model_dump(mode="json"), full=full)
 
     return common._safe_tool_call(_run, lang=lang, open_browser=open_browser or None)
+
+
+def _normalize_pob2_item_text(item_text: str) -> str:
+    from poe2brain.pob.cn import normalize_item_text_for_pob2 as normalize_cn_item_text
+
+    translated = normalize_cn_item_text(item_text)
+    return common.normalize_item_text_for_pob2(translated)
 
 
 @common._mcp_tool
@@ -104,7 +114,7 @@ def poe2_pob_eval_item(
     def _run() -> dict[str, Any]:
         svc = common.get_build_service()
         common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
-        pob_text = common.normalize_item_text_for_pob2(item_text)
+        pob_text = _normalize_pob2_item_text(item_text)
         diff = svc.diff_item(
             pob_text,
             target_slot=equip_slot,
@@ -242,6 +252,7 @@ def poe2_pob_optimize_runes(
     max_budget_exalted: float | None = None,
     league: str = DEFAULT_LEAGUE,
     offline_prices: bool = False,
+    equip_slot: str | None = None,
 ) -> dict[str, Any]:
     """Solve Resist Tetris & optimal Armour/Weapon Rune and Soul Core sockets in PoB2."""
 
@@ -254,6 +265,7 @@ def poe2_pob_optimize_runes(
             max_budget_exalted=max_budget_exalted,
             league=league,
             offline_prices=offline_prices,
+            equip_slot=equip_slot,
         )
         return rep.model_dump(mode="json")
 
@@ -265,12 +277,35 @@ def execute_pob_compare(
     slot_a: str = "early",
     slot_b: str = "main",
     dewater: bool = False,
+    attribute: bool = False,
 ) -> dict[str, Any]:
     svc = common.get_build_service()
     common.ensure_pob_slot_loaded(svc, slot=slot_a, require_existing=True)
     common.ensure_pob_slot_loaded(svc, slot=slot_b, require_existing=True)
+    if dewater and attribute and hasattr(svc, "_reuse_dewatered_stats"):
+        from poe2brain.pob.what_if import _export_dewatered_snapshot
+
+        dw_a = _export_dewatered_snapshot(svc, slot_a)
+        dw_b = _export_dewatered_snapshot(svc, slot_b)
+        with svc._reuse_dewatered_stats({slot_a: dw_a[2], slot_b: dw_b[2]}):
+            comp = svc.compare_slots(slot_a=slot_a, slot_b=slot_b, dewater=True)
+        out = comp.model_dump(mode="json")
+        attr = svc._attribute_compare_slots(
+            slot_a=slot_a,
+            slot_b=slot_b,
+            dewater=True,
+            precomputed_a=dw_a,
+            precomputed_b=dw_b,
+        )
+        out["attribution"] = attr.model_dump(mode="json")
+        return out
+
     comp = svc.compare_slots(slot_a=slot_a, slot_b=slot_b, dewater=dewater)
-    return comp.model_dump(mode="json")
+    out = comp.model_dump(mode="json")
+    if attribute:
+        attr = svc._attribute_compare_slots(slot_a=slot_a, slot_b=slot_b, dewater=dewater)
+        out["attribution"] = attr.model_dump(mode="json")
+    return out
 
 
 def execute_pob_hc_audit(
@@ -279,6 +314,8 @@ def execute_pob_hc_audit(
     slot: str = "main",
     top_nodes: int = 5,
     apply_dewater: bool = False,
+    overcap_target: int = 15,
+    lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     svc = common.get_build_service()
     if source and source.strip():
@@ -290,6 +327,8 @@ def execute_pob_hc_audit(
         slot=slot,
         apply_dewater=apply_dewater,
         top_defensive_nodes=top_nodes,
+        overcap_target=overcap_target,
+        lang=lang,
     )
     if apply_dewater:
         common.save_pob_slot_snapshot(svc, slot)
@@ -301,6 +340,7 @@ def poe2_pob_compare(
     slot_a: str = "early",
     slot_b: str = "main",
     dewater: bool = False,
+    attribute: bool = False,
     lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Compare two loaded PoB2 slots across DPS/EHP, gear, skills, passives, and Gold respec."""
@@ -309,6 +349,7 @@ def poe2_pob_compare(
             slot_a=slot_a,
             slot_b=slot_b,
             dewater=dewater,
+            attribute=attribute,
         ),
         lang=lang,
     )
@@ -320,6 +361,7 @@ def poe2_pob_hc_audit(
     slot: str = "main",
     top_nodes: int = 5,
     apply_dewater: bool = False,
+    overcap_target: int = 15,
     lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Audit Hardcore Pinnacle Boss one-shot Max Hits, Bleed/Poison ES bypass, & Gold respecs."""
@@ -329,6 +371,8 @@ def poe2_pob_hc_audit(
             slot=slot,
             top_nodes=top_nodes,
             apply_dewater=apply_dewater,
+            overcap_target=overcap_target,
+            lang=lang,
         ),
         lang=lang,
     )
@@ -413,6 +457,7 @@ def execute_pob_what_if(
     alloc_node_ids: Sequence[int] | None = None,
     dealloc_node_ids: Sequence[int] | None = None,
     set_config: Mapping[str, Any] | Sequence[str] | str | None = None,
+    level: int | None = None,
     borrow_from_slot: str | None = None,
     borrow_slots: Sequence[str] | str | None = None,
     borrow_main_skill: bool = False,
@@ -427,7 +472,7 @@ def execute_pob_what_if(
     resolved_equips: dict[str, str] = {}
     if isinstance(equip_items, Mapping):
         for eq_s, raw_txt in equip_items.items():
-            resolved_equips[str(eq_s)] = common.normalize_item_text_for_pob2(str(raw_txt))
+            resolved_equips[str(eq_s)] = _normalize_pob2_item_text(str(raw_txt))
     elif equip_items:
         for entry in equip_items:
             if "=" not in entry:
@@ -437,7 +482,7 @@ def execute_pob_what_if(
             cand_p = Path(rhs_str).expanduser()
             if "\n" not in rhs_str and cand_p.is_file():
                 rhs_str = cand_p.read_text(encoding="utf-8")
-            resolved_equips[eq_s.strip()] = common.normalize_item_text_for_pob2(
+            resolved_equips[eq_s.strip()] = _normalize_pob2_item_text(
                 rhs_str.replace("\\n", "\n")
             )
 
@@ -451,13 +496,14 @@ def execute_pob_what_if(
         alloc_node_ids=list(alloc_node_ids) if alloc_node_ids else None,
         dealloc_node_ids=list(dealloc_node_ids) if dealloc_node_ids else None,
         set_config=common.parse_config_kv_pairs(set_config) or None,
+        level=level,
         borrow_from_slot=borrow_from_slot,
         borrow_slots=common._coerce_csv_or_list(borrow_slots) or None,
         borrow_main_skill=borrow_main_skill,
         include_scenario_matrix=include_scenario_matrix,
         apply=apply,
     )
-    if apply:
+    if apply and report.applied:
         common.save_pob_slot_snapshot(svc, slot)
     return report.model_dump(mode="json")
 
@@ -545,13 +591,14 @@ def poe2_pob_what_if(
     alloc_node_ids: list[int] | None = None,
     dealloc_node_ids: list[int] | None = None,
     set_config: dict[str, Any] | list[str] | str | None = None,
+    level: int | None = None,
     borrow_from_slot: str | None = None,
     borrow_slots: list[str] | str | None = None,
     borrow_main_skill: bool = False,
     include_scenario_matrix: bool = False,
     apply: bool = False,
 ) -> dict[str, Any]:
-    """Run compound PoB2 what-if simulations (multi-slot, mod edits, nodes, ref borrowing)."""
+    """Run compound PoB2 what-if simulations (multi-slot, mod edits, nodes, level, ref borrow)."""
     return common._safe_tool_call(
         lambda: execute_pob_what_if(
             slot=slot,
@@ -563,6 +610,7 @@ def poe2_pob_what_if(
             alloc_node_ids=alloc_node_ids,
             dealloc_node_ids=dealloc_node_ids,
             set_config=set_config,
+            level=level,
             borrow_from_slot=borrow_from_slot,
             borrow_slots=borrow_slots,
             borrow_main_skill=borrow_main_skill,
@@ -745,17 +793,22 @@ def execute_pob_fix_gaps(
     attr_buffer: int = 0,
     max_passive_points: int = 3,
     verify_in_pob: bool = True,
+    apply: bool = False,
 ) -> dict[str, Any]:
     svc = common.get_build_service()
     common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
-    return svc.fix_gaps(
+    report = svc.fix_gaps(
         slot=slot,
         target_ele_resist=target_ele_resist,
         target_chaos_resist=target_chaos_resist,
         attr_buffer=attr_buffer,
         max_passive_points=max_passive_points,
         verify_in_pob=verify_in_pob,
-    ).model_dump(mode="json")
+        apply=apply,
+    )
+    if apply and report.applied:
+        common.save_pob_slot_snapshot(svc, slot)
+    return report.model_dump(mode="json")
 
 
 @common._mcp_tool
@@ -766,6 +819,7 @@ def poe2_pob_fix_gaps(
     attr_buffer: int = 0,
     max_passive_points: int = 3,
     verify_in_pob: bool = True,
+    apply: bool = False,
     lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Solve resistance & attribute gaps via quest rewards, runes, catalysts, and nearby nodes."""
@@ -777,6 +831,7 @@ def poe2_pob_fix_gaps(
             attr_buffer=attr_buffer,
             max_passive_points=max_passive_points,
             verify_in_pob=verify_in_pob,
+            apply=apply,
         ),
         lang=lang,
     )
@@ -791,6 +846,7 @@ def execute_pob_spirit(
     exclude_skills: list[str] | str | None = None,
     candidate_skills: list[str] | str | None = None,
     objective: str = "balanced",
+    apply: bool = False,
 ) -> dict[str, Any]:
     norm = common.normalize_pob_objective(objective)
     obj: Literal["balanced", "dps", "ehp"] = (
@@ -798,7 +854,7 @@ def execute_pob_spirit(
     )
     svc = common.get_build_service()
     common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
-    return svc.optimize_spirit(
+    report = svc.optimize_spirit(
         slot=slot,
         weapon_set=weapon_set,
         extra_spirit=extra_spirit,
@@ -806,7 +862,11 @@ def execute_pob_spirit(
         exclude_skills=common._coerce_csv_or_list(exclude_skills) or None,
         candidate_skills=common._coerce_csv_or_list(candidate_skills) or None,
         objective=obj,
-    ).model_dump(mode="json")
+        apply=apply,
+    )
+    if apply and report.applied:
+        common.save_pob_slot_snapshot(svc, slot)
+    return report.model_dump(mode="json")
 
 
 @common._mcp_tool
@@ -818,6 +878,7 @@ def poe2_pob_spirit(
     exclude_skills: list[str] | str | None = None,
     candidate_skills: list[str] | str | None = None,
     objective: Literal["balanced", "dps", "ehp"] = "balanced",
+    apply: bool = False,
     lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
     """Audit Weapon Set 1/2 Spirit pools and solve exact 0/1 knapsack Spirit reservations."""
@@ -830,6 +891,7 @@ def poe2_pob_spirit(
             exclude_skills=exclude_skills,
             candidate_skills=candidate_skills,
             objective=objective,
+            apply=apply,
         ),
         lang=lang,
     )
@@ -837,12 +899,13 @@ def poe2_pob_spirit(
 
 def execute_pob_tree(
     *,
-    mode: Literal["rank-wheels", "prune", "weapon-set"] = "rank-wheels",
+    mode: Literal["rank-wheels", "prune", "weapon-set", "steiner"] = "rank-wheels",
     slot: str = "main",
     stat: str = "FullDPS",
     max_path_dist: int = 10,
     top_n: int = 8,
     max_evals: int = 25,
+    targets: list[str] | str | None = None,
 ) -> dict[str, Any]:
     from poe2brain.pob.tree_ops import run_tree_tool
 
@@ -856,20 +919,22 @@ def execute_pob_tree(
         max_path_dist=max_path_dist,
         top_n=top_n,
         max_evals=max_evals,
+        targets=targets,
     ).model_dump(mode="json")
 
 
 @common._mcp_tool
 def poe2_pob_tree(
-    mode: Literal["rank-wheels", "prune", "weapon-set"] = "rank-wheels",
+    mode: Literal["rank-wheels", "prune", "weapon-set", "steiner"] = "rank-wheels",
     slot: str = "main",
     stat: str = "FullDPS",
     max_path_dist: int = 10,
     top_n: int = 8,
     max_evals: int = 25,
+    targets: list[str] | str | None = None,
     lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
-    """Rank passive wheels, prune lowest-value leaf nodes, or analyze WS1/WS2 tree splits."""
+    """Rank passive wheels, prune leaves, solve Steiner target paths, or analyze WS1/WS2 splits."""
     return common._safe_tool_call(
         lambda: execute_pob_tree(
             mode=mode,
@@ -878,6 +943,7 @@ def poe2_pob_tree(
             max_path_dist=max_path_dist,
             top_n=top_n,
             max_evals=max_evals,
+            targets=targets,
         ),
         lang=lang,
     )
@@ -886,9 +952,11 @@ def poe2_pob_tree(
 def execute_pob_ablate(
     *,
     slot: str = "main",
-    kind: Literal["all", "node", "gem", "item", "config"] = "all",
+    kind: Literal["all", "node", "gem", "item", "config", "affix"] = "all",
     top_k: int = 12,
     max_candidates_per_kind: int = 10,
+    equip_slot: str | None = None,
+    pairs: int = 0,
 ) -> dict[str, Any]:
     svc = common.get_build_service()
     common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
@@ -897,24 +965,186 @@ def execute_pob_ablate(
         kind=kind,
         top_k=top_k,
         max_candidates_per_kind=max_candidates_per_kind,
+        equip_slot=equip_slot,
+        pairs=pairs,
     ).model_dump(mode="json")
 
 
 @common._mcp_tool
 def poe2_pob_ablate(
     slot: str = "main",
-    kind: Literal["all", "node", "gem", "item", "config"] = "all",
+    kind: Literal["all", "node", "gem", "item", "config", "affix"] = "all",
     top_k: int = 12,
     max_candidates_per_kind: int = 10,
+    equip_slot: str | None = None,
+    pairs: int = 0,
     lang: BuildLanguage | None = None,
 ) -> dict[str, Any]:
-    """Ablate nodes, supports, items, or config flags non-destructively to rank build impact."""
+    """Ablate nodes, supports, items, config flags, or affixes (with optional --pairs synergy)."""
     return common._safe_tool_call(
         lambda: execute_pob_ablate(
             slot=slot,
             kind=kind,
             top_k=top_k,
             max_candidates_per_kind=max_candidates_per_kind,
+            equip_slot=equip_slot,
+            pairs=pairs,
+        ),
+        lang=lang,
+    )
+
+
+def execute_pob_undo(*, slot: str = "main") -> dict[str, Any]:
+    svc = common.get_build_service()
+    common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
+    res = svc._undo_with_history(slot=slot)
+    common.save_pob_slot_snapshot(svc, slot)
+    stats_obj = res.pop("stats")
+    res["stats"] = stats_obj.model_dump(mode="json")
+    return res
+
+
+def execute_pob_redo(*, slot: str = "main") -> dict[str, Any]:
+    svc = common.get_build_service()
+    common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
+    res = svc._redo_with_history(slot=slot)
+    common.save_pob_slot_snapshot(svc, slot)
+    stats_obj = res.pop("stats")
+    res["stats"] = stats_obj.model_dump(mode="json")
+    return res
+
+
+@common._mcp_tool
+def poe2_pob_undo(
+    slot: str = "main",
+    lang: BuildLanguage | None = None,
+) -> dict[str, Any]:
+    """Undo the last mutation on a PoB2 build slot (30-step in-daemon snapshot stack)."""
+    return common._safe_tool_call(lambda: execute_pob_undo(slot=slot), lang=lang)
+
+
+@common._mcp_tool
+def poe2_pob_redo(
+    slot: str = "main",
+    lang: BuildLanguage | None = None,
+) -> dict[str, Any]:
+    """Redo a previously undone mutation on a PoB2 build slot (30-step stack)."""
+    return common._safe_tool_call(lambda: execute_pob_redo(slot=slot), lang=lang)
+
+
+def execute_pob_verify(
+    *,
+    expect: str,
+    metric: str = "dps",
+    slot: str = "main",
+    tolerance_pct: float = 0.05,
+    equip_items: Mapping[str, str] | Sequence[str] | None = None,
+    equip_slot: str | None = None,
+    item_text: str | None = None,
+    item_file: str | Path | None = None,
+    edit_slot: str | None = None,
+    add_mod_lines: Sequence[str] | str | None = None,
+    remove_mod_substrings: Sequence[str] | str | None = None,
+    set_quality: int | None = None,
+    alloc_node_ids: Sequence[int] | None = None,
+    dealloc_node_ids: Sequence[int] | None = None,
+    set_config: Mapping[str, Any] | Sequence[str] | str | None = None,
+    level: int | None = None,
+) -> dict[str, Any]:
+    svc = common.get_build_service()
+    common.ensure_pob_slot_loaded(svc, slot=slot, require_existing=True)
+
+    resolved_equips: dict[str, str] = {}
+    if isinstance(equip_items, Mapping):
+        for eq_s, raw_txt in equip_items.items():
+            resolved_equips[str(eq_s)] = _normalize_pob2_item_text(str(raw_txt))
+    elif equip_items:
+        for entry in equip_items:
+            if "=" not in entry:
+                raise ValueError(f"Expected 'Slot=ItemTextOrPath' for equip_items, got {entry!r}")
+            eq_s, rhs = entry.split("=", 1)
+            rhs_str = rhs.strip()
+            cand_p = Path(rhs_str).expanduser()
+            if "\n" not in rhs_str and cand_p.is_file():
+                rhs_str = cand_p.read_text(encoding="utf-8")
+            resolved_equips[eq_s.strip()] = _normalize_pob2_item_text(
+                rhs_str.replace("\\n", "\n")
+            )
+
+    if equip_slot:
+        raw_single: str | None = None
+        if item_file is not None:
+            p = Path(item_file).expanduser()
+            if not p.is_file():
+                raise FileNotFoundError(f"Item file not found: {p}")
+            raw_single = p.read_text(encoding="utf-8")
+        elif item_text is not None and item_text.strip():
+            raw_single = item_text
+        if not raw_single:
+            raise ValueError(
+                "Pass --item-file <path> or --item-text <text> when --equip-slot is provided."
+            )
+        resolved_equips[equip_slot.strip()] = _normalize_pob2_item_text(raw_single)
+    elif item_file is not None or (item_text is not None and item_text.strip()):
+        raise ValueError("Pass --equip-slot <Slot> alongside --item-file / --item-text.")
+
+    report = svc._verify_expectation(
+        expect=expect,
+        metric=metric,
+        slot=slot,
+        tolerance_pct=tolerance_pct,
+        equip_items=resolved_equips or None,
+        edit_slot=edit_slot,
+        add_mod_lines=common._coerce_str_list(add_mod_lines) or None,
+        remove_mod_substrings=common._coerce_str_list(remove_mod_substrings) or None,
+        set_quality=set_quality,
+        alloc_node_ids=list(alloc_node_ids) if alloc_node_ids else None,
+        dealloc_node_ids=list(dealloc_node_ids) if dealloc_node_ids else None,
+        set_config=common.parse_config_kv_pairs(set_config) or None,
+        level=level,
+    )
+    return report.model_dump(mode="json")
+
+
+@common._mcp_tool
+def poe2_pob_verify(
+    expect: Literal["up", "down", "flat"],
+    metric: Literal["dps", "ehp"] = "dps",
+    slot: str = "main",
+    tolerance_pct: float = 0.05,
+    equip_items: dict[str, str] | list[str] | None = None,
+    equip_slot: str | None = None,
+    item_text: str | None = None,
+    item_file: str | None = None,
+    edit_slot: str | None = None,
+    add_mod_lines: list[str] | str | None = None,
+    remove_mod_substrings: list[str] | str | None = None,
+    set_quality: int | None = None,
+    alloc_node_ids: list[int] | None = None,
+    dealloc_node_ids: list[int] | None = None,
+    set_config: dict[str, Any] | list[str] | str | None = None,
+    level: int | None = None,
+    lang: BuildLanguage | None = None,
+) -> dict[str, Any]:
+    """Run a non-destructive CoW PoB2 what-if and assert DPS/EHP direction (up, down, or flat)."""
+    return common._safe_tool_call(
+        lambda: execute_pob_verify(
+            expect=expect,
+            metric=metric,
+            slot=slot,
+            tolerance_pct=tolerance_pct,
+            equip_items=equip_items,
+            equip_slot=equip_slot,
+            item_text=item_text,
+            item_file=item_file,
+            edit_slot=edit_slot,
+            add_mod_lines=add_mod_lines,
+            remove_mod_substrings=remove_mod_substrings,
+            set_quality=set_quality,
+            alloc_node_ids=alloc_node_ids,
+            dealloc_node_ids=dealloc_node_ids,
+            set_config=set_config,
+            level=level,
         ),
         lang=lang,
     )

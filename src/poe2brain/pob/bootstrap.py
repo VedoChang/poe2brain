@@ -64,6 +64,31 @@ _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({429, 503})
 _DEFAULT_MAX_RETRY_AFTER: float = 10.0
 
+_SLIM_TOP_DIRS: frozenset[str] = frozenset({".git", ".github", "spec", "docs", "tests", "Assets"})
+_SLIM_TOP_FILES: frozenset[str] = frozenset({"runtime-win32.zip"})
+_SLIM_SRC_SUBDIRS: frozenset[str] = frozenset({"Assets", "Export"})
+_SLIM_MEDIA_SUFFIXES: frozenset[str] = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".bmp",
+        ".ico",
+        ".webp",
+        ".dds",
+        ".tga",
+        ".svg",
+        ".psd",
+        ".xcf",
+        ".ttf",
+        ".otf",
+        ".woff",
+        ".woff2",
+    }
+)
+_SLIM_COMPOUND_SUFFIXES: tuple[str, ...] = (".dds.zst",)
+
 
 def expected_pob2_ref() -> str:
     return os.environ.get("POE2BRAIN_POB2_REF", POB2_PINNED_COMMIT).strip() or POB2_PINNED_COMMIT
@@ -958,6 +983,135 @@ def _bootstrap_posix_python(
     return paths
 
 
+def _dir_usage(path: Path) -> tuple[int, int]:
+    """Return `(file_count, total_bytes)` under `path`."""
+    files = 0
+    total_bytes = 0
+    for root, _dirs, filenames in os.walk(path, followlinks=False):
+        root_p = Path(root)
+        for fn in filenames:
+            fp = root_p / fn
+            try:
+                if not fp.is_symlink():
+                    total_bytes += fp.stat().st_size
+                files += 1
+            except OSError:
+                continue
+    return files, total_bytes
+
+
+def slim_pob2_tree(repo_dir: Path) -> dict[str, int]:
+    """Strip `.git` history and GUI-only image/font assets from a cached PoB2 tree.
+
+    Preserves all Lua engine scripts, `src/HeadlessWrapper.lua`, `src/TreeData/*/tree.lua`,
+    `src/TreeData/*/tree.json`, `src/Data/*`, `runtime/lua/*`, and native DLL/SO binaries.
+    """
+    if not (repo_dir / "src" / "HeadlessWrapper.lua").is_file():
+        raise RuntimeError(
+            f"Refusing to slim {repo_dir}: missing src/HeadlessWrapper.lua"
+        )
+
+    dirs_removed = 0
+    files_removed = 0
+    bytes_freed = 0
+
+    def _remove_dir(target: Path) -> None:
+        nonlocal dirs_removed, files_removed, bytes_freed
+        if not target.exists() or target.is_symlink():
+            return
+        if not target.is_dir():
+            return
+        f_cnt, b_cnt = _dir_usage(target)
+        shutil.rmtree(target)
+        dirs_removed += 1
+        files_removed += f_cnt
+        bytes_freed += b_cnt
+
+    def _remove_file(target: Path) -> None:
+        nonlocal files_removed, bytes_freed
+        if not target.is_file() or target.is_symlink():
+            return
+        try:
+            size = target.stat().st_size
+        except OSError:
+            size = 0
+        target.unlink(missing_ok=True)
+        files_removed += 1
+        bytes_freed += size
+
+    for top_dir in sorted(_SLIM_TOP_DIRS):
+        _remove_dir(repo_dir / top_dir)
+    for top_file in sorted(_SLIM_TOP_FILES):
+        _remove_file(repo_dir / top_file)
+
+    src_dir = repo_dir / "src"
+    for sub in sorted(_SLIM_SRC_SUBDIRS):
+        _remove_dir(src_dir / sub)
+
+    tree_data_dir = src_dir / "TreeData"
+    if tree_data_dir.is_dir():
+        for version_dir in sorted(tree_data_dir.iterdir()):
+            if not version_dir.is_dir() or version_dir.is_symlink():
+                continue
+            for child in sorted(version_dir.iterdir()):
+                if child.is_dir() and not child.is_symlink():
+                    if child.name.lower().startswith("assets"):
+                        _remove_dir(child)
+
+    for root, dirs, filenames in os.walk(repo_dir, followlinks=False):
+        dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
+        root_p = Path(root)
+        for fn in filenames:
+            low = fn.lower()
+            if any(low.endswith(sfx) for sfx in _SLIM_COMPOUND_SUFFIXES) or (
+                Path(low).suffix in _SLIM_MEDIA_SUFFIXES
+            ):
+                _remove_file(root_p / fn)
+
+    return {
+        "dirs_removed": dirs_removed,
+        "files_removed": files_removed,
+        "bytes_freed": bytes_freed,
+    }
+
+
+def _verify_headless_pob2_smoke(paths: Pob2RuntimePaths) -> bool:
+    if not paths.is_ready or not (paths.src_dir / "HeadlessWrapper.lua").is_file():
+        return False
+    if os.name == "nt":
+        return _smoke_test_windows_runtime(paths)
+    return _smoke_test_posix_runtime(paths)
+
+
+def _apply_slim_after_verify(paths: Pob2RuntimePaths) -> dict[str, int]:
+    if not _verify_headless_pob2_smoke(paths):
+        raise RuntimeError(
+            f"Headless PoB2 runtime smoke test failed before --slim strip at {paths.root_dir}"
+        )
+    repo_resolved = paths.repo_dir.resolve()
+    root_resolved = paths.root_dir.resolve()
+    if repo_resolved != root_resolved and root_resolved not in repo_resolved.parents:
+        raise RuntimeError(
+            f"Refusing to slim PoB2 repo outside cache root: {paths.repo_dir}"
+        )
+    stats = slim_pob2_tree(paths.repo_dir)
+    if not _verify_headless_pob2_smoke(paths):
+        raise RuntimeError(
+            f"Headless PoB2 runtime smoke test failed after --slim strip at {paths.root_dir}"
+        )
+    manifest_path = paths.root_dir / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = {}
+        if isinstance(manifest, dict):
+            manifest["slim"] = True
+            manifest["slim_bytes_freed"] = int(stats["bytes_freed"])
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return stats
+
+
 def bootstrap_pob2_runtime(
     *,
     pob2_dir: Path | None = None,
@@ -966,6 +1120,7 @@ def bootstrap_pob2_runtime(
     timeout: float = 240.0,
     cn: bool | None = None,
     mirror: str | None = None,
+    slim: bool = False,
 ) -> Pob2RuntimePaths:
     """Provision the headless PathOfBuilding-PoE2 runtime on Windows, macOS, or Linux."""
     if pob2_app_dir is not None:
@@ -974,12 +1129,17 @@ def bootstrap_pob2_runtime(
     paths = get_pob2_paths(pob2_dir)
     commit_match = is_pob2_commit_current(paths)
     if not force and paths.is_ready and commit_match is not False:
+        if slim:
+            _apply_slim_after_verify(paths)
         return paths
 
     if os.name == "nt":
-        return _bootstrap_windows(
+        refreshed = _bootstrap_windows(
             paths, force=force, cn=eff_cn, mirror=mirror, pob2_app_dir=pob2_app_dir
         )
+        if slim:
+            _apply_slim_after_verify(refreshed)
+        return refreshed
 
     use_mirror = eff_cn or bool(mirror or os.environ.get("POE2BRAIN_GITHUB_MIRROR", "").strip())
     if BOOTSTRAP_SCRIPT_PATH.is_file() and not use_mirror:
@@ -1003,6 +1163,13 @@ def bootstrap_pob2_runtime(
         if proc.returncode != 0 or not refreshed.is_ready:
             detail = (proc.stderr or proc.stdout or "").strip()[-800:]
             raise RuntimeError(f"bootstrap_pob2.sh failed (rc={proc.returncode}): {detail}")
+        if slim:
+            _apply_slim_after_verify(refreshed)
         return refreshed
 
-    return _bootstrap_posix_python(paths, force=force, timeout=timeout, cn=eff_cn, mirror=mirror)
+    refreshed = _bootstrap_posix_python(
+        paths, force=force, timeout=timeout, cn=eff_cn, mirror=mirror
+    )
+    if slim:
+        _apply_slim_after_verify(refreshed)
+    return refreshed

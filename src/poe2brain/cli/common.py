@@ -12,18 +12,13 @@ import typer
 from rich.console import Console
 
 from poe2brain.config import GameRealm, get_game_realm, get_preferred_language
-from poe2brain.i18n.resolver import _normalize_locale, is_zh_language
-from poe2brain.knowledge.zh_aliases import BuildLanguage, chinese_build_report
-from poe2brain.mcp_server import (
-    attach_runtime_notices,
-    close_pob_services,
-    format_domain_error,
-    poe2_init,
-)
-from poe2brain.output_guard import serialize_json_payload
+from poe2brain.i18n.resolver import BuildLanguage, _normalize_locale, is_zh_language
+from poe2brain.output_guard import get_output_controls, serialize_json_payload
 
 console = Console()
 err_console = Console(stderr=True)
+
+_LARGE_PAYLOAD_THRESHOLD_BYTES = 16_384
 
 JsonOpt = Annotated[
     bool,
@@ -49,13 +44,15 @@ def set_open_browser(enabled: bool) -> None:
 
 
 def _emit_json(data: Any, *, full: bool = False) -> None:
-    from poe2brain.pob.slim import large_payload_stderr_hint
-
     serialized = serialize_json_payload(data)
     typer.echo(serialized)
-    hint = large_payload_stderr_hint(serialized, full=full)
-    if hint:
-        typer.echo(hint, err=True)
+    effective_full = full or get_output_controls().full
+    if not effective_full and len(serialized.encode("utf-8")) > _LARGE_PAYLOAD_THRESHOLD_BYTES:
+        from poe2brain.pob.slim import large_payload_stderr_hint
+
+        hint = large_payload_stderr_hint(serialized, full=False)
+        if hint:
+            typer.echo(hint, err=True)
 
 
 _logger = logging.getLogger(__name__)
@@ -112,6 +109,74 @@ def _maybe_print_tty_update_notice() -> None:
         mark_update_notified(upd.latest_version)
 
 
+def _attach_cli_runtime_notices(payload: dict[str, Any]) -> dict[str, Any]:
+    mcp_common = sys.modules.get("poe2brain.mcp.common")
+    if mcp_common is not None:
+        return mcp_common.attach_runtime_notices(payload)
+
+    from poe2brain import __version__
+    from poe2brain.config import POE2_PATCH
+    from poe2brain.setup.updater import get_update_status, parse_version_tuple
+
+    notices: list[dict[str, Any]] = []
+    if get_game_realm() is None:
+        notices.append(
+            {
+                "code": "game_realm_unset",
+                "message": (
+                    "Game realm is unset. Ask whether the player plays 国服 (cn) or "
+                    "国际服 (international), then call poe2_init "
+                    "(or `poe2 init <cn|international>`)."
+                ),
+                "action": "poe2_init",
+            }
+        )
+    upd = get_update_status(cached_only=True)
+    auto_updated_to = getattr(upd, "auto_updated_to", None)
+    has_auto_updated = bool(
+        auto_updated_to
+        and parse_version_tuple(auto_updated_to) > parse_version_tuple(__version__)
+    )
+    if upd.patch_outdated:
+        live = upd.live_poe2_patch or upd.latest_poe2_patch
+        notice: dict[str, Any] = {
+            "code": "patch_outdated",
+            "message": (
+                f"PoE2 {live} is live (local gamedata targets {POE2_PATCH}). "
+                "Warn the player before quoting mechanics or stats."
+            ),
+            "local_patch": POE2_PATCH,
+            "live_patch": live,
+            "upgrade_command": upd.upgrade_command,
+            "mcp_reload_hint": upd.mcp_reload_hint,
+        }
+        if has_auto_updated:
+            notice["auto_updated_to"] = auto_updated_to
+        notices.append(notice)
+    if has_auto_updated:
+        notices.append(
+            {
+                "code": "auto_updated",
+                "message": (
+                    f"poe2brain auto-updated to v{auto_updated_to} in the background "
+                    f"(running v{__version__}). {upd.mcp_reload_hint}"
+                ),
+                "current_version": __version__,
+                "auto_updated_to": auto_updated_to,
+                "mcp_reload_hint": upd.mcp_reload_hint,
+            }
+        )
+    if not notices:
+        return payload
+    return {**payload, "_runtime_notices": notices}
+
+
+def _close_loaded_pob_services() -> None:
+    mcp_common = sys.modules.get("poe2brain.mcp.common")
+    if mcp_common is not None:
+        mcp_common.close_pob_services()
+
+
 def _run_cli(
     json_output: bool,
     compute_fn: Callable[[], Any],
@@ -148,6 +213,8 @@ def _run_cli(
                 _choose_first_realm()
             result = compute_fn()
             if is_zh_language(eff_lang) and isinstance(result, dict):
+                from poe2brain.i18n.resolver import chinese_build_report
+
                 result = chinese_build_report(
                     result,
                     display=not json_output,
@@ -156,6 +223,8 @@ def _run_cli(
         except typer.Exit:
             raise
         except Exception as exc:
+            from poe2brain.mcp_server import format_domain_error
+
             err_payload = format_domain_error(
                 exc, lang=eff_lang, open_browser=True if _CLI_OPEN_BROWSER else None
             )
@@ -178,7 +247,7 @@ def _run_cli(
                 result.model_dump(mode="json") if hasattr(result, "model_dump") else result
             )
             if include_runtime_notices and isinstance(out_payload, dict):
-                out_payload = attach_runtime_notices(out_payload)
+                out_payload = _attach_cli_runtime_notices(out_payload)
             _emit_json(out_payload, full=full_output)
         else:
             render_fn(result)
@@ -188,7 +257,7 @@ def _run_cli(
                 _maybe_print_tty_update_notice()
     finally:
         _CLI_OPEN_BROWSER = False
-        close_pob_services()
+        _close_loaded_pob_services()
 
 
 def _read_item_input(
@@ -232,6 +301,8 @@ def _choose_first_realm() -> None:
         getattr(cli_pkg, "_prompt_realm", _prompt_realm) if cli_pkg is not None else _prompt_realm
     )
     if cli_sys.stdin.isatty() and cli_sys.stderr.isatty() and get_game_realm() is None:
+        from poe2brain.mcp_server import poe2_init
+
         poe2_init(prompt_fn())
 
 

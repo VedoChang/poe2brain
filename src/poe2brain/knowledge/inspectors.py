@@ -31,7 +31,13 @@ from poe2brain.knowledge.zh_aliases import (
     translate_zh_query,
 )
 from poe2brain.models.common import Poe2Model
-from poe2brain.models.knowledge import BaseItemSummary, GemSummary, UniqueSummary
+from poe2brain.models.knowledge import (
+    BaseItemSummary,
+    CompanionSearchReport,
+    CompanionSummary,
+    GemSummary,
+    UniqueSummary,
+)
 
 
 class GemInspection(GemSummary):
@@ -1100,3 +1106,167 @@ def search_runeforge(db: GamedataDB, query: str, limit: int = 12) -> list[Runefo
         [*params, probe_terms[0], f"{probe_terms[0]}%", limit],
     )
     return [row_to_runeforge(db, r) for r in rows]
+
+
+def _row_to_companion(row: sqlite3.Row) -> CompanionSummary:
+    cat = str(row["monster_category"] or "")
+    return CompanionSummary(
+        id=str(row["id"]),
+        name=str(row["name"]),
+        monster_category=cat,
+        is_tameable_beast=(cat.lower() == "beast"),
+        spectre_spirit=int(row["spectre_spirit"]) if row["spectre_spirit"] is not None else None,
+        companion_spirit_pct=(
+            float(row["companion_spirit_pct"])
+            if row["companion_spirit_pct"] is not None
+            else None
+        ),
+        life_mult=float(row["life_mult"] or 1.0),
+        damage_mult=float(row["damage_mult"] or 1.0),
+        attack_time=float(row["attack_time"] or 1.5),
+        move_speed=int(row["move_speed"] or 0),
+        resists=json.loads(row["resists_json"]) if row["resists_json"] else {},
+        spawn_locations=json.loads(row["spawn_locations_json"])
+        if row["spawn_locations_json"]
+        else [],
+        monster_tags=json.loads(row["monster_tags_json"]) if row["monster_tags_json"] else [],
+        skills=json.loads(row["skills_json"]) if row["skills_json"] else [],
+    )
+
+
+def inspect_companion(
+    db: GamedataDB,
+    query: str | None = None,
+    *,
+    tameable: bool = False,
+    category: str | None = None,
+    max_spirit: int | None = None,
+    max_spirit_pct: float | None = None,
+    limit: int = 15,
+) -> CompanionSearchReport:
+    """Search PoE2 0.5.5 Spectres & Tame Beast companions from verified SQLite gamedata."""
+    total_row = db.query_one("SELECT COUNT(*) AS c FROM spectres")
+    beasts_row = db.query_one(
+        "SELECT COUNT(*) AS c FROM spectres WHERE lower(monster_category) = 'beast'"
+    )
+    total_catalog = int(total_row["c"]) if total_row is not None else 0
+    total_beasts = int(beasts_row["c"]) if beasts_row is not None else 0
+
+    clean_q = translate_zh_query(query.strip()) if (query and query.strip()) else None
+    clean_cat = category.strip() if (category and category.strip()) else None
+
+    if limit <= 0:
+        return CompanionSearchReport(
+            patch=POE2_PATCH,
+            query=clean_q,
+            tameable_only=tameable,
+            category=clean_cat,
+            total_catalog=total_catalog,
+            total_tameable_beasts=total_beasts,
+            matched_count=0,
+            count=0,
+            companions=[],
+        )
+
+    where_clauses: list[str] = []
+    params: list[Any] = []
+    if tameable:
+        where_clauses.append("lower(monster_category) = 'beast'")
+    elif clean_cat:
+        where_clauses.append("lower(monster_category) = lower(?)")
+        params.append(clean_cat)
+    if max_spirit is not None:
+        where_clauses.append("spectre_spirit IS NOT NULL AND spectre_spirit <= ?")
+        params.append(int(max_spirit))
+    if max_spirit_pct is not None:
+        where_clauses.append("companion_spirit_pct IS NOT NULL AND companion_spirit_pct <= ?")
+        params.append(float(max_spirit_pct))
+
+    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    rows = db.query_all(f"SELECT * FROM spectres {where_sql}", params)
+
+    scored: list[tuple[float, CompanionSummary]] = []
+    if clean_q:
+        q_low = clean_q.lower()
+        q_tokens = [
+            t.lower() for t in extract_query_tokens(clean_q) if t.lower() not in FTS_STOPWORDS
+        ]
+        if not q_tokens:
+            q_tokens = [q_low]
+        for r in rows:
+            name_low = str(r["name"] or "").lower()
+            cat_low = str(r["monster_category"] or "").lower()
+            loc_low = str(r["spawn_locations_json"] or "").lower()
+            tags_low = str(r["monster_tags_json"] or "").lower()
+            skills_low = str(r["skills_json"] or "").lower()
+            id_low = str(r["id"] or "").lower()
+            hay = f"{name_low} {cat_low} {loc_low} {tags_low} {skills_low} {id_low}"
+            if not all(tok in hay for tok in q_tokens):
+                continue
+            pts = 0.0
+            if name_low == q_low:
+                pts += 100.0
+            elif name_low.startswith(q_low):
+                pts += 65.0
+            elif q_low in name_low:
+                pts += 45.0
+            if all(tok in name_low for tok in q_tokens):
+                pts += 30.0
+            if any(tok in loc_low for tok in q_tokens):
+                pts += 18.0
+            if any(tok in tags_low or tok in skills_low for tok in q_tokens):
+                pts += 12.0
+            comp = _row_to_companion(r)
+            if comp.spawn_locations:
+                pts += 5.0
+            pts += comp.damage_mult * 2.0 + comp.life_mult
+            scored.append((pts, comp))
+        scored.sort(
+            key=lambda x: (
+                -x[0],
+                -(1 if x[1].spawn_locations else 0),
+                x[1].companion_spirit_pct or 999.0,
+                x[1].name,
+            )
+        )
+    else:
+        for r in rows:
+            comp = _row_to_companion(r)
+            # Prioritize monsters with known spawn locations, then strong damage/life & efficiency
+            has_spawn = 1.0 if comp.spawn_locations else 0.0
+            score = has_spawn * 100.0 + comp.damage_mult * 10.0 + comp.life_mult * 4.0
+            scored.append((score, comp))
+        scored.sort(
+            key=lambda x: (
+                -x[0],
+                x[1].companion_spirit_pct or 999.0,
+                x[1].spectre_spirit or 999,
+                x[1].name,
+            )
+        )
+
+    matched_count = len(scored)
+    top_companions = [comp for _sc, comp in scored[:limit]]
+
+    tame_row = db.query_one(
+        "SELECT description FROM gems "
+        "WHERE lower(name) = 'tame beast' AND description IS NOT NULL LIMIT 1"
+    )
+    tame_rule = (
+        str(tame_row["description"])
+        if tame_row is not None and tame_row["description"]
+        else CompanionSearchReport.model_fields["tame_beast_rule"].default
+    )
+
+    return CompanionSearchReport(
+        patch=POE2_PATCH,
+        query=clean_q,
+        tameable_only=tameable,
+        category=clean_cat,
+        total_catalog=total_catalog,
+        total_tameable_beasts=total_beasts,
+        matched_count=matched_count,
+        count=len(top_companions),
+        companions=top_companions,
+        tame_beast_rule=tame_rule,
+    )

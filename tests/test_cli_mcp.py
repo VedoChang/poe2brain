@@ -154,7 +154,9 @@ def test_skill_readme_mcp_and_cli_1_to_1_parity() -> None:
         ["pob", "spirit", "--help"],
         ["pob", "tree", "--help"],
         ["pob", "ablate", "--help"],
+        ["pob", "verify", "--help"],
         ["pob", "daemon", "--help"],
+        ["trade", "link", "--help"],
         ["craft", "next", "--help"],
         ["craft", "sweetspot", "--help"],
         ["craft", "omens", "--help"],
@@ -325,11 +327,32 @@ def test_mature_filter_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert result["injected_override_blocks"] == 0
     assert result["sound_pack"] is None
     assert result["healed_basetypes"] == ["Fist of Kalguur"]
-    assert "Copyright (c) 2026 NeverSink" in result["filter_text"]
-    assert "SetTextColor 11 22 33" in result["filter_text"]
-    assert "PlayAlertSound 4 173" in result["filter_text"]
+    assert "filter_text" not in result
+    assert result["out_path"] == str(out)
+    assert result["filter_bytes"] > 0
+    assert result["line_count"] > 0
+    written = out.read_text(encoding="utf-8")
+    assert "Copyright (c) 2026 NeverSink" in written
+    assert "SetTextColor 11 22 33" in written
+    assert "PlayAlertSound 4 173" in written
+    out2 = tmp_path / "mine_inc.filter"
+    run_inc = CliRunner().invoke(
+        app,
+        [
+            "filter",
+            "restyle",
+            str(out),
+            "--base-only",
+            "--out",
+            str(out2),
+            "--include-text",
+            "--json",
+        ],
+    )
+    assert run_inc.exit_code == 0, run_inc.stdout
+    assert json.loads(run_inc.stdout)["filter_text"] == written
     branch = mcp_mod.poe2_filter_restyle(source=str(out), base_only=True)
-    assert branch["filter_text"] == result["filter_text"]
+    assert branch["filter_text"] == written
     source = branch["filter_text"] + 'Import "addon.filter" Optional\nHide\n\tBaseType == "Gold"\n'
     recolored = mcp_mod.poe2_filter_restyle(source=source, base_only=True, theme="cyberpunk_neon")
     assert "SetTextColor 11 22 33" not in recolored["filter_text"]
@@ -343,7 +366,7 @@ def test_mature_filter_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         source='Show\n\tBaseType == "神圣石"\n', base_only=True, out_path=str(out)
     )
     assert not unsupported["ok"]
-    assert out.read_text(encoding="utf-8") == result["filter_text"]
+    assert out.read_text(encoding="utf-8") == written
 
 
 def test_cli_wiki_and_trade_parse(isolated_cli_env: dict[str, str]) -> None:
@@ -565,10 +588,29 @@ def test_cli_craft_odds_plan_and_removed_lever_structured_error(
     )
     assert prof_res.exit_code == 0, prof_res.stdout
     prof_data = json.loads(prof_res.stdout)
+    assert prof_data["_payload_mode"] == "slim"
     assert prof_data["total_recipes_evaluated"] >= 2
     assert prof_data["profitable_count"] >= 1
-    assert prof_data["top_overall"][0]["expected_roi_pct"] > 0.0
-    assert len(prof_data["top_overall"][0]["execution_steps"]) >= 3
+    assert prof_data["evaluations"][0]["expected_roi_pct"] > 0.0
+
+    prof_full_res = runner.invoke(
+        app,
+        [
+            "craft",
+            "profit",
+            "--budget",
+            "low",
+            "--offline-prices",
+            "--sims",
+            "250",
+            "--full",
+            "--json",
+        ],
+    )
+    assert prof_full_res.exit_code == 0, prof_full_res.stdout
+    prof_full = json.loads(prof_full_res.stdout)
+    assert prof_full["top_overall"][0]["expected_roi_pct"] > 0.0
+    assert len(prof_full["top_overall"][0]["execution_steps"]) >= 3
 
     half_finished = (
         "Item Class: Body Armours\nRarity: Rare\nVortex Mantle\nHexer's Robe\n--------\n"
@@ -1467,13 +1509,14 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
             await session.initialize()
             tools_resp = await session.list_tools()
             names = {t.name for t in tools_resp.tools}
-            assert len(names) == 57
+            assert len(names) == 61
             assert {
                 "poe2_status",
                 "poe2_farming_strategy",
                 "poe2_inspect_ascendancy",
                 "poe2_meta_ladder",
                 "poe2_regex",
+                "poe2_trade_link",
                 "poe2_tablet_plan",
                 "poe2_relic_plan",
                 "poe2_pob_compare",
@@ -1486,6 +1529,8 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
                 "poe2_pob_spirit",
                 "poe2_pob_tree",
                 "poe2_pob_ablate",
+                "poe2_pob_undo",
+                "poe2_pob_redo",
                 "poe2_craft_next",
                 "poe2_craft_sweetspot",
                 "poe2_craft_omens",
@@ -1591,6 +1636,19 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
             wh_json = json.loads(wh_res.content[0].text)  # type: ignore[union-attr]
             assert wh_json["brick_regex"]["char_length"] <= 50
             assert wh_json["char_length"] <= 50
+
+            tl_res = await session.call_tool(
+                "poe2_trade_link",
+                {
+                    "preset": "triple_flat_ring",
+                    "max_price": "5d",
+                    "live": False,
+                },
+            )
+            tl_json = json.loads(tl_res.content[0].text)  # type: ignore[union-attr]
+            assert tl_json["preset"] == "triple_flat_ring"
+            assert tl_json["category"] == "accessory.ring"
+            assert "?q=" in tl_json["trade_url"]
 
             td_res = await session.call_tool(
                 "poe2_triage_dump",

@@ -61,23 +61,40 @@ return function(ctx)
 		}
 	end
 
-	local function collectSwapWarnings(newOut, item)
+	local function collectSwapWarnings(baseOut, newOut, item)
 		local warnings = {}
-		if safeNum(newOut.SpiritUnreserved, 0) < 0 then
-			warnings[#warnings + 1] = string.format("Insufficient Spirit after swap (SpiritUnreserved = %.0f)", safeNum(newOut.SpiritUnreserved, 0))
+		local baseSpiritUnres = safeNum(baseOut and baseOut.SpiritUnreserved, 0)
+		local newSpiritUnres = safeNum(newOut.SpiritUnreserved, 0)
+		if newSpiritUnres < 0 and (baseSpiritUnres >= 0 or newSpiritUnres < baseSpiritUnres) then
+			warnings[#warnings + 1] = string.format("Insufficient Spirit after swap (SpiritUnreserved = %.0f)", newSpiritUnres)
 		end
-		if item and item.requirements then
-			local reqStr = tonumber(item.requirements.strMod or item.requirements.str) or 0
-			local reqDex = tonumber(item.requirements.dexMod or item.requirements.dex) or 0
-			local reqInt = tonumber(item.requirements.intMod or item.requirements.int) or 0
-			if reqStr > safeNum(newOut.Str, 0) then
-				warnings[#warnings + 1] = string.format("Unmet Strength requirement (%d required, %.0f available)", reqStr, safeNum(newOut.Str, 0))
+		local attrSpecs = {
+			{ key = "Str", itemKey = "str", label = "Strength" },
+			{ key = "Dex", itemKey = "dex", label = "Dexterity" },
+			{ key = "Int", itemKey = "int", label = "Intelligence" },
+		}
+		for _, spec in ipairs(attrSpecs) do
+			local newHave = safeNum(newOut[spec.key], 0)
+			local itemReq = 0
+			if item and item.requirements then
+				itemReq = tonumber(item.requirements[spec.itemKey .. "Mod"] or item.requirements[spec.itemKey]) or 0
 			end
-			if reqDex > safeNum(newOut.Dex, 0) then
-				warnings[#warnings + 1] = string.format("Unmet Dexterity requirement (%d required, %.0f available)", reqDex, safeNum(newOut.Dex, 0))
+			if itemReq > newHave then
+				warnings[#warnings + 1] = string.format(
+					"Unmet %s requirement for item (%d required, %.0f available)",
+					spec.label, itemReq, newHave
+				)
 			end
-			if reqInt > safeNum(newOut.Int, 0) then
-				warnings[#warnings + 1] = string.format("Unmet Intelligence requirement (%d required, %.0f available)", reqInt, safeNum(newOut.Int, 0))
+			local baseHave = safeNum(baseOut and baseOut[spec.key], 0)
+			local baseReq = safeNum(baseOut and baseOut["Req" .. spec.key], 0)
+			local newReq = safeNum(newOut["Req" .. spec.key], 0)
+			local baseDeficit = math.max(0, baseReq - baseHave)
+			local newDeficit = math.max(0, newReq - newHave)
+			if newDeficit > 0 and (baseDeficit == 0 or newDeficit > baseDeficit) and (itemReq <= newHave or newReq > itemReq) then
+				warnings[#warnings + 1] = string.format(
+					"Unmet build %s requirement after swap (%.0f required, %.0f available, was %.0f/%.0f)",
+					spec.label, newReq, newHave, baseHave, baseReq
+				)
 			end
 		end
 		for _, elem in ipairs({ "Fire", "Cold", "Lightning" }) do
@@ -150,7 +167,7 @@ return function(ctx)
 			newOut = calcFunc({ repSlotName = targetSlot, repItem = item }, true)
 		end
 		local comp = buildStatComparison(baseOut, newOut)
-		local warnings = collectSwapWarnings(newOut, item)
+		local warnings = collectSwapWarnings(baseOut, newOut, item)
 
 		return {
 			ok = true,

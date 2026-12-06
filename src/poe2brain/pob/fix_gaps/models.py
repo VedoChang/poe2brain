@@ -60,3 +60,5 @@ class GapFixReport(Poe2Model):
     steps: list[GapFixStep] = Field(default_factory=list)
     next_gear_recommendations: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    applied: bool = False
+    applied_mutations: list[str] = Field(default_factory=list)

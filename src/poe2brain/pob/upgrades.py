@@ -23,6 +23,7 @@ from poe2brain.models.builds import (
 from poe2brain.models.common import Poe2Model
 from poe2brain.models.trade import TradeListing
 from poe2brain.pob.bridge import Pob2BridgeError
+from poe2brain.pob.cn import normalize_item_text_for_pob2
 
 if TYPE_CHECKING:
     from poe2brain.pob.service import BuildService
@@ -202,6 +203,60 @@ class LiveSlotUpgradeReport(Poe2Model):
 
 _RAW_SPIRIT_PROP_RE = re.compile(r"^Spirit:\s*(\d+)", re.IGNORECASE | re.MULTILINE)
 _RAW_SPIRIT_MOD_RE = re.compile(r"(?<!-)\+(\d+)\s+to\s+Spirit\b", re.IGNORECASE)
+_MANGLED_LABEL_RE = re.compile(r"\?{2,}|\ufffd")
+
+
+def _extract_item_nameplate(item_text: str | None) -> tuple[str | None, str | None]:
+    """Extract `(title, base_name)` from PoB2 or clipboard item text preserving UTF-8."""
+    if not item_text:
+        return None, None
+    lines = [ln.strip() for ln in item_text.replace("\r\n", "\n").splitlines()]
+    rarity_idx: int | None = None
+    for idx, ln in enumerate(lines):
+        if ln.lower().startswith("rarity:"):
+            rarity_idx = idx
+            break
+    if rarity_idx is None:
+        return None, None
+    nameplate: list[str] = []
+    for ln in lines[rarity_idx + 1 :]:
+        if not ln:
+            continue
+        if ln == "--------" or ":" in ln:
+            break
+        nameplate.append(ln)
+        if len(nameplate) >= 2:
+            break
+    if len(nameplate) >= 2:
+        return nameplate[0], nameplate[1]
+    if len(nameplate) == 1:
+        return nameplate[0], None
+    return None, None
+
+
+def _clean_candidate_label(
+    raw_label: Any,
+    item_text: str | None,
+    *,
+    base_name: Any = None,
+) -> str | None:
+    """Replace Lua ASCII-sanitized `?`-mangled labels with the clean UTF-8 item title."""
+    lbl_str = str(raw_label).strip() if raw_label not in (None, "") else None
+    if lbl_str and not _MANGLED_LABEL_RE.search(lbl_str):
+        return lbl_str
+    title, parsed_base = _extract_item_nameplate(item_text)
+    base_str = parsed_base
+    if not base_str and base_name not in (None, ""):
+        cand_base = str(base_name).strip()
+        if cand_base and not _MANGLED_LABEL_RE.search(cand_base):
+            base_str = cand_base
+    if title and base_str and title != base_str:
+        return f"{title}, {base_str}"
+    if title:
+        return title
+    if base_str:
+        return base_str
+    return lbl_str
 
 
 def _equipped_slot_spirit(
@@ -272,12 +327,25 @@ def _to_item_upgrade_diff(
         ehp_per_ex = round(ehp_delta / price_exalted, 4)
 
     warnings = [str(w) for w in (raw.get("warnings") or []) if str(w).strip()]
+    sp_before_raw = before.get("SpiritUnreserved")
+    spirit_unreserved_before: int | None = (
+        int(round(float(sp_before_raw))) if sp_before_raw is not None else None
+    )
     sp_after_raw = after.get("SpiritUnreserved")
     spirit_unreserved_after: int | None = (
         int(round(float(sp_after_raw))) if sp_after_raw is not None else None
     )
+    spirit_already_overflowing = (
+        spirit_unreserved_before is not None and spirit_unreserved_before < 0
+    )
     if spirit_unreserved_after is not None:
-        breaks_spirit = spirit_unreserved_after < 0
+        if spirit_unreserved_before is not None:
+            breaks_spirit = (spirit_unreserved_after < 0) and (
+                spirit_unreserved_before >= 0
+                or spirit_unreserved_after < spirit_unreserved_before
+            )
+        else:
+            breaks_spirit = spirit_unreserved_after < 0
     else:
         breaks_spirit = any("insufficient spirit" in w.lower() for w in warnings)
 
@@ -303,14 +371,47 @@ def _to_item_upgrade_diff(
         uncaps_resists = any("resistance uncapped" in w.lower() for w in warnings)
 
     breaks_attrs = any("unmet " in w.lower() and "requirement" in w.lower() for w in warnings)
+    for attr_key, attr_label in (
+        ("Str", "Strength"),
+        ("Dex", "Dexterity"),
+        ("Int", "Intelligence"),
+    ):
+        a_have = after.get(attr_key)
+        a_req = after.get(f"Req{attr_key}")
+        if a_have is None or a_req is None:
+            continue
+        a_have_i = int(round(float(a_have)))
+        a_req_i = int(round(float(a_req)))
+        a_def = max(0, a_req_i - a_have_i)
+        b_have = before.get(attr_key)
+        b_req = before.get(f"Req{attr_key}")
+        if b_have is not None and b_req is not None:
+            b_def = max(0, int(round(float(b_req))) - int(round(float(b_have))))
+        else:
+            b_def = 0
+        if a_def > 0 and (b_def == 0 or a_def > b_def):
+            breaks_attrs = True
+            if not any(
+                "unmet " in w.lower() and attr_label.lower() in w.lower() for w in warnings
+            ):
+                warnings.append(
+                    f"Unmet build {attr_label} requirement after swap "
+                    f"({a_req_i} required, {a_have_i} available)"
+                )
+
     is_brick = breaks_spirit or uncaps_resists or breaks_attrs
 
     cand_info = raw.get("candidate") or {}
-    label = raw.get("label") or cand_info.get("name") or raw.get("id")
+    raw_label = raw.get("label") or cand_info.get("name") or raw.get("id")
+    label = _clean_candidate_label(
+        raw_label,
+        item_text,
+        base_name=cand_info.get("baseName"),
+    )
 
     return ItemUpgradeDiff(
         equipment_slot=str(raw.get("targetSlot") or "Unknown"),
-        candidate_label=str(label) if label else None,
+        candidate_label=label,
         candidate_item_text=item_text,
         price_exalted=price_exalted,
         full_dps_before=full_before,
@@ -329,7 +430,9 @@ def _to_item_upgrade_diff(
         mana_delta=float(delta.get("Mana") or 0.0),
         spirit_unreserved_delta=int(round(float(delta.get("SpiritUnreserved") or 0.0))),
         spirit_unreserved_after=spirit_unreserved_after,
+        spirit_already_overflowing=spirit_already_overflowing,
         breaks_spirit=breaks_spirit,
+        breaks_attrs=breaks_attrs,
         uncaps_resists=uncaps_resists,
         is_brick=is_brick,
         phys_max_hit_delta=float(delta.get("PhysicalMaximumHitTaken") or 0.0),
@@ -844,13 +947,14 @@ def diff_item(
     label: str | None = None,
     price_exalted: float | None = None,
 ) -> ItemUpgradeDiff:
-    params: dict[str, Any] = {"slot": slot, "itemText": item_text}
+    pob_item_text = normalize_item_text_for_pob2(item_text)
+    params: dict[str, Any] = {"slot": slot, "itemText": pob_item_text}
     if target_slot is not None:
         params["targetSlot"] = target_slot
     if label is not None:
         params["label"] = label
     raw = service.bridge.call("diff_item", params)
-    return _to_item_upgrade_diff(raw, item_text=item_text, price_exalted=price_exalted)
+    return _to_item_upgrade_diff(raw, item_text=pob_item_text, price_exalted=price_exalted)
 
 
 def diff_items_batch(
@@ -866,19 +970,20 @@ def diff_items_batch(
 
     for idx, entry in enumerate(items, start=1):
         if isinstance(entry, str):
-            item_txt = entry
+            item_txt = normalize_item_text_for_pob2(entry)
             req: dict[str, Any] = {"id": str(idx), "itemText": item_txt}
             if target_slot is not None:
                 req["targetSlot"] = target_slot
             prices_by_idx[idx] = None
             texts_by_idx[idx] = item_txt
         else:
-            item_txt = str(
+            raw_txt = str(
                 entry.get("itemText")
                 or entry.get("item_text")
                 or entry.get("pob_item_text")
                 or ""
             )
+            item_txt = normalize_item_text_for_pob2(raw_txt)
             req = {
                 "id": str(entry.get("id") or idx),
                 "itemText": item_txt,

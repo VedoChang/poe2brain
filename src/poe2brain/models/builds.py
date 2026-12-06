@@ -107,6 +107,18 @@ class BuildStats(Poe2Model):
     lightning_resist: float = Field(
         default=0.0, validation_alias=AliasChoices("lightning_resist", "LightningResist")
     )
+    fire_resist_overcap: float | None = Field(
+        default=None,
+        validation_alias=AliasChoices("fire_resist_overcap", "FireResistOverCap"),
+    )
+    cold_resist_overcap: float | None = Field(
+        default=None,
+        validation_alias=AliasChoices("cold_resist_overcap", "ColdResistOverCap"),
+    )
+    lightning_resist_overcap: float | None = Field(
+        default=None,
+        validation_alias=AliasChoices("lightning_resist_overcap", "LightningResistOverCap"),
+    )
     missing_fire_resist: float = Field(
         default=0.0, validation_alias=AliasChoices("missing_fire_resist", "MissingFireResist")
     )
@@ -119,6 +131,10 @@ class BuildStats(Poe2Model):
     )
     chaos_resist: float = Field(
         default=0.0, validation_alias=AliasChoices("chaos_resist", "ChaosResist")
+    )
+    chaos_resist_overcap: float | None = Field(
+        default=None,
+        validation_alias=AliasChoices("chaos_resist_overcap", "ChaosResistOverCap"),
     )
     chaos_immune: bool = Field(
         default=False, validation_alias=AliasChoices("chaos_immune", "ChaosInoculation")
@@ -330,6 +346,16 @@ class UnmodeledMechanicWarning(Poe2Model):
     reason: str
 
 
+class VaalLimbAudit(Poe2Model):
+    equipped_limbs: list[str] = Field(default_factory=list)
+    limb_count: int = 0
+    dps_loss_on_death: float | None = None
+    dps_loss_pct: float | None = None
+    ehp_loss_on_death: float | None = None
+    ehp_loss_pct: float | None = None
+    summary: str = ""
+
+
 class DewateredAudit(Poe2Model):
     slot_name: str = "main"
     configured_boss: str | None = None
@@ -352,6 +378,9 @@ class DewateredAudit(Poe2Model):
     bottleneck_codes: list[str] = Field(default_factory=list)
     hc_rip_risks: list[HcRipRisk] = Field(default_factory=list)
     attribute_margins: dict[str, int] = Field(default_factory=dict)
+    resist_overcaps: dict[str, float] = Field(default_factory=dict)
+    inactive_bonded_items: list[str] = Field(default_factory=list)
+    vaal_limb_audit: VaalLimbAudit | None = None
     weapon_swap_audit: WeaponSwapAudit | None = None
     pinnacle_ready: bool = True
 
@@ -389,8 +418,25 @@ class RuneSocketRecommendation(Poe2Model):
     can_overwrite_in_socket: bool = True
 
 
+class SlotRuneCandidate(Poe2Model):
+    rank: int = 1
+    equipment_slot: str
+    augment_name: str
+    effect_summary: str
+    sockets_filled: int = 1
+    dps_delta: float = 0.0
+    dps_pct: float = 0.0
+    ehp_delta: float = 0.0
+    ehp_pct: float = 0.0
+    spirit_delta: int = 0
+    unit_cost_exalted: float | None = None
+    total_cost_exalted: float | None = None
+    can_overwrite_in_socket: bool = True
+
+
 class RuneOptimizationReport(Poe2Model):
     slot_name: str = "main"
+    equip_slot: str | None = None
     objective: str = "balanced"
     league: str | None = ""
     total_available_sockets: int = 0
@@ -398,6 +444,7 @@ class RuneOptimizationReport(Poe2Model):
     weapon_sockets: int = 0
     resist_deficits_before: dict[str, float] = Field(default_factory=dict)
     recommendations: list[RuneSocketRecommendation] = Field(default_factory=list)
+    slot_candidates: list[SlotRuneCandidate] = Field(default_factory=list)
     estimated_total_cost_exalted: float | None = None
     pob_verified_dps_delta: float = 0.0
     pob_verified_ehp_delta: float = 0.0
@@ -552,7 +599,9 @@ class ItemUpgradeDiff(Poe2Model):
     mana_delta: float = 0.0
     spirit_unreserved_delta: int = 0
     spirit_unreserved_after: int | None = None
+    spirit_already_overflowing: bool = False
     breaks_spirit: bool = False
+    breaks_attrs: bool = False
     uncaps_resists: bool = False
     is_brick: bool = False
     phys_max_hit_delta: float = 0.0

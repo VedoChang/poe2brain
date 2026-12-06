@@ -389,14 +389,57 @@ def bootstrap_pob2_cmd(
             ),
         ),
     ] = None,
+    slim: Annotated[
+        bool,
+        typer.Option(
+            "--slim",
+            help=(
+                "Strip PoB2 .git history and GUI-only image/font assets after verifying "
+                "headless LuaJIT works."
+            ),
+        ),
+    ] = False,
     json_output: JsonOpt = False,
 ) -> None:
     """Bootstrap local headless LuaJIT + PathOfBuilding-PoE2 runtime."""
+
+    def _compute() -> dict[str, Any]:
+        if not slim:
+            return run_bootstrap_script(
+                force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir
+            )
+        import json as _json
+
+        from poe2brain.pob.bootstrap import bootstrap_pob2_runtime
+
+        paths = bootstrap_pob2_runtime(
+            force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir, slim=True
+        )
+        freed_bytes = 0
+        manifest_path = paths.root_dir / "manifest.json"
+        if manifest_path.is_file():
+            try:
+                manifest = _json.loads(manifest_path.read_text(encoding="utf-8"))
+                if isinstance(manifest, dict):
+                    freed_bytes = int(manifest.get("slim_bytes_freed") or 0)
+            except (OSError, ValueError):
+                freed_bytes = 0
+        status = collect_engine_status()
+        freed_mb = freed_bytes / (1024 * 1024)
+        return {
+            "ok": True,
+            "slim": True,
+            "slim_bytes_freed": freed_bytes,
+            "output": (
+                f"PoB2 runtime ready (slim, freed {freed_mb:.1f} MB) "
+                f"at {paths.root_dir} (src={paths.src_dir})"
+            ),
+            "status": status.model_dump(mode="json"),
+        }
+
     _run_cli(
         json_output,
-        lambda: run_bootstrap_script(
-            force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir
-        ),
+        _compute,
         lambda d: console.print(d["output"]),
     )
 

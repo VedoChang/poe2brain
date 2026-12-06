@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections import deque
 from collections.abc import Mapping
@@ -14,14 +15,31 @@ from pydantic import Field
 from poe2brain.knowledge.tree import PassiveTree, load_passive_tree
 from poe2brain.models.builds import BuildStats
 from poe2brain.models.common import Poe2Model
+from poe2brain.pob.bridge import Pob2BridgeError
 
 if TYPE_CHECKING:
     from poe2brain.pob.service import BuildService
 
-AblationKind = Literal["node", "gem", "item", "config"]
-AblationScope = Literal["all", "node", "gem", "item", "config"]
+AblationKind = Literal["node", "gem", "item", "config", "affix"]
+AblationScope = Literal["all", "node", "gem", "item", "config", "affix"]
 
-_VALID_SCOPES: frozenset[str] = frozenset({"all", "node", "gem", "item", "config"})
+_VALID_SCOPES: frozenset[str] = frozenset({"all", "node", "gem", "item", "config", "affix"})
+_AFFIX_TAG_PREFIX_RE = re.compile(r"^(?:\{[^}]+\}\s*)+")
+_ITEM_FOOTER_FLAGS: frozenset[str] = frozenset(
+    {
+        "corrupted",
+        "twice corrupted",
+        "mirrored",
+        "split",
+        "unidentified",
+        "desecrated",
+        "sanctified",
+        "historic",
+        "relic unique",
+        "foil unique",
+        "--------",
+    }
+)
 
 _CORE_GEAR_SLOT_ORDER: dict[str, int] = {
     "Weapon 1": 0,
@@ -153,12 +171,37 @@ class AblationItem(Poe2Model):
     notes: list[str] = Field(default_factory=list)
 
 
+class PairwiseAblationItem(Poe2Model):
+    """Measured pairwise synergy when removing two build components simultaneously via CoW."""
+
+    first_kind: AblationKind
+    first_target_id: str
+    first_label: str
+    second_kind: AblationKind
+    second_target_id: str
+    second_label: str
+    first_dps_delta_pct: float
+    second_dps_delta_pct: float
+    combined_dps_delta_pct: float
+    additive_expected_pct: float
+    synergy_dps_pct: float
+    first_ehp_delta_pct: float
+    second_ehp_delta_pct: float
+    combined_ehp_delta_pct: float
+    additive_expected_ehp_pct: float
+    synergy_ehp_pct: float
+    notes: list[str] = Field(default_factory=list)
+
+
 class BuildAblationReport(Poe2Model):
     slot: str = "main"
     kind: str = "all"
+    equip_slot: str | None = None
+    item_name: str | None = None
     baseline_dps: float = 0.0
     baseline_ehp: float = 0.0
     entries: list[AblationItem] = Field(default_factory=list)
+    pairwise_entries: list[PairwiseAblationItem] = Field(default_factory=list)
     complete: bool = True
     total_candidates: int = 0
     evaluated_candidates: int = 0
@@ -324,6 +367,71 @@ def _compute_orphaned_nodes_map(
         orphans_by_id[nid] = (comp - {nid}) - visited
 
     return orphans_by_id
+
+
+def _compute_orphaned_nodes_for_subset(
+    tree_graph: PassiveTree,
+    alloc_set: set[int],
+    removed_ids: set[int],
+    *,
+    class_name: str | None = None,
+) -> set[int]:
+    """Compute exact remaining nodes orphaned when removing all nodes in `removed_ids`."""
+    roots: set[int] = {
+        nid
+        for nid in alloc_set
+        if (node := tree_graph.nodes.get(nid)) is not None
+        and (node.is_class_start or node.is_ascendancy_start)
+    }
+    if class_name:
+        cls_info = tree_graph.get_class(class_name)
+        if cls_info and cls_info.start_node_id is not None and cls_info.start_node_id in alloc_set:
+            roots.add(cls_info.start_node_id)
+
+    effective_removed = (removed_ids & alloc_set) - roots
+    if not effective_removed:
+        return set()
+
+    induced: dict[int, set[int]] = {
+        u: {v for v in tree_graph.adjacency.get(u, ()) if v in alloc_set and v != u}
+        for u in alloc_set
+    }
+
+    comp_id_by_node: dict[int, int] = {}
+    components: list[set[int]] = []
+    for u in sorted(alloc_set):
+        if u in comp_id_by_node:
+            continue
+        cid = len(components)
+        comp: set[int] = set()
+        queue: deque[int] = deque([u])
+        comp_id_by_node[u] = cid
+        while queue:
+            cur = queue.popleft()
+            comp.add(cur)
+            for nbr in induced[cur]:
+                if nbr not in comp_id_by_node:
+                    comp_id_by_node[nbr] = cid
+                    queue.append(nbr)
+        components.append(comp)
+
+    orphans: set[int] = set()
+    touched_cids = {comp_id_by_node[nid] for nid in effective_removed if nid in comp_id_by_node}
+    for cid in touched_cids:
+        comp = components[cid]
+        comp_roots = comp & roots
+        if not comp_roots:
+            continue
+        visited: set[int] = set(comp_roots)
+        queue = deque(comp_roots)
+        while queue:
+            cur = queue.popleft()
+            for nbr in induced[cur]:
+                if nbr not in effective_removed and nbr not in visited:
+                    visited.add(nbr)
+                    queue.append(nbr)
+        orphans |= (comp - effective_removed) - visited
+    return orphans
 
 
 def _ablate_gems(
@@ -850,6 +958,662 @@ def _ablate_configs(
     return items, total, skipped, notes_out
 
 
+def _extract_ablatable_affixes_detailed(
+    raw_text: str,
+) -> list[tuple[int, str, str, str, int, bool]]:
+    """Parse PoB2 item raw text into `(idx, group, clean, without_text, line_idx, is_implicit)`."""
+    lines = raw_text.splitlines()
+    if not lines:
+        return []
+
+    implicits_idx: int | None = None
+    implicit_count = 0
+    for idx, ln in enumerate(lines):
+        stripped = ln.strip()
+        if stripped.startswith("Implicits:"):
+            implicits_idx = idx
+            m = re.search(r"\d+", stripped)
+            if m:
+                implicit_count = int(m.group(0))
+            break
+
+    affixes: list[tuple[int, str, str, str, int, bool]] = []
+    if implicits_idx is not None:
+        imp_start = implicits_idx + 1
+        imp_end = min(len(lines), imp_start + implicit_count)
+        for line_idx in range(imp_start, imp_end):
+            raw_line = lines[line_idx].strip()
+            if not raw_line:
+                continue
+            low = raw_line.lower()
+            if "{rune}" in low:
+                group = "rune"
+            elif "{enchant}" in low:
+                group = "enchant"
+            else:
+                group = "implicit"
+            clean = _AFFIX_TAG_PREFIX_RE.sub("", raw_line).strip() or raw_line
+            new_lines = list(lines)
+            new_lines[implicits_idx] = f"Implicits: {max(0, implicit_count - 1)}"
+            del new_lines[line_idx]
+            affixes.append((len(affixes) + 1, group, clean, "\n".join(new_lines), line_idx, True))
+        exp_start = imp_end
+    else:
+        exp_start = min(3, len(lines))
+
+    for line_idx in range(exp_start, len(lines)):
+        raw_line = lines[line_idx].strip()
+        if not raw_line:
+            continue
+        low = raw_line.lower()
+        if low in _ITEM_FOOTER_FLAGS or low.startswith(("limited to:", "note:", "radius:")):
+            continue
+        if "{fractured}" in low:
+            group = "fractured"
+        elif "{crafted}" in low:
+            group = "crafted"
+        elif "{desecrated}" in low:
+            group = "desecrated"
+        else:
+            group = "explicit"
+        clean = _AFFIX_TAG_PREFIX_RE.sub("", raw_line).strip() or raw_line
+        new_lines = list(lines)
+        del new_lines[line_idx]
+        affixes.append((len(affixes) + 1, group, clean, "\n".join(new_lines), line_idx, False))
+
+    return affixes
+
+
+def _remove_affix_lines(
+    raw_text: str,
+    removals: list[tuple[int, bool]],
+) -> str:
+    """Remove multiple `(line_idx, is_implicit)` affix lines simultaneously from PoB2 item text."""
+    lines = raw_text.splitlines()
+    implicits_idx: int | None = None
+    implicit_count = 0
+    for idx, ln in enumerate(lines):
+        stripped = ln.strip()
+        if stripped.startswith("Implicits:"):
+            implicits_idx = idx
+            m = re.search(r"\d+", stripped)
+            if m:
+                implicit_count = int(m.group(0))
+            break
+
+    imp_removed = sum(1 for _li, is_imp in removals if is_imp)
+    if implicits_idx is not None and imp_removed > 0:
+        lines[implicits_idx] = f"Implicits: {max(0, implicit_count - imp_removed)}"
+
+    for line_idx in sorted({li for li, _ in removals}, reverse=True):
+        if 0 <= line_idx < len(lines):
+            del lines[line_idx]
+
+    return "\n".join(lines)
+
+
+def _extract_ablatable_affixes(raw_text: str) -> list[tuple[int, str, str, str]]:
+    """Parse PoB2 item raw text into `(affix_idx, mod_group, clean_line, text_without_affix)`."""
+    detailed = _extract_ablatable_affixes_detailed(raw_text)
+    return [(idx, group, clean, text_without) for idx, group, clean, text_without, _, _ in detailed]
+
+
+def _ablate_affixes(
+    service: BuildService,
+    slot: str,
+    inspected: Mapping[str, Any],
+    base_stats: BuildStats,
+    max_candidates: int,
+    *,
+    equip_slot: str,
+) -> tuple[list[AblationItem], int, list[str], list[str], str, str]:
+    raw_items = [it for it in (inspected.get("items") or ()) if isinstance(it, Mapping)]
+    target_low = equip_slot.strip().lower()
+    matched_item = next(
+        (it for it in raw_items if str(it.get("slot") or "").strip().lower() == target_low),
+        None,
+    )
+    if matched_item is None:
+        raise ValueError(f"Slot {slot!r} has no equipped item in {equip_slot!r}.")
+
+    canonical_slot = str(matched_item["slot"])
+    item_name = str(
+        matched_item.get("title")
+        or matched_item.get("name")
+        or matched_item.get("baseName")
+        or canonical_slot
+    )
+    raw_text = str(matched_item.get("raw") or "")
+    if not raw_text.strip():
+        raise ValueError(f"Equipped item in {canonical_slot!r} has no raw PoB2 item text.")
+
+    all_affixes = _extract_ablatable_affixes(raw_text)
+    notes_out: list[str] = []
+    if len(all_affixes) > max_candidates:
+        notes_out.append(
+            f"Affix candidates capped to {max_candidates}/{len(all_affixes)} mods on "
+            f"{canonical_slot} ({item_name})."
+        )
+    selected = all_affixes[:max_candidates]
+    if not selected:
+        return [], 0, [], notes_out, canonical_slot, item_name
+
+    total = len(selected)
+    base_dps = base_stats.effective_dps
+    base_ehp = base_stats.total_ehp
+    items: list[AblationItem] = []
+    skipped: list[str] = []
+
+    batch_payload = [
+        {
+            "id": f"affix:{canonical_slot}:{idx}",
+            "label": clean_line,
+            "targetSlot": canonical_slot,
+            "itemText": variant_text,
+        }
+        for idx, _group, clean_line, variant_text in selected
+    ]
+
+    diffs_by_idx: dict[int, Any] = {}
+    used_batch = False
+    try:
+        diffs = service.diff_items_batch(batch_payload, target_slot=canonical_slot, slot=slot)
+        if len(diffs) == len(selected):
+            for (idx, _group, _clean, _var), diff_obj in zip(selected, diffs, strict=True):
+                diffs_by_idx[idx] = diff_obj
+            used_batch = True
+    except Exception:
+        used_batch = False
+
+    if used_batch:
+        for idx, group, clean_line, _variant_text in selected:
+            diff_obj = diffs_by_idx.get(idx)
+            target_id = f"affix:{canonical_slot}:{idx}"
+            if diff_obj is None:
+                skipped.append(f"{target_id}:{clean_line} (batch diff missing)")
+                continue
+            dps_after = float(diff_obj.full_dps_after)
+            ehp_after = float(diff_obj.total_ehp_after)
+            dps_pct = _pct_delta(base_dps, dps_after)
+            ehp_pct = _pct_delta(base_ehp, ehp_after)
+            sp_delta_raw = float(diff_obj.spirit_unreserved_delta)
+            spirit_delta = round(sp_delta_raw, 2) if abs(sp_delta_raw) > 1e-9 else None
+
+            item_notes = [f"{group} mod on {canonical_slot} ({item_name})."]
+            if abs(float(diff_obj.life_delta)) >= 1.0:
+                item_notes.append(f"Life Δ={diff_obj.life_delta:+.0f}.")
+            if abs(float(diff_obj.es_delta)) >= 1.0:
+                item_notes.append(f"ES Δ={diff_obj.es_delta:+.0f}.")
+            res_bits = [
+                f"{rk} {rv:+.0f}%"
+                for rk, rv in (diff_obj.resist_deltas or {}).items()
+                if abs(float(rv)) >= 1.0
+            ]
+            if res_bits:
+                item_notes.append("Resists Δ: " + ", ".join(res_bits) + ".")
+            if diff_obj.uncaps_resists:
+                item_notes.append("Removing this affix uncaps resistances.")
+            if diff_obj.breaks_spirit:
+                item_notes.append("Removing this affix causes Spirit overflow.")
+            if (
+                abs(dps_pct) < 0.05
+                and abs(ehp_pct) < 0.05
+                and spirit_delta is None
+                and not res_bits
+            ):
+                item_notes.append("Zero measured DPS/EHP impact in PoB2.")
+
+            items.append(
+                AblationItem(
+                    kind="affix",
+                    target_id=target_id,
+                    label=f"[{group}] {clean_line}",
+                    dps_before=round(base_dps, 2),
+                    dps_after=round(dps_after, 2),
+                    dps_delta_pct=dps_pct,
+                    ehp_before=round(base_ehp, 2),
+                    ehp_after=round(ehp_after, 2),
+                    ehp_delta_pct=ehp_pct,
+                    spirit_delta=spirit_delta,
+                    notes=item_notes,
+                )
+            )
+    else:
+        with service._scratch_slot(slot, prefix="ablate_affix", restore_slot=slot) as tmp:
+            for idx, group, clean_line, variant_text in selected:
+                target_id = f"affix:{canonical_slot}:{idx}"
+                try:
+                    after = service.equip_item(variant_text, target_slot=canonical_slot, slot=tmp)
+                except Exception as exc:
+                    skipped.append(f"{target_id}:{clean_line} ({exc})")
+                    continue
+                finally:
+                    try:
+                        _restore_scratch(service, slot, tmp)
+                    except (Pob2BridgeError, OSError):
+                        pass
+
+                dps_pct = _pct_delta(base_dps, after.effective_dps)
+                ehp_pct = _pct_delta(base_ehp, after.total_ehp)
+                sp_diff = float(after.spirit_unreserved - base_stats.spirit_unreserved)
+                spirit_delta = round(sp_diff, 2) if abs(sp_diff) > 1e-9 else None
+                item_notes = [f"{group} mod on {canonical_slot} ({item_name})."]
+                if abs(dps_pct) < 0.05 and abs(ehp_pct) < 0.05 and spirit_delta is None:
+                    item_notes.append("Zero measured DPS/EHP impact in PoB2.")
+                items.append(
+                    AblationItem(
+                        kind="affix",
+                        target_id=target_id,
+                        label=f"[{group}] {clean_line}",
+                        dps_before=round(base_dps, 2),
+                        dps_after=round(after.effective_dps, 2),
+                        dps_delta_pct=dps_pct,
+                        ehp_before=round(base_ehp, 2),
+                        ehp_after=round(after.total_ehp, 2),
+                        ehp_delta_pct=ehp_pct,
+                        spirit_delta=spirit_delta,
+                        notes=item_notes,
+                    )
+                )
+
+    return items, total, skipped, notes_out, canonical_slot, item_name
+
+
+def _make_pairwise_item(
+    first: AblationItem,
+    second: AblationItem,
+    *,
+    base_dps: float,
+    after_dps: float,
+    base_ehp: float,
+    after_ehp: float,
+) -> PairwiseAblationItem:
+    comb_dps_pct = _pct_delta(base_dps, after_dps)
+    add_dps_pct = round(first.dps_delta_pct + second.dps_delta_pct, 2)
+    syn_dps_pct = round(comb_dps_pct - add_dps_pct, 2)
+
+    comb_ehp_pct = _pct_delta(base_ehp, after_ehp)
+    add_ehp_pct = round(first.ehp_delta_pct + second.ehp_delta_pct, 2)
+    syn_ehp_pct = round(comb_ehp_pct - add_ehp_pct, 2)
+
+    notes: list[str] = []
+    if syn_dps_pct <= -1.0:
+        notes.append(
+            f"Compounding DPS cliff ({syn_dps_pct:+.2f}% extra loss vs "
+            f"additive {add_dps_pct:+.2f}%)."
+        )
+    elif syn_dps_pct >= 1.0:
+        notes.append(
+            f"Multiplicative/sub-additive DPS overlap ({syn_dps_pct:+.2f}% vs "
+            f"additive {add_dps_pct:+.2f}%)."
+        )
+    if syn_ehp_pct <= -1.0:
+        notes.append(
+            f"Compounding EHP cliff ({syn_ehp_pct:+.2f}% extra loss vs "
+            f"additive {add_ehp_pct:+.2f}%)."
+        )
+    elif syn_ehp_pct >= 1.0:
+        notes.append(
+            f"Sub-additive EHP overlap ({syn_ehp_pct:+.2f}% vs additive {add_ehp_pct:+.2f}%)."
+        )
+
+    return PairwiseAblationItem(
+        first_kind=first.kind,
+        first_target_id=first.target_id,
+        first_label=first.label,
+        second_kind=second.kind,
+        second_target_id=second.target_id,
+        second_label=second.label,
+        first_dps_delta_pct=first.dps_delta_pct,
+        second_dps_delta_pct=second.dps_delta_pct,
+        combined_dps_delta_pct=comb_dps_pct,
+        additive_expected_pct=add_dps_pct,
+        synergy_dps_pct=syn_dps_pct,
+        first_ehp_delta_pct=first.ehp_delta_pct,
+        second_ehp_delta_pct=second.ehp_delta_pct,
+        combined_ehp_delta_pct=comb_ehp_pct,
+        additive_expected_ehp_pct=add_ehp_pct,
+        synergy_ehp_pct=syn_ehp_pct,
+        notes=notes,
+    )
+
+
+def _evaluate_pairwise_ablations(
+    service: BuildService,
+    slot: str,
+    inspected: Mapping[str, Any],
+    base_stats: BuildStats,
+    top_entries: list[AblationItem],
+    *,
+    equip_slot: str | None = None,
+) -> tuple[list[PairwiseAblationItem], list[str]]:
+    """Evaluate simultaneous CoW removal of every unordered pair `(i, j)` in `top_entries`."""
+    if len(top_entries) < 2:
+        return [], []
+
+    pair_indices = [
+        (i, j) for i in range(len(top_entries)) for j in range(i + 1, len(top_entries))
+    ]
+    base_dps = base_stats.effective_dps
+    base_ehp = base_stats.total_ehp
+    out: list[PairwiseAblationItem] = []
+    notes_out: list[str] = []
+
+    # Fast batch path when all entries are affixes on the same equipped slot
+    if all(e.kind == "affix" for e in top_entries) and equip_slot:
+        raw_items = [it for it in (inspected.get("items") or ()) if isinstance(it, Mapping)]
+        matched = next(
+            (
+                it
+                for it in raw_items
+                if str(it.get("slot") or "").strip().lower() == equip_slot.strip().lower()
+            ),
+            None,
+        )
+        raw_text = str(matched.get("raw") or "") if matched is not None else ""
+        canonical_slot = str(matched["slot"]) if matched is not None else equip_slot
+        detailed = _extract_ablatable_affixes_detailed(raw_text)
+        line_meta_by_id = {
+            f"affix:{canonical_slot}:{idx}": (line_idx, is_imp)
+            for idx, _grp, _clean, _var, line_idx, is_imp in detailed
+        }
+
+        batch_items: list[dict[str, Any]] = []
+        valid_pairs: list[tuple[AblationItem, AblationItem, str]] = []
+        for i, j in pair_indices:
+            e1, e2 = top_entries[i], top_entries[j]
+            m1 = line_meta_by_id.get(e1.target_id)
+            m2 = line_meta_by_id.get(e2.target_id)
+            if m1 is None or m2 is None:
+                continue
+            combined_text = _remove_affix_lines(raw_text, [m1, m2])
+            valid_pairs.append((e1, e2, combined_text))
+            batch_items.append(
+                {
+                    "id": f"pair:{e1.target_id}+{e2.target_id}",
+                    "label": f"{e1.label} + {e2.label}",
+                    "targetSlot": canonical_slot,
+                    "itemText": combined_text,
+                }
+            )
+
+        if valid_pairs:
+            used_batch = False
+            try:
+                diffs = service.diff_items_batch(
+                    batch_items, target_slot=canonical_slot, slot=slot
+                )
+                if len(diffs) == len(valid_pairs):
+                    for (e1, e2, _txt), diff_obj in zip(valid_pairs, diffs, strict=True):
+                        out.append(
+                            _make_pairwise_item(
+                                e1,
+                                e2,
+                                base_dps=base_dps,
+                                after_dps=float(diff_obj.full_dps_after),
+                                base_ehp=base_ehp,
+                                after_ehp=float(diff_obj.total_ehp_after),
+                            )
+                        )
+                    used_batch = True
+            except Exception:
+                used_batch = False
+
+            if not used_batch:
+                with service._scratch_slot(slot, prefix="ablate_pair", restore_slot=slot) as tmp:
+                    for idx_p, (e1, e2, combined_text) in enumerate(valid_pairs):
+                        if idx_p > 0:
+                            service.clone_slot(slot, tmp, activate=False)
+                        try:
+                            service.bridge.call(
+                                "equip_item",
+                                {
+                                    "slot": tmp,
+                                    "targetSlot": canonical_slot,
+                                    "itemText": combined_text,
+                                },
+                            )
+                            after = service.get_stats(slot=tmp)
+                        except Exception as exc:
+                            notes_out.append(
+                                f"Skipped pair ({e1.target_id}, {e2.target_id}): {exc}"
+                            )
+                            continue
+                        out.append(
+                            _make_pairwise_item(
+                                e1,
+                                e2,
+                                base_dps=base_dps,
+                                after_dps=after.effective_dps,
+                                base_ehp=base_ehp,
+                                after_ehp=after.total_ehp,
+                            )
+                        )
+        out.sort(
+            key=lambda p: (
+                -(abs(p.synergy_dps_pct) + 0.5 * abs(p.synergy_ehp_pct)),
+                p.combined_dps_delta_pct,
+                p.first_target_id,
+                p.second_target_id,
+            )
+        )
+        return out, notes_out
+
+    # Prepare optional metadata needed by node / gem / config removals
+    needs_nodes = any(e.kind == "node" for e in top_entries)
+    needs_gems = any(e.kind == "gem" for e in top_entries)
+    tree_graph: PassiveTree | None = None
+    alloc_set: set[int] = set()
+    use_tree_graph = False
+    if needs_nodes:
+        tree_block = inspected.get("tree") or {}
+        alloc_set = {
+            int(nid) for nid in (tree_block.get("allocatedNodeIds") or ()) if int(nid) < 65536
+        }
+        try:
+            tree_graph = load_passive_tree()
+            graph_has_edges = len(alloc_set) >= 2 and any(
+                bool(tree_graph.adjacency.get(nid, frozenset()) & alloc_set) for nid in alloc_set
+            )
+            use_tree_graph = graph_has_edges or len(alloc_set) <= 1
+        except (FileNotFoundError, OSError, ValueError):
+            tree_graph = None
+            use_tree_graph = False
+
+    base_xml: str | None = None
+    gem_lookup: dict[str, tuple[int, int, str, str | None, str | None]] = {}
+    if needs_gems:
+        try:
+            base_xml = service.export_build(slot, fmt="xml")
+        except Exception as exc:
+            notes_out.append(f"Could not export XML for pairwise gem ablation: {exc}")
+            base_xml = None
+        skills_block = inspected.get("skills") or {}
+        for grp in skills_block.get("socketGroups") or ():
+            if not isinstance(grp, Mapping):
+                continue
+            g_grp_idx = int(grp.get("index") or 1)
+            for gem in grp.get("gems") or ():
+                if not isinstance(gem, Mapping):
+                    continue
+                g_idx = int(gem.get("index") or 0)
+                gname = str(gem.get("name") or gem.get("nameSpec") or f"Support #{g_idx}").strip()
+                tid = f"gem:{g_grp_idx}:{g_idx}:{gname}"
+                gem_lookup[tid] = (
+                    g_grp_idx,
+                    g_idx,
+                    gname,
+                    str(gem["gemId"]) if gem.get("gemId") else None,
+                    str(gem["skillId"]) if gem.get("skillId") else None,
+                )
+
+    cfg_input = dict((inspected.get("config") or {}).get("input") or {})
+
+    # Fast read-only path when all entries are passive nodes
+    if all(e.kind == "node" for e in top_entries):
+        for i, j in pair_indices:
+            e1, e2 = top_entries[i], top_entries[j]
+            try:
+                nid1 = int(e1.target_id.removeprefix("node:"))
+                nid2 = int(e2.target_id.removeprefix("node:"))
+                if use_tree_graph and tree_graph is not None:
+                    orphans = _compute_orphaned_nodes_for_subset(
+                        tree_graph,
+                        alloc_set,
+                        {nid1, nid2},
+                        class_name=base_stats.class_name,
+                    )
+                    remove_ids = sorted({nid1, nid2} | orphans)
+                    diff = service.diff_passive_nodes(
+                        remove_node_ids=remove_ids,
+                        slot=slot,
+                        include_dependents=False,
+                    )
+                else:
+                    diff = service.diff_passive_nodes(
+                        remove_node_ids=[nid1, nid2],
+                        slot=slot,
+                        include_dependents=True,
+                    )
+            except Exception as exc:
+                notes_out.append(f"Skipped pair ({e1.target_id}, {e2.target_id}): {exc}")
+                continue
+            after_map = diff.get("after") or {}
+            after_dps = _extract_stat_float(
+                after_map, "EffectiveDPS", "FullDPS", "CombinedDPS", "TotalDPS"
+            )
+            after_ehp = _extract_stat_float(after_map, "TotalEHP")
+            out.append(
+                _make_pairwise_item(
+                    e1,
+                    e2,
+                    base_dps=base_dps,
+                    after_dps=after_dps,
+                    base_ehp=base_ehp,
+                    after_ehp=after_ehp,
+                )
+            )
+        out.sort(
+            key=lambda p: (
+                -(abs(p.synergy_dps_pct) + 0.5 * abs(p.synergy_ehp_pct)),
+                p.combined_dps_delta_pct,
+                p.first_target_id,
+                p.second_target_id,
+            )
+        )
+        return out, notes_out
+
+    with service._scratch_slot(slot, prefix="ablate_pair", restore_slot=slot) as tmp:
+        for pair_pos, (i, j) in enumerate(pair_indices):
+            e1, e2 = top_entries[i], top_entries[j]
+            pair_entries = (e1, e2)
+            gem_entries = [e for e in pair_entries if e.kind == "gem"]
+            non_gem_entries = [e for e in pair_entries if e.kind != "gem"]
+
+            try:
+                if gem_entries:
+                    if base_xml is None:
+                        raise RuntimeError("Base XML unavailable for gem ablation.")
+                    xml_cur = base_xml
+                    target_group_idx: int | None = None
+                    for ge in gem_entries:
+                        meta = gem_lookup.get(ge.target_id)
+                        if meta is None:
+                            parts = ge.target_id.split(":", 3)
+                            if len(parts) != 4:
+                                raise RuntimeError(f"Unparseable gem target {ge.target_id!r}")
+                            meta = (int(parts[1]), int(parts[2]), parts[3], None, None)
+                        g_grp_idx, g_idx, gname, gem_id, skill_id = meta
+                        target_group_idx = g_grp_idx
+                        toggled = _disable_gem_in_xml(
+                            xml_cur,
+                            group_index=g_grp_idx,
+                            gem_index=g_idx,
+                            gem_name=gname,
+                            gem_id=gem_id,
+                            skill_id=skill_id,
+                        )
+                        if toggled is None:
+                            raise RuntimeError(f"Could not disable {ge.target_id} in XML")
+                        xml_cur = toggled
+                    try:
+                        load_params: dict[str, Any] = {"slot": tmp, "xml": xml_cur}
+                        if target_group_idx is not None:
+                            load_params["skillGroup"] = target_group_idx
+                        service.bridge.call("load_build_xml", load_params)
+                    except Exception:
+                        service.bridge.call("load_build_xml", {"slot": tmp, "xml": xml_cur})
+                elif pair_pos > 0:
+                    service.clone_slot(slot, tmp, activate=False)
+
+                node_ids_to_remove: set[int] = set()
+                for entry in non_gem_entries:
+                    if entry.kind == "item":
+                        eq_s = entry.target_id.removeprefix("item:")
+                        service.bridge.call("unequip_item", {"slot": tmp, "targetSlot": eq_s})
+                    elif entry.kind == "config":
+                        cfg_key = entry.target_id.removeprefix("config:")
+                        if cfg_key == "customMods":
+                            service.bridge.call("set_config", {"slot": tmp, "customMods": ""})
+                        else:
+                            orig_val = cfg_input.get(cfg_key)
+                            if isinstance(orig_val, bool):
+                                service.bridge.call(
+                                    "set_config", {"slot": tmp, "values": {cfg_key: False}}
+                                )
+                            else:
+                                service.bridge.call(
+                                    "set_config",
+                                    {
+                                        "slot": tmp,
+                                        "values": {cfg_key: 0},
+                                        "resetKeys": [cfg_key],
+                                    },
+                                )
+                    elif entry.kind == "node":
+                        node_ids_to_remove.add(int(entry.target_id.removeprefix("node:")))
+
+                if node_ids_to_remove:
+                    if use_tree_graph and tree_graph is not None:
+                        orphans = _compute_orphaned_nodes_for_subset(
+                            tree_graph,
+                            alloc_set,
+                            node_ids_to_remove,
+                            class_name=base_stats.class_name,
+                        )
+                        node_ids_to_remove |= orphans
+                    service.bridge.call(
+                        "dealloc_nodes",
+                        {"slot": tmp, "nodeIds": sorted(node_ids_to_remove)},
+                    )
+
+                after = service.get_stats(slot=tmp)
+            except Exception as exc:
+                notes_out.append(f"Skipped pair ({e1.target_id}, {e2.target_id}): {exc}")
+                continue
+
+            out.append(
+                _make_pairwise_item(
+                    e1,
+                    e2,
+                    base_dps=base_dps,
+                    after_dps=after.effective_dps,
+                    base_ehp=base_ehp,
+                    after_ehp=after.total_ehp,
+                )
+            )
+
+    out.sort(
+        key=lambda p: (
+            -(abs(p.synergy_dps_pct) + 0.5 * abs(p.synergy_ehp_pct)),
+            p.combined_dps_delta_pct,
+            p.first_target_id,
+            p.second_target_id,
+        )
+    )
+    return out, notes_out
+
+
 def ablate_build(
     service: BuildService,
     slot: str = "main",
@@ -857,21 +1621,33 @@ def ablate_build(
     kind: AblationScope = "all",
     top_k: int = 12,
     max_candidates_per_kind: int = 10,
+    equip_slot: str | None = None,
+    pairs: int = 0,
 ) -> BuildAblationReport:
-    """Measure non-destructive DPS, EHP, and Spirit contributions of gems, items, nodes & config.
+    """Measure non-destructive DPS, EHP, and Spirit contributions of gems, items, nodes, config,
+    or individual affixes on a single equipped item (`kind='affix', equip_slot=...`).
+
+    When `pairs >= 2`, also runs pairwise synergy ablation over the top-`pairs` single-factor
+    entries, measuring simultaneous CoW removal vs additive expectation.
 
     Never mutates `slot`: every probe runs in an isolated scratch slot or via PoB2's read-only
-    calculator diff (`diff_passive_nodes`).
+    calculator diff (`diff_passive_nodes` / `diff_items_batch`).
     """
     if kind not in _VALID_SCOPES:
         raise ValueError(
             f"Unsupported ablation kind {kind!r} "
-            "(expected 'all', 'node', 'gem', 'item', or 'config')"
+            "(expected 'all', 'node', 'gem', 'item', 'config', or 'affix')"
+        )
+    if kind == "affix" and not (equip_slot and equip_slot.strip()):
+        raise ValueError(
+            "Pass --equip-slot <Slot> (e.g. 'Weapon 1', 'Body Armour', 'Ring 1') "
+            "when kind='affix'."
         )
     eff_top_k = max(1, int(top_k))
     eff_max = max(1, int(max_candidates_per_kind))
+    eff_pairs = max(0, int(pairs))
 
-    inspected = service.inspect_build(slot, include_item_raw=False)
+    inspected = service.inspect_build(slot, include_item_raw=(kind == "affix"))
     base_stats: BuildStats = inspected["stats"]
     baseline_dps = round(base_stats.effective_dps, 2)
     baseline_ehp = round(base_stats.total_ehp, 2)
@@ -880,26 +1656,50 @@ def ablate_build(
     total_candidates = 0
     skipped_candidates: list[str] = []
     summary_notes: list[str] = []
+    resolved_equip_slot: str | None = None
+    resolved_item_name: str | None = None
 
-    kinds_to_run: tuple[AblationKind, ...] = (
-        ("gem", "item", "node", "config") if kind == "all" else (kind,)
-    )
-
-    runners = {
-        "gem": _ablate_gems,
-        "item": _ablate_items,
-        "node": _ablate_nodes,
-        "config": _ablate_configs,
-    }
-
-    for sub_kind in kinds_to_run:
-        k_items, k_total, k_skipped, k_notes = runners[sub_kind](
-            service, slot, inspected, base_stats, eff_max
+    if kind == "affix":
+        assert equip_slot is not None
+        (
+            k_items,
+            k_total,
+            k_skipped,
+            k_notes,
+            resolved_equip_slot,
+            resolved_item_name,
+        ) = _ablate_affixes(
+            service,
+            slot,
+            inspected,
+            base_stats,
+            eff_max,
+            equip_slot=equip_slot,
         )
         all_items.extend(k_items)
         total_candidates += k_total
         skipped_candidates.extend(k_skipped)
         summary_notes.extend(k_notes)
+    else:
+        kinds_to_run: tuple[AblationKind, ...] = (
+            ("gem", "item", "node", "config") if kind == "all" else (kind,)
+        )
+
+        runners = {
+            "gem": _ablate_gems,
+            "item": _ablate_items,
+            "node": _ablate_nodes,
+            "config": _ablate_configs,
+        }
+
+        for sub_kind in kinds_to_run:
+            k_items, k_total, k_skipped, k_notes = runners[sub_kind](
+                service, slot, inspected, base_stats, eff_max
+            )
+            all_items.extend(k_items)
+            total_candidates += k_total
+            skipped_candidates.extend(k_skipped)
+            summary_notes.extend(k_notes)
 
     all_items.sort(
         key=lambda e: (
@@ -911,6 +1711,24 @@ def ablate_build(
         )
     )
     evaluated_candidates = len(all_items)
+
+    pairwise_entries: list[PairwiseAblationItem] = []
+    if eff_pairs > 0:
+        if eff_pairs < 2 or len(all_items) < 2:
+            summary_notes.append(
+                "Pairwise synergy ablation requires at least 2 entries (--pairs >= 2)."
+            )
+        else:
+            pair_pool = all_items[: min(eff_pairs, len(all_items))]
+            pairwise_entries, pair_notes = _evaluate_pairwise_ablations(
+                service,
+                slot,
+                inspected,
+                base_stats,
+                pair_pool,
+                equip_slot=resolved_equip_slot or equip_slot,
+            )
+            summary_notes.extend(pair_notes)
 
     if total_candidates == 0:
         complete = True
@@ -933,9 +1751,12 @@ def ablate_build(
     return BuildAblationReport(
         slot=slot,
         kind=kind,
+        equip_slot=resolved_equip_slot,
+        item_name=resolved_item_name,
         baseline_dps=baseline_dps,
         baseline_ehp=baseline_ehp,
         entries=all_items[:eff_top_k],
+        pairwise_entries=pairwise_entries,
         complete=complete,
         total_candidates=total_candidates,
         evaluated_candidates=evaluated_candidates,
@@ -949,5 +1770,6 @@ __all__ = [
     "AblationKind",
     "AblationScope",
     "BuildAblationReport",
+    "PairwiseAblationItem",
     "ablate_build",
 ]

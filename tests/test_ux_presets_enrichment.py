@@ -307,7 +307,7 @@ def test_cli_ninja_search_preset_sleeper_json(
             app, ["ninja", "search", "--preset", "sleeper", "--limit", "3", "--json"]
         )
         assert res.exit_code == 0, res.output
-        data = json.loads(res.output)
+        data = json.loads(res.stdout)
         assert data["preset"] == "sleeper"
         assert data["sort_by"] == "sleeper"
         assert len(data["builds"]) == 3

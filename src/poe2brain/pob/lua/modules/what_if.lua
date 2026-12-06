@@ -283,4 +283,158 @@ return function(ctx)
 			stats = ctx.extractStatsTable(),
 		}
 	end
+
+	methods.set_level = function(params)
+		if not params or params.level == nil then
+			error("params.level (1..100) is required", 0)
+		end
+		local lvl = tonumber(params.level)
+		if not lvl or lvl < 1 or lvl > 100 or math.floor(lvl) ~= lvl then
+			error("Invalid character level (must be integer 1..100)", 0)
+		end
+		lvl = math.floor(lvl)
+		local slotName = ctx.normalizeSlotName(params, "slot")
+		local entry = ctx.ensureSlot(slotName, false)
+		local build = ctx.build
+		local prevLvl = math.floor(tonumber(build.characterLevel) or 1)
+		if prevLvl == lvl then
+			return {
+				ok = true,
+				changed = false,
+				slot = slotName,
+				rev = entry.rev,
+				levelBefore = prevLvl,
+				levelAfter = lvl,
+				character = ctx.extractCharacterInfo(),
+				stats = ctx.extractStatsTable(),
+			}
+		end
+		ctx.pushUndoSnapshot(entry)
+		build.characterLevel = lvl
+		build.characterLevelAutoMode = false
+		if build.controls and build.controls.characterLevel and build.controls.characterLevel.SetText then
+			build.controls.characterLevel:SetText(tostring(lvl))
+		end
+		if build.configTab and build.configTab.BuildModList then
+			build.configTab:BuildModList()
+		end
+		ctx.finalizeSlotMutation(entry)
+		return {
+			ok = true,
+			changed = true,
+			slot = slotName,
+			rev = entry.rev,
+			levelBefore = prevLvl,
+			levelAfter = lvl,
+			character = ctx.extractCharacterInfo(),
+			stats = ctx.extractStatsTable(),
+		}
+	end
+
+	methods.validate_config_keys = function(params)
+		local keys = (params and type(params.keys) == "table") and params.keys or {}
+		local meta = ctx.configMetaByVar or {}
+		local known = {}
+		local unknown = {}
+		for _, rawKey in ipairs(keys) do
+			local k = tostring(rawKey)
+			if k == "customMods" or k:sub(1, 5) == "quest" or meta[k] ~= nil then
+				known[#known + 1] = k
+			else
+				unknown[#unknown + 1] = k
+			end
+		end
+		return {
+			known = known,
+			unknown = unknown,
+		}
+	end
+
+	methods.get_weapon_set_cap = function(params)
+		local slotName = ctx.normalizeSlotName(params, "slot")
+		ctx.ensureSlot(slotName, false)
+		local build = ctx.build
+		local baseMax = tonumber(build and build.maxWeaponSets) or 24
+		local mainOut = build and build.calcsTab and build.calcsTab.mainOutput
+		if not mainOut and build and build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.player then
+			mainOut = build.calcsTab.mainEnv.player.output
+		end
+		local extra = math.floor(ctx.safeNum(mainOut and mainOut.PassivePointsToWeaponSetPoints, 0))
+		return {
+			slot = slotName,
+			baseMaxWeaponSetPoints = baseMax,
+			extraWeaponSetPoints = extra,
+			maxWeaponSetPoints = baseMax + extra,
+		}
+	end
+
+	methods.set_socket_group_states = function(params)
+		if not params or type(params.states) ~= "table" then
+			error("params.states (array of {groupIndex, enabled}) is required", 0)
+		end
+		local slotName = ctx.normalizeSlotName(params, "slot")
+		local entry = ctx.ensureSlot(slotName, false)
+		local build = ctx.build
+		local groups = (build and build.skillsTab and build.skillsTab.socketGroupList) or {}
+		local changed = {}
+		local anyChanged = false
+		for _, st in ipairs(params.states) do
+			if type(st) == "table" and st.groupIndex ~= nil then
+				local idx = math.floor(tonumber(st.groupIndex) or 0)
+				local grp = groups[idx]
+				if grp then
+					local wantEnabled = (st.enabled == true)
+					local curEnabled = (grp.enabled ~= false)
+					if curEnabled ~= wantEnabled then
+						if not anyChanged then
+							ctx.pushUndoSnapshot(entry)
+							anyChanged = true
+						end
+						grp.enabled = wantEnabled
+						changed[#changed + 1] = {
+							groupIndex = idx,
+							enabled = wantEnabled,
+							label = tostring(st.skillName or grp.label or ("Group #" .. tostring(idx))),
+						}
+					end
+				end
+			end
+		end
+		if anyChanged then
+			ctx.finalizeSlotMutation(entry)
+		end
+		return {
+			ok = true,
+			slot = slotName,
+			rev = entry.rev,
+			changedCount = #changed,
+			changed = changed,
+			stats = ctx.extractStatsTable(),
+		}
+	end
+
+	methods.mutate_tree = function(params)
+		local slotName = ctx.normalizeSlotName(params, "slot")
+		local res = nil
+		if params and type(params.removeNodeIds) == "table" and #params.removeNodeIds > 0 then
+			res = methods.dealloc_nodes({ slot = slotName, nodeIds = params.removeNodeIds })
+		end
+		if params and type(params.addNodeIds) == "table" and #params.addNodeIds > 0 then
+			res = methods.alloc_nodes({
+				slot = slotName,
+				nodeIds = params.addNodeIds,
+				connectPath = params.connectPath ~= false,
+			})
+		end
+		if res ~= nil then
+			return res
+		end
+		local entry = ctx.ensureSlot(slotName, false)
+		return {
+			ok = true,
+			slot = slotName,
+			rev = entry.rev,
+			stats = ctx.extractStatsTable(),
+		}
+	end
 end

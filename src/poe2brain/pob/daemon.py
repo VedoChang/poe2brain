@@ -22,10 +22,46 @@ from pathlib import Path
 from typing import Any
 
 from poe2brain.config import get_cache_dir
-from poe2brain.pob.bridge import DEFAULT_REQUEST_TIMEOUT_SECONDS, Pob2Bridge, Pob2BridgeError
+from poe2brain.pob.bridge import (
+    DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    MAX_SUMMARY_CACHE_ENTRIES,
+    MAX_UNDO_HISTORY,
+    Pob2Bridge,
+    Pob2BridgeError,
+    SlotHistoryStore,
+    SlotSummaryCache,
+)
 
 POB_AUTO_DAEMON_ENV_VAR: str = "POE2BRAIN_POB_AUTO_DAEMON"
 DEFAULT_DAEMON_IDLE_SHUTDOWN_SECONDS: float = 300.0
+
+_READ_ONLY_RPC_METHODS: frozenset[str] = frozenset(
+    {
+        "ping",
+        "list_slots",
+        "get_build_summary",
+        "export_build_xml",
+        "export_build_code",
+        "export_ggg_build",
+        "list_classes",
+        "search_nodes",
+        "list_valid_supports",
+        "calc_breakdown",
+        "diff_item",
+        "diff_items_batch",
+        "diff_passive_nodes",
+        "rank_passive_notables",
+        "slot_resistance_floors",
+        "slot_stat_weights",
+        "rank_radius_jewel_sockets",
+        "search_passive_tree",
+        "measure_budget_combination",
+        "validate_config_keys",
+        "get_weapon_set_cap",
+        "snapshot_all_slots",
+        "switch_slot",
+    }
+)
 
 
 def default_daemon_socket_path() -> Path:
@@ -219,6 +255,8 @@ class Pob2SocketDaemon:
         self._accept_thread: threading.Thread | None = None
         self._client_threads: set[threading.Thread] = set()
         self._clients_lock = threading.Lock()
+        self._history = SlotHistoryStore(max_depth=MAX_UNDO_HISTORY)
+        self._summary_cache = SlotSummaryCache(maxsize=MAX_SUMMARY_CACHE_ENTRIES)
         _LIVE_DAEMONS.add(self)
 
     @property
@@ -425,11 +463,22 @@ class Pob2SocketDaemon:
                 },
             }
 
+        call_params = params if isinstance(params, dict) else {}
+
         try:
-            result = self._bridge.call(
-                method,
-                params if isinstance(params, dict) else {},
-            )
+            if method == "history_push":
+                result = self._handle_history_push(call_params)
+            elif method == "history_undo":
+                result = self._handle_history_undo(call_params)
+            elif method == "history_redo":
+                result = self._handle_history_redo(call_params)
+            elif method == "history_status":
+                slot_name = str(call_params.get("slot") or "main")
+                result = {"slot": slot_name, **self._history.status(slot_name)}
+            elif method == "summary_cache_stats":
+                result = self._summary_cache.stats()
+            else:
+                result = self._call_bridge_with_cache(method, call_params)
             return {"jsonrpc": "2.0", "id": req_id, "result": result}
         except Pob2BridgeError as exc:
             err_obj: dict[str, Any] = {"message": str(exc)}
@@ -442,6 +491,212 @@ class Pob2SocketDaemon:
                 "id": req_id,
                 "error": {"code": -32000, "message": str(exc)},
             }
+
+    def _call_bridge_with_cache(self, method: str, call_params: dict[str, Any]) -> Any:
+        if method == "get_build_summary":
+            slot_name = str(call_params.get("slot") or "main")
+            epoch = self._bridge.state_epoch
+            cached = self._summary_cache.get(slot_name, call_params, epoch=epoch)
+            if cached is not None:
+                return cached
+            gen = self._summary_cache.slot_generation(slot_name, epoch=epoch)
+            result = self._bridge.call(method, call_params)
+            if isinstance(result, dict):
+                self._summary_cache.put(
+                    slot_name,
+                    call_params,
+                    result,
+                    epoch=self._bridge.state_epoch,
+                    expected_gen=gen,
+                )
+            return result
+
+        if method == "slot_sync_tag":
+            slot_name = str(call_params.get("slot") or "main")
+            set_tag = call_params.get("setTag")
+            result = self._bridge.call(method, call_params)
+            if isinstance(result, dict):
+                if not result.get("exists"):
+                    self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+                else:
+                    raw_tag = result.get("syncTag")
+                    if isinstance(raw_tag, str) and raw_tag:
+                        self._summary_cache.bind_slot_tag(
+                            slot_name,
+                            raw_tag,
+                            rekey_existing=bool(set_tag),
+                        )
+            return result
+
+        if method == "load_build_xml":
+            slot_name = str(call_params.get("slot") or "main")
+            self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+            result = self._bridge.call(method, call_params)
+            explicit_tag = call_params.get("syncTag")
+            if isinstance(explicit_tag, str) and explicit_tag:
+                xml_tag = explicit_tag
+            else:
+                raw_xml = str(call_params.get("xml") or "")
+                xml_tag = hashlib.sha256(raw_xml.encode("utf-8")).hexdigest()
+            self._summary_cache.invalidate_slot(slot_name, new_tag=xml_tag)
+            return result
+
+        if method in ("clone_slot", "copy_main_skill_from_slot"):
+            target_slot = str(call_params.get("target") or "main")
+            self._summary_cache.invalidate_slot(target_slot, clear_tag=True)
+            result = self._bridge.call(method, call_params)
+            self._summary_cache.invalidate_slot(target_slot, clear_tag=True)
+            return result
+
+        if method == "delete_slot":
+            slot_name = str(call_params.get("slot") or "")
+            if slot_name:
+                self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+            result = self._bridge.call(method, call_params)
+            if slot_name:
+                self._history.clear_slot(slot_name)
+                self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+            return result
+
+        if method == "audit_build":
+            is_mutating = bool(call_params.get("apply"))
+            slot_name = str(call_params.get("slot") or "main")
+            if is_mutating:
+                self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+            result = self._bridge.call(method, call_params)
+            if is_mutating:
+                self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+            return result
+
+        if method == "restore_all_slots":
+            self._summary_cache.clear_all()
+            result = self._bridge.call(method, call_params)
+            self._summary_cache.clear_all()
+            return result
+
+        if method == "call_batch":
+            sub_calls = call_params.get("calls")
+            has_mutation = True
+            if isinstance(sub_calls, list):
+                has_mutation = any(
+                    not isinstance(c, dict)
+                    or str(c.get("method") or "") not in _READ_ONLY_RPC_METHODS
+                    for c in sub_calls
+                )
+            if has_mutation:
+                self._summary_cache.clear_all()
+            result = self._bridge.call(method, call_params)
+            if has_mutation:
+                self._summary_cache.clear_all()
+            return result
+
+        if method in _READ_ONLY_RPC_METHODS:
+            return self._bridge.call(method, call_params)
+
+        slot_name = str(call_params.get("slot") or "main")
+        self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+        result = self._bridge.call(method, call_params)
+        self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+        return result
+
+    def _handle_history_push(self, params: dict[str, Any]) -> dict[str, Any]:
+        slot_name = str(params.get("slot") or "main")
+        xml_text = params.get("xml")
+        if not isinstance(xml_text, str) or not xml_text:
+            exported = self._bridge.call("export_build_xml", {"slot": slot_name})
+            xml_text = str(exported.get("xml") or "")
+        u_depth, r_depth = self._history.push(slot_name, xml_text)
+        return {
+            "ok": True,
+            "slot": slot_name,
+            "undoDepth": u_depth,
+            "redoDepth": r_depth,
+            "maxDepth": self._history.max_depth,
+        }
+
+    def _handle_history_undo(self, params: dict[str, Any]) -> dict[str, Any]:
+        slot_name = str(params.get("slot") or "main")
+        if not self._history.has_undo(slot_name):
+            self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+            res = dict(self._bridge.call("undo", {"slot": slot_name}))
+            self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+            res.setdefault("ok", True)
+            res["action"] = "undo"
+            res["maxDepth"] = self._history.max_depth
+            return res
+        cur_xml = str(self._bridge.call("export_build_xml", {"slot": slot_name}).get("xml") or "")
+        popped = self._history.pop_undo(slot_name, cur_xml)
+        if popped is None:
+            raise Pob2BridgeError(f"Nothing to undo in slot '{slot_name}'")
+        prev_xml, u_depth, r_depth = popped
+        self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+        try:
+            loaded = dict(
+                self._bridge.call(
+                    "load_build_xml",
+                    {"slot": slot_name, "xml": prev_xml, "name": slot_name},
+                )
+            )
+        except Exception:
+            self._history.pop_redo(slot_name, prev_xml)
+            raise
+        self._summary_cache.invalidate_slot(
+            slot_name,
+            new_tag=hashlib.sha256(prev_xml.encode("utf-8")).hexdigest(),
+        )
+        loaded.update(
+            {
+                "ok": True,
+                "slot": slot_name,
+                "action": "undo",
+                "undoDepth": u_depth,
+                "redoDepth": r_depth,
+                "maxDepth": self._history.max_depth,
+            }
+        )
+        return loaded
+
+    def _handle_history_redo(self, params: dict[str, Any]) -> dict[str, Any]:
+        slot_name = str(params.get("slot") or "main")
+        if not self._history.has_redo(slot_name):
+            self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+            res = dict(self._bridge.call("redo", {"slot": slot_name}))
+            self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+            res.setdefault("ok", True)
+            res["action"] = "redo"
+            res["maxDepth"] = self._history.max_depth
+            return res
+        cur_xml = str(self._bridge.call("export_build_xml", {"slot": slot_name}).get("xml") or "")
+        popped = self._history.pop_redo(slot_name, cur_xml)
+        if popped is None:
+            raise Pob2BridgeError(f"Nothing to redo in slot '{slot_name}'")
+        next_xml, u_depth, r_depth = popped
+        self._summary_cache.invalidate_slot(slot_name, clear_tag=True)
+        try:
+            loaded = dict(
+                self._bridge.call(
+                    "load_build_xml",
+                    {"slot": slot_name, "xml": next_xml, "name": slot_name},
+                )
+            )
+        except Exception:
+            self._history.pop_undo(slot_name, next_xml)
+            raise
+        self._summary_cache.invalidate_slot(
+            slot_name,
+            new_tag=hashlib.sha256(next_xml.encode("utf-8")).hexdigest(),
+        )
+        loaded.update(
+            {
+                "ok": True,
+                "slot": slot_name,
+                "action": "redo",
+                "undoDepth": u_depth,
+                "redoDepth": r_depth,
+                "maxDepth": self._history.max_depth,
+            }
+        )
+        return loaded
 
     def close(self) -> None:
         self._stop_event.set()
@@ -457,6 +712,7 @@ class Pob2SocketDaemon:
             self._accept_thread = None
 
         self._bridge.close()
+        self._summary_cache.clear_all()
 
         if srv is not None:
             self._unlink_owned_socket()

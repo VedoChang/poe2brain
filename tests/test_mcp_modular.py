@@ -50,6 +50,9 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_pob_spirit",
     "poe2_pob_tree",
     "poe2_pob_ablate",
+    "poe2_pob_undo",
+    "poe2_pob_redo",
+    "poe2_pob_verify",
     "poe2_currency_price",
     "poe2_market_scan",
     "poe2_boss_ev",
@@ -60,6 +63,7 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_find_upgrades",
     "poe2_plan_upgrades",
     "poe2_triage_dump",
+    "poe2_trade_link",
     "poe2_craft_odds",
     "poe2_craft_plan",
     "poe2_scan_craft_profit",
@@ -90,7 +94,7 @@ EXPECTED_SUBMODULES: tuple[str, ...] = (
 
 def test_mcp_tool_registry_exact_count_and_names() -> None:
     registered_names = [fn.__name__ for fn in mcp_server._MCP_TOOL_REGISTRY]
-    assert len(registered_names) == 57
+    assert len(registered_names) == 61
     assert registered_names == EXPECTED_MCP_TOOL_NAMES
     assert mcp_server._MCP_TOOL_REGISTRY is common._MCP_TOOL_REGISTRY
 
@@ -154,6 +158,7 @@ def test_mcp_lang_defaults_none_and_cn_auto_zh_cn(
         "poe2_pob_spirit",
         "poe2_pob_tree",
         "poe2_pob_ablate",
+        "poe2_pob_verify",
         "poe2_ninja_character",
     )
     for name in lang_tools:

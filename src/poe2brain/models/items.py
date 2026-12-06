@@ -120,6 +120,8 @@ class ParsedItem(Poe2Model):
 
     granted_skills: list[str] = Field(default_factory=list)
     mods: list[ParsedMod] = Field(default_factory=list)
+    stale_base_warnings: list[str] = Field(default_factory=list)
+    unrecognized_mods: list[str] = Field(default_factory=list)
     note: str | None = None
 
     @field_validator("rarity", mode="before")

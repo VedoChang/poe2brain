@@ -119,4 +119,7 @@ class SpiritOptimizationReport(Poe2Model):
     infeasible_locks: bool = False
     infeasible_reason: str | None = None
     next_breakpoint: SpiritBreakpoint
+    applied: bool = False
+    applied_changes: list[str] = Field(default_factory=list)
+    pob_verified_unreserved_after: int | None = None
     notes: list[str] = Field(default_factory=list)

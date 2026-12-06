@@ -60,6 +60,29 @@ def _parse_int_stat(val: Any, default: int = 0) -> int:
     return default
 
 
+def _parse_resist_overcap(
+    stats_dict: Mapping[str, Any],
+    elem: str,
+) -> float | None:
+    snake_key = f"{elem.lower()}_resist_overcap"
+    lua_key = f"{elem}ResistOverCap"
+    raw_val = stats_dict.get(snake_key)
+    if raw_val is None:
+        raw_val = stats_dict.get(lua_key)
+    if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+        return round(float(raw_val), 1)
+    total_raw = stats_dict.get(f"{elem}ResistTotal")
+    cap_raw = stats_dict.get(f"{elem}ResistMax")
+    if (
+        isinstance(total_raw, (int, float))
+        and not isinstance(total_raw, bool)
+        and isinstance(cap_raw, (int, float))
+        and not isinstance(cap_raw, bool)
+    ):
+        return round(max(0.0, float(total_raw) - float(cap_raw)), 1)
+    return None
+
+
 def _to_build_stats(
     stats_dict: Mapping[str, Any],
     *,
@@ -297,6 +320,10 @@ def _to_build_stats(
 
     payload: dict[str, Any] = {
         **dict(stats_dict),
+        "fire_resist_overcap": _parse_resist_overcap(stats_dict, "Fire"),
+        "cold_resist_overcap": _parse_resist_overcap(stats_dict, "Cold"),
+        "lightning_resist_overcap": _parse_resist_overcap(stats_dict, "Lightning"),
+        "chaos_resist_overcap": _parse_resist_overcap(stats_dict, "Chaos"),
         "chaos_immune": chaos_immune,
         "movement_speed_mod": round(ms_mod, 4),
         "movement_speed_while_using_skill": round(ms_skill, 4),

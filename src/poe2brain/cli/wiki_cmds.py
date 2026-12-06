@@ -6,21 +6,85 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from rich.table import Table
 
 from poe2brain.cli.common import JsonOpt, _read_item_input, _run_cli, console
 from poe2brain.config import DEFAULT_LEAGUE
-from poe2brain.knowledge.regex import POE2_STASH_REGEX_MAX_CHARS, RegexDomain
+from poe2brain.knowledge.regex.presets import RegexDomain
+from poe2brain.knowledge.regex.syntax import POE2_STASH_REGEX_MAX_CHARS
 from poe2brain.knowledge.relic import RelicToolMode
 from poe2brain.knowledge.tablet import TabletBudget, TabletToolMode
-from poe2brain.mcp_server import (
-    execute_inspect_ascendancy,
-    execute_meta_ladder,
-    execute_regex,
-    execute_relic_plan,
-    execute_tablet_plan,
-    get_knowledge_service,
-)
+
+_LOCAL_KNOWLEDGE_SVC: Any = None
+
+
+def Table(*args: Any, **kwargs: Any) -> Any:
+    from rich.table import Table as _RichTable
+
+    return _RichTable(*args, **kwargs)
+
+
+def _mcp() -> Any:
+    from poe2brain import mcp_server
+
+    return mcp_server
+
+
+def get_knowledge_service() -> Any:
+    global _LOCAL_KNOWLEDGE_SVC
+    if _LOCAL_KNOWLEDGE_SVC is None:
+        from poe2brain.knowledge.service import KnowledgeService
+
+        _LOCAL_KNOWLEDGE_SVC = KnowledgeService()
+    return _LOCAL_KNOWLEDGE_SVC
+
+
+def execute_explain_mechanic(
+    topic: str = "",
+    *,
+    limit: int = 4,
+    compact: bool = False,
+    verify: bool = False,
+) -> dict[str, Any]:
+    svc = get_knowledge_service()
+    clean_topic = topic.strip() if topic else ""
+    if verify:
+        report = svc.verify_mechanics(
+            topic=clean_topic or None,
+            limit=limit if clean_topic else 0,
+        ).model_dump(mode="json")
+        if clean_topic:
+            expl = svc.explain_mechanic(clean_topic, limit=limit, compact=compact).model_dump(
+                mode="json"
+            )
+            report["facts"] = expl["facts"]
+            report["keywords"] = expl["keywords"]
+            report["trap_warnings"] = expl["trap_warnings"]
+        return report
+    return svc.explain_mechanic(clean_topic, limit=limit, compact=compact).model_dump(mode="json")
+
+
+def execute_inspect_companion(**kwargs: Any) -> dict[str, Any]:
+    return get_knowledge_service().inspect_companion(**kwargs).model_dump(mode="json")
+
+
+def execute_inspect_ascendancy(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _mcp().execute_inspect_ascendancy(*args, **kwargs)
+
+
+def execute_meta_ladder(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _mcp().execute_meta_ladder(*args, **kwargs)
+
+
+def execute_regex(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _mcp().execute_regex(*args, **kwargs)
+
+
+def execute_relic_plan(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _mcp().execute_relic_plan(*args, **kwargs)
+
+
+def execute_tablet_plan(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _mcp().execute_tablet_plan(*args, **kwargs)
 
 wiki_app = typer.Typer(
     help="Pillar 1: PoE2 0.5.5 game knowledge, mechanics, gems, bases, uniques, augments.",
@@ -68,28 +132,57 @@ def wiki_search_cmd(
 @wiki_app.command("mechanic")
 def wiki_mechanic_cmd(
     topic: Annotated[
-        str,
+        str | None,
         typer.Argument(
-            help="Mechanic topic or abbreviation (e.g. conversion, block, CI, ES, support)."
+            help="Mechanic topic or abbreviation (omit when using --verify to check all cards)."
         ),
-    ],
+    ] = None,
     limit: Annotated[int, typer.Option("--limit", "-n", help="Max facts/keywords to return.")] = 4,
     compact: Annotated[
         bool,
         typer.Option("--compact", help="Omit verbose keyword popups and duplicate trap warnings."),
     ] = False,
+    verify: Annotated[
+        bool,
+        typer.Option(
+            "--verify",
+            help="Verify Patch 0.5.5 mechanics cards against live SQLite gamedata & PoB2 tables.",
+        ),
+    ] = False,
     json_output: JsonOpt = False,
 ) -> None:
-    """Explain a PoE2 0.5.5 mechanic with anti-hallucination trap warnings and exact formulas."""
+    """Explain a PoE2 0.5.5 mechanic or --verify cards against live SQLite & PoB2 engine tables."""
+    if not verify and (topic is None or not topic.strip()):
+        raise typer.BadParameter("Provide a mechanic topic or pass --verify.")
 
     def _compute() -> dict[str, Any]:
-        return (
-            get_knowledge_service()
-            .explain_mechanic(topic, limit=limit, compact=compact)
-            .model_dump(mode="json")
+        return execute_explain_mechanic(
+            topic or "",
+            limit=limit,
+            compact=compact,
+            verify=verify,
         )
 
     def _render(data: dict[str, Any]) -> None:
+        if verify:
+            pob_str = "SQLite + PoB2 Lua" if data.get("pob2_available") else "SQLite only"
+            console.print(
+                f"[bold cyan]PoE2 {data.get('patch')} Mechanics Verification[/bold cyan] "
+                f"({pob_str} | {data.get('elapsed_ms', 0):.1f} ms)"
+            )
+            console.print(
+                f"  Checked: [bold]{data.get('checked_cards', 0)}[/bold] | "
+                f"[green]Verified: {data.get('verified_count', 0)}[/green] | "
+                f"[dim]Static-only: {data.get('static_only_count', 0)}[/dim] | "
+                f"[red]Conflicts: {data.get('conflict_count', 0)}[/red]"
+            )
+            for c in data.get("conflicts") or []:
+                details = "; ".join(c["conflict_details"])
+                console.print(f"  [red]CONFLICT[/red] {c['slug']}: {details}")
+            for f in data.get("facts") or []:
+                console.print(f"\n[bold]{f['title']}[/bold] ({f['slug']})")
+                console.print(f"  [green]0.5.5 Rule    :[/green] {f['poe2_live_rule']}")
+            return
         console.print(f"[bold cyan]PoE2 0.5.5 Mechanic:[/bold cyan] {topic}")
         for f in data.get("facts", []):
             console.print(f"\n[bold]{f['title']}[/bold] ({f['slug']})")
@@ -99,6 +192,87 @@ def wiki_mechanic_cmd(
                 console.print(f"  [cyan]Formula       :[/cyan] {f['formula_expr']}")
         for kw in data.get("keywords", [])[:3]:
             console.print(f"\n[dim][Keyword] {kw['term']}: {kw['definition']}[/dim]")
+
+    _run_cli(json_output, _compute, _render)
+
+
+@wiki_app.command("companion")
+def wiki_companion_cmd(
+    query: Annotated[
+        str | None,
+        typer.Argument(
+            help="Optional companion/spectre name, spawn area, tag, or skill filter."
+        ),
+    ] = None,
+    tameable: Annotated[
+        bool,
+        typer.Option(
+            "--tameable",
+            help="Filter strictly to Tame Beast eligible Beast-category companions.",
+        ),
+    ] = False,
+    category: Annotated[
+        str | None,
+        typer.Option(
+            "--category",
+            "-c",
+            help="Optional monster category filter (Beast, Humanoid, Undead, Demon, Construct).",
+        ),
+    ] = None,
+    max_spirit: Annotated[
+        int | None,
+        typer.Option("--max-spirit", help="Max flat Bind Spectre Spirit reservation."),
+    ] = None,
+    max_spirit_pct: Annotated[
+        float | None,
+        typer.Option("--max-spirit-pct", help="Max Tame Beast % Spirit reservation."),
+    ] = None,
+    limit: Annotated[int, typer.Option("--limit", "-n", help="Max companions to return.")] = 15,
+    json_output: JsonOpt = False,
+) -> None:
+    """Search PoE2 0.5.5 Bind Spectre & Tame Beast companions with Spirit costs and spawn zones."""
+
+    def _compute() -> dict[str, Any]:
+        return execute_inspect_companion(
+            query=query,
+            tameable=tameable,
+            category=category,
+            max_spirit=max_spirit,
+            max_spirit_pct=max_spirit_pct,
+            limit=limit,
+        )
+
+    def _render(data: dict[str, Any]) -> None:
+        scope = "Tameable Beasts" if data.get("tameable_only") else "Spectres & Companions"
+        table = Table(
+            title=(
+                f"PoE2 {data.get('patch')} {scope} "
+                f"({data.get('count', 0)}/{data.get('matched_count', 0)} matched, "
+                f"catalog={data.get('total_catalog', 0)}, "
+                f"beasts={data.get('total_tameable_beasts', 0)})"
+            )
+        )
+        table.add_column("Name", style="bold cyan")
+        table.add_column("Category")
+        table.add_column("Tameable", justify="center")
+        table.add_column("Spec Sp", justify="right")
+        table.add_column("Comp %", justify="right")
+        table.add_column("Life/Dmg", justify="right")
+        table.add_column("Spawns")
+        for c in data.get("companions") or []:
+            spawns = ", ".join((c.get("spawn_locations") or [])[:2]) or "—"
+            table.add_row(
+                str(c["name"]),
+                str(c["monster_category"]),
+                "Yes" if c.get("is_tameable_beast") else "No",
+                str(c["spectre_spirit"]) if c.get("spectre_spirit") is not None else "—",
+                f"{c['companion_spirit_pct']:.1f}%"
+                if c.get("companion_spirit_pct") is not None
+                else "—",
+                f"{c['life_mult']:.2f}x / {c['damage_mult']:.2f}x",
+                spawns[:48],
+            )
+        console.print(table)
 
     _run_cli(json_output, _compute, _render)
 

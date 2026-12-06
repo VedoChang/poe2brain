@@ -175,42 +175,50 @@ def _summarize_schema(data: Any) -> dict[str, str]:
     return summary
 
 
-def _build_preview(data: Any, *, max_items: int = DEFAULT_SPILL_PREVIEW_ITEMS) -> Any:
+def _build_preview(
+    data: Any,
+    *,
+    max_items: int = DEFAULT_SPILL_PREVIEW_ITEMS,
+    max_keys: int = 12,
+    max_sub_keys: int = 8,
+    max_str: int = 160,
+) -> Any:
     if isinstance(data, Mapping):
         preview: dict[str, Any] = {}
         for idx, (k, v) in enumerate(data.items()):
-            if idx >= 12:
-                preview["_omitted_keys"] = len(data) - 12
+            if idx >= max_keys:
+                preview["_omitted_keys"] = len(data) - max_keys
                 break
             if isinstance(v, list):
                 preview[str(k)] = {
                     "count": len(v),
-                    "head": [_trim_scalar(x) for x in v[:max_items]],
+                    "head": [_trim_scalar(x, max_str=max_str) for x in v[:max_items]],
                 }
             elif isinstance(v, Mapping):
                 preview[str(k)] = {
-                    str(sub_k): _trim_scalar(sub_v) for sub_k, sub_v in list(v.items())[:8]
+                    str(sub_k): _trim_scalar(sub_v, max_str=max_str)
+                    for sub_k, sub_v in list(v.items())[:max_sub_keys]
                 }
             else:
-                preview[str(k)] = _trim_scalar(v)
+                preview[str(k)] = _trim_scalar(v, max_str=max_str)
         return preview
     if isinstance(data, list):
         return {
             "count": len(data),
-            "head": [_trim_scalar(x) for x in data[:max_items]],
+            "head": [_trim_scalar(x, max_str=max_str) for x in data[:max_items]],
         }
-    return _trim_scalar(data)
+    return _trim_scalar(data, max_str=max_str)
 
 
-def _trim_scalar(val: Any) -> Any:
-    if isinstance(val, str) and len(val) > 160:
-        return val[:157] + "..."
+def _trim_scalar(val: Any, *, max_str: int = 160, max_dict_keys: int = 6) -> Any:
+    if isinstance(val, str) and len(val) > max_str:
+        return val[: max(1, max_str - 3)] + "..."
     if isinstance(val, list):
         return f"<list[{len(val)}]>"
     if isinstance(val, Mapping):
         return {
-            str(k): _trim_scalar(v)
-            for k, v in list(val.items())[:6]
+            str(k): _trim_scalar(v, max_str=max_str, max_dict_keys=max_dict_keys)
+            for k, v in list(val.items())[:max_dict_keys]
             if not isinstance(v, (list, Mapping))
         }
     return val
@@ -233,28 +241,127 @@ def _write_spill_file(serialized: str) -> Path:
     return spill_path
 
 
-def _build_truncation_envelope(
+def _dump_json(payload: Any, *, compact: bool) -> str:
+    if compact:
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _fit_truncation_envelope(
     shaped: Any,
-    serialized: str,
+    spill_path: Path,
     byte_len: int,
     limit: int,
-) -> dict[str, Any]:
-    spill_path = _write_spill_file(serialized + "\n")
+    *,
+    compact: bool,
+) -> tuple[dict[str, Any], str]:
     schema = _summarize_schema(shaped)
     top_keys = [k for k in schema if k != "_root"][:6]
     fields_hint = f"--fields {','.join(top_keys[:3])}" if top_keys else "--fields <k1,k2>"
-    return {
+    long_hint = (
+        f"Output exceeded {limit} bytes ({byte_len} bytes written to full_output_path). "
+        f"Narrow with {fields_hint}, --compact, --json-out <file>, or bypass with --full."
+    )
+    short_hint = f"Spilled {byte_len}B -> full_output_path. Use {fields_hint} or --full."
+
+    def _check(env: dict[str, Any]) -> tuple[bool, str]:
+        encoded = _dump_json(env, compact=compact)
+        return len(encoded.encode("utf-8")) <= limit, encoded
+
+    envelope: dict[str, Any] = {
         "truncated": True,
         "bytes": byte_len,
         "max_bytes": limit,
         "full_output_path": str(spill_path),
         "schema_summary": schema,
         "preview": _build_preview(shaped),
-        "hint": (
-            f"Output exceeded {limit} bytes ({byte_len} bytes written to full_output_path). "
-            f"Narrow with {fields_hint}, --compact, --json-out <file>, or bypass with --full."
-        ),
+        "hint": long_hint,
     }
+    fits, encoded = _check(envelope)
+    if fits:
+        return envelope, encoded
+
+    # Stage 1: progressively shrink preview before dropping it.
+    for p_items, p_keys, p_sub, p_str in (
+        (2, 6, 4, 80),
+        (1, 3, 2, 48),
+    ):
+        envelope["preview"] = _build_preview(
+            shaped,
+            max_items=p_items,
+            max_keys=p_keys,
+            max_sub_keys=p_sub,
+            max_str=p_str,
+        )
+        fits, encoded = _check(envelope)
+        if fits:
+            return envelope, encoded
+
+    # Stage 2: drop preview.
+    envelope.pop("preview", None)
+    fits, encoded = _check(envelope)
+    if fits:
+        return envelope, encoded
+
+    # Stage 3: shorten hint.
+    envelope["hint"] = short_hint
+    fits, encoded = _check(envelope)
+    if fits:
+        return envelope, encoded
+
+    # Stage 4: compact schema_summary while keeping top keys.
+    schema_items = list(schema.items())
+    if len(schema_items) > 1:
+        for cap in (8, 4, 2, 1):
+            if cap >= len(schema_items):
+                continue
+            trimmed = dict(schema_items[:cap])
+            trimmed["_more"] = f"+{len(schema_items) - cap} keys"
+            envelope["schema_summary"] = trimmed
+            fits, encoded = _check(envelope)
+            if fits:
+                return envelope, encoded
+
+    # Stage 5: drop hint, then retry full/trimmed schema_summary, then drop schema_summary.
+    envelope.pop("hint", None)
+    envelope["schema_summary"] = schema
+    fits, encoded = _check(envelope)
+    if fits:
+        return envelope, encoded
+
+    if len(schema_items) > 1:
+        for cap in (8, 4, 2, 1):
+            if cap >= len(schema_items):
+                continue
+            trimmed = dict(schema_items[:cap])
+            trimmed["_more"] = f"+{len(schema_items) - cap} keys"
+            envelope["schema_summary"] = trimmed
+            fits, encoded = _check(envelope)
+            if fits:
+                return envelope, encoded
+
+    envelope.pop("schema_summary", None)
+    _, encoded = _check(envelope)
+    return envelope, encoded
+
+
+def _build_truncation_envelope(
+    shaped: Any,
+    serialized: str,
+    byte_len: int,
+    limit: int,
+    *,
+    compact: bool = False,
+) -> dict[str, Any]:
+    spill_path = _write_spill_file(serialized + "\n")
+    envelope, _ = _fit_truncation_envelope(
+        shaped,
+        spill_path,
+        byte_len,
+        limit,
+        compact=compact,
+    )
+    return envelope
 
 
 def _upper_bound_json_bytes(node: Any, limit: int, *, _depth: int = 0) -> int:
@@ -339,11 +446,22 @@ def serialize_json_payload(data: Any, controls: OutputControls | None = None) ->
 
     limit = resolve_effective_max_bytes(ctrl)
     if limit is not None and byte_len > limit:
-        trunc_envelope = _build_truncation_envelope(shaped, serialized, byte_len, limit)
-        return (
-            json.dumps(trunc_envelope, ensure_ascii=False, separators=(",", ":"))
-            if ctrl.compact
-            else json.dumps(trunc_envelope, ensure_ascii=False, indent=2)
+        spill_path = _write_spill_file(serialized + "\n")
+        _, encoded = _fit_truncation_envelope(
+            shaped,
+            spill_path,
+            byte_len,
+            limit,
+            compact=ctrl.compact,
         )
+        if not ctrl.compact and len(encoded.encode("utf-8")) > limit:
+            _, encoded = _fit_truncation_envelope(
+                shaped,
+                spill_path,
+                byte_len,
+                limit,
+                compact=True,
+            )
+        return encoded
 
     return serialized

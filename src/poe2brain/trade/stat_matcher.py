@@ -117,29 +117,72 @@ NATURAL_QUERY_ALIASES: dict[str, list[tuple[str, str]]] = {
     "ms": [("explicit", "#% increased Movement Speed")],
     "move speed": [("explicit", "#% increased Movement Speed")],
     "movement speed": [("explicit", "#% increased Movement Speed")],
+    "移速": [("explicit", "#% increased Movement Speed")],
+    "移动速度": [("explicit", "#% increased Movement Speed")],
     "spirit": [
         ("explicit", "# to Spirit"),
         ("implicit", "# to Spirit"),
     ],
+    "精魂": [
+        ("explicit", "# to Spirit"),
+        ("implicit", "# to Spirit"),
+    ],
     "life": [
-        ("pseudo", "+#% total Maximum Life"),
         ("explicit", "# to maximum Life"),
+        ("pseudo", "+# total maximum Life"),
     ],
     "max life": [
-        ("pseudo", "+#% total Maximum Life"),
         ("explicit", "# to maximum Life"),
+        ("pseudo", "+# total maximum Life"),
     ],
     "maximum life": [
         ("explicit", "# to maximum Life"),
-        ("pseudo", "+#% total Maximum Life"),
+        ("pseudo", "+# total maximum Life"),
     ],
+    "total life": [("pseudo", "+# total maximum Life")],
+    "生命": [
+        ("explicit", "# to maximum Life"),
+        ("pseudo", "+# total maximum Life"),
+    ],
+    "最大生命": [("explicit", "# to maximum Life")],
     "mana": [
         ("explicit", "# to maximum Mana"),
-        ("pseudo", "+#% total Maximum Mana"),
+        ("pseudo", "+# total maximum Mana"),
+    ],
+    "max mana": [
+        ("explicit", "# to maximum Mana"),
+        ("pseudo", "+# total maximum Mana"),
     ],
     "maximum mana": [("explicit", "# to maximum Mana")],
+    "total mana": [("pseudo", "+# total maximum Mana")],
+    "魔力": [("explicit", "# to maximum Mana")],
     "es": [("explicit", "# to maximum Energy Shield")],
     "energy shield": [("explicit", "# to maximum Energy Shield")],
+    "能量护盾": [("explicit", "# to maximum Energy Shield")],
+    "护盾": [("explicit", "# to maximum Energy Shield")],
+    # Attributes
+    "str": [("explicit", "# to Strength")],
+    "strength": [("explicit", "# to Strength")],
+    "total str": [("pseudo", "+# total to Strength")],
+    "total strength": [("pseudo", "+# total to Strength")],
+    "力量": [("explicit", "# to Strength")],
+    "dex": [("explicit", "# to Dexterity")],
+    "dexterity": [("explicit", "# to Dexterity")],
+    "total dex": [("pseudo", "+# total to Dexterity")],
+    "total dexterity": [("pseudo", "+# total to Dexterity")],
+    "敏捷": [("explicit", "# to Dexterity")],
+    "int": [("explicit", "# to Intelligence")],
+    "intelligence": [("explicit", "# to Intelligence")],
+    "total int": [("pseudo", "+# total to Intelligence")],
+    "total intelligence": [("pseudo", "+# total to Intelligence")],
+    "智慧": [("explicit", "# to Intelligence")],
+    "all attr": [("explicit", "# to all Attributes")],
+    "all attributes": [("explicit", "# to all Attributes")],
+    "total all attributes": [("pseudo", "+# total to all Attributes")],
+    "total attributes": [("pseudo", "+# total to Attributes")],
+    "attributes": [("pseudo", "+# total to Attributes")],
+    "全属性": [("explicit", "# to all Attributes")],
+    # Resistances
     "chaos res": [
         ("pseudo", "+#% total to Chaos Resistance"),
         ("explicit", "+#% to Chaos Resistance"),
@@ -148,38 +191,205 @@ NATURAL_QUERY_ALIASES: dict[str, list[tuple[str, str]]] = {
         ("explicit", "+#% to Chaos Resistance"),
         ("pseudo", "+#% total to Chaos Resistance"),
     ],
+    "total chaos res": [("pseudo", "+#% total to Chaos Resistance")],
+    "混沌抗": [("explicit", "+#% to Chaos Resistance")],
+    "混沌抗性": [("explicit", "+#% to Chaos Resistance")],
     "fire res": [("explicit", "+#% to Fire Resistance")],
     "fire resistance": [("explicit", "+#% to Fire Resistance")],
+    "total fire res": [("pseudo", "+#% total to Fire Resistance")],
+    "火抗": [("explicit", "+#% to Fire Resistance")],
+    "火焰抗性": [("explicit", "+#% to Fire Resistance")],
     "cold res": [("explicit", "+#% to Cold Resistance")],
     "cold resistance": [("explicit", "+#% to Cold Resistance")],
+    "total cold res": [("pseudo", "+#% total to Cold Resistance")],
+    "冰抗": [("explicit", "+#% to Cold Resistance")],
+    "冰霜抗性": [("explicit", "+#% to Cold Resistance")],
     "lightning res": [("explicit", "+#% to Lightning Resistance")],
     "lightning resistance": [("explicit", "+#% to Lightning Resistance")],
+    "total lightning res": [("pseudo", "+#% total to Lightning Resistance")],
+    "电抗": [("explicit", "+#% to Lightning Resistance")],
+    "闪电抗性": [("explicit", "+#% to Lightning Resistance")],
     "ele res": [("pseudo", "+#% total Elemental Resistance")],
+    "total ele res": [("pseudo", "+#% total Elemental Resistance")],
     "elemental resistance": [
         ("pseudo", "+#% total Elemental Resistance"),
         ("explicit", "+#% to all Elemental Resistances"),
     ],
     "total elemental resistance": [("pseudo", "+#% total Elemental Resistance")],
+    "total resistance": [("pseudo", "+#% total Resistance")],
+    "total res": [("pseudo", "+#% total Resistance")],
+    "total resistances": [("pseudo", "# total Resistances")],
+    "total elemental resistances": [("pseudo", "# total Elemental Resistances")],
     "all elemental resistances": [("explicit", "+#% to all Elemental Resistances")],
     "all res": [
         ("pseudo", "+#% total Elemental Resistance"),
         ("explicit", "+#% to all Elemental Resistances"),
     ],
+    "全抗": [
+        ("pseudo", "+#% total Elemental Resistance"),
+        ("explicit", "+#% to all Elemental Resistances"),
+    ],
+    "元素抗": [("pseudo", "+#% total Elemental Resistance")],
+    "元素抗性": [("pseudo", "+#% total Elemental Resistance")],
+    # Utility / Offense / Caster
     "iir": [("explicit", "#% increased Rarity of Items found")],
     "magic find": [("explicit", "#% increased Rarity of Items found")],
     "rarity": [("explicit", "#% increased Rarity of Items found")],
     "rarity of items found": [("explicit", "#% increased Rarity of Items found")],
+    "物品稀有度": [("explicit", "#% increased Rarity of Items found")],
+    "稀有度": [("explicit", "#% increased Rarity of Items found")],
     "attack speed": [("explicit", "#% increased Attack Speed")],
+    "ias": [("explicit", "#% increased Attack Speed")],
+    "攻速": [("explicit", "#% increased Attack Speed")],
+    "攻击速度": [("explicit", "#% increased Attack Speed")],
     "cast speed": [("explicit", "#% increased Cast Speed")],
+    "施法速度": [("explicit", "#% increased Cast Speed")],
+    "spell damage": [("explicit", "#% increased Spell Damage")],
+    "法术伤害": [("explicit", "#% increased Spell Damage")],
+    "法伤": [("explicit", "#% increased Spell Damage")],
+    "wed": [("explicit", "#% increased Elemental Damage with Attacks")],
+    "ele damage with attacks": [("explicit", "#% increased Elemental Damage with Attacks")],
+    "elemental damage with attacks": [("explicit", "#% increased Elemental Damage with Attacks")],
+    "攻击元素伤害": [("explicit", "#% increased Elemental Damage with Attacks")],
     "spell crit": [("explicit", "#% increased Critical Hit Chance for Spells")],
-    "crit chance": [("explicit", "+#% to Critical Hit Chance")],
-    "crit bonus": [("explicit", "+#% to Critical Damage Bonus")],
-    "crit multi": [("explicit", "+#% to Critical Damage Bonus")],
+    "法术暴击": [("explicit", "#% increased Critical Hit Chance for Spells")],
+    "crit chance": [
+        ("explicit", "#% increased Critical Hit Chance"),
+        ("explicit", "#% to Critical Hit Chance"),
+    ],
+    "crit": [
+        ("explicit", "#% increased Critical Hit Chance"),
+        ("explicit", "#% to Critical Hit Chance"),
+    ],
+    "暴击率": [("explicit", "#% increased Critical Hit Chance")],
+    "crit bonus": [
+        ("explicit", "#% increased Critical Damage Bonus"),
+        ("explicit", "#% to Critical Damage Bonus"),
+    ],
+    "crit multi": [
+        ("explicit", "#% increased Critical Damage Bonus"),
+        ("explicit", "#% to Critical Damage Bonus"),
+    ],
+    "暴伤": [("explicit", "#% increased Critical Damage Bonus")],
+    "爆伤": [("explicit", "#% increased Critical Damage Bonus")],
+    "暴击伤害": [("explicit", "#% increased Critical Damage Bonus")],
+    "accuracy": [("explicit", "# to Accuracy Rating")],
+    "命中": [("explicit", "# to Accuracy Rating")],
+    "mana regen": [("explicit", "#% increased Mana Regeneration Rate")],
+    "魔力回复": [("explicit", "#% increased Mana Regeneration Rate")],
+    "life regen": [("explicit", "Regenerate #% of maximum Life per second")],
+    "生命回复": [("explicit", "Regenerate #% of maximum Life per second")],
+    "life on kill": [("explicit", "Gain # Life per enemy killed")],
+    "mana on kill": [("explicit", "Gain # Mana per enemy killed")],
+    "life leech": [("explicit", "Leeches #% of Physical Damage as Life")],
+    "mana leech": [("explicit", "Leeches #% of Physical Damage as Mana")],
+    # Skill levels
+    "spell skills": [("explicit", "# to Level of all Spell Skills")],
+    "level of all spell skills": [("explicit", "# to Level of all Spell Skills")],
+    "法术技能等级": [("explicit", "# to Level of all Spell Skills")],
+    "法术等级": [("explicit", "# to Level of all Spell Skills")],
+    "lightning spell skills": [("explicit", "# to Level of all Lightning Spell Skills")],
+    "fire spell skills": [("explicit", "# to Level of all Fire Spell Skills")],
+    "cold spell skills": [("explicit", "# to Level of all Cold Spell Skills")],
+    "chaos spell skills": [("explicit", "# to Level of all Chaos Spell Skills")],
+    "physical spell skills": [("explicit", "# to Level of all Physical Spell Skills")],
+    "minion skills": [("explicit", "# to Level of all Minion Skills")],
+    "召唤等级": [("explicit", "# to Level of all Minion Skills")],
+    "projectile skills": [("explicit", "# to Level of all Projectile Skills")],
+    "投射物等级": [("explicit", "# to Level of all Projectile Skills")],
+    "melee skills": [("explicit", "# to Level of all Melee Skills")],
+    "近战等级": [("explicit", "# to Level of all Melee Skills")],
+    "attack skills": [("explicit", "# to Level of all Attack Skills")],
+    "攻击等级": [("explicit", "# to Level of all Attack Skills")],
+    "all skills": [("explicit", "# to Level of all Skills")],
+    "全技能等级": [("explicit", "# to Level of all Skills")],
+    # Crafting & Endgame meta pseudo stats
     "empty prefix": [("pseudo", "# Empty Prefix Modifiers")],
     "empty suffix": [("pseudo", "# Empty Suffix Modifiers")],
     "open prefix": [("pseudo", "# Empty Prefix Modifiers")],
     "open suffix": [("pseudo", "# Empty Suffix Modifiers")],
+    "empty mod": [("pseudo", "# Empty Modifiers")],
+    "open mod": [("pseudo", "# Empty Modifiers")],
+    "空前": [("pseudo", "# Empty Prefix Modifiers")],
+    "空前缀": [("pseudo", "# Empty Prefix Modifiers")],
+    "空后": [("pseudo", "# Empty Suffix Modifiers")],
+    "空后缀": [("pseudo", "# Empty Suffix Modifiers")],
+    "fractured mod": [("pseudo", "# Fractured Modifiers")],
+    "fractured mods": [("pseudo", "# Fractured Modifiers")],
+    "desecrated prefix": [("pseudo", "# Desecrated Prefix Modifiers")],
+    "desecrated suffix": [("pseudo", "# Desecrated Suffix Modifiers")],
+    "desecrated mod": [("pseudo", "# Desecrated Modifiers")],
+    "unrevealed prefix": [("pseudo", "# Unrevealed Prefix Modifiers")],
+    "unrevealed suffix": [("pseudo", "# Unrevealed Suffix Modifiers")],
+    "uses remaining": [("pseudo", "# uses remaining (Tablets)")],
+    "剩余次数": [("pseudo", "# uses remaining (Tablets)")],
 }
+
+_FLAT_DAMAGE_ALIASES: dict[str, str] = {
+    "flat phys": "phys",
+    "flat physical": "phys",
+    "flat physical damage": "phys",
+    "added phys": "phys",
+    "added physical": "phys",
+    "added physical damage": "phys",
+    "phys damage to attacks": "phys_attack",
+    "physical damage to attacks": "phys_attack",
+    "flat phys to attacks": "phys_attack",
+    "flat physical to attacks": "phys_attack",
+    "flat physical damage to attacks": "phys_attack",
+    "物理点伤": "phys",
+    "物点伤": "phys",
+    "flat fire": "fire",
+    "flat fire damage": "fire",
+    "added fire": "fire",
+    "added fire damage": "fire",
+    "fire damage to attacks": "fire_attack",
+    "flat fire to attacks": "fire_attack",
+    "flat fire damage to attacks": "fire_attack",
+    "火点伤": "fire",
+    "火焰点伤": "fire",
+    "flat cold": "cold",
+    "flat cold damage": "cold",
+    "added cold": "cold",
+    "added cold damage": "cold",
+    "cold damage to attacks": "cold_attack",
+    "flat cold to attacks": "cold_attack",
+    "flat cold damage to attacks": "cold_attack",
+    "冰点伤": "cold",
+    "冰霜点伤": "cold",
+    "flat lightning": "lightning",
+    "flat light": "lightning",
+    "flat lightning damage": "lightning",
+    "added lightning": "lightning",
+    "added lightning damage": "lightning",
+    "lightning damage to attacks": "lightning_attack",
+    "flat lightning to attacks": "lightning_attack",
+    "flat lightning damage to attacks": "lightning_attack",
+    "电点伤": "lightning",
+    "闪电点伤": "lightning",
+    "flat chaos": "chaos",
+    "flat chaos damage": "chaos",
+    "added chaos": "chaos",
+    "added chaos damage": "chaos",
+    "chaos damage to attacks": "chaos_attack",
+    "flat chaos to attacks": "chaos_attack",
+    "flat chaos damage to attacks": "chaos_attack",
+    "混沌点伤": "chaos",
+}
+
+_FLAT_DAMAGE_REFS: dict[str, tuple[str, str]] = {
+    # elem -> (attack_ref, local_weapon_ref)
+    "phys": ("Adds # to # Physical Damage to Attacks", "Adds # to # Physical Damage"),
+    "fire": ("Adds # to # Fire damage to Attacks", "Adds # to # Fire Damage"),
+    "cold": ("Adds # to # Cold damage to Attacks", "Adds # to # Cold Damage"),
+    "lightning": ("Adds # to # Lightning damage to Attacks", "Adds # to # Lightning Damage"),
+    "chaos": ("Adds # to # Chaos Damage to Attacks", "Adds # to # Chaos damage"),
+}
+
+_DOMAIN_PREFIX_RE = re.compile(
+    r"^(?P<dom>explicit|implicit|fractured|desecrated|rune|enchant|crafted|sanctum|skill|pseudo)\s*:\s*(?P<rest>.+)$",
+    re.I,
+)
 
 
 @dataclass(slots=True)
@@ -476,6 +686,7 @@ class NaturalStatCandidate:
     score: float
     equipment_filter_key: str | None = None
     ambiguous_local_global: bool = False
+    option_value: int | str | None = None
 
 
 def _tokenize_query(text: str) -> list[str]:
@@ -498,10 +709,50 @@ def _tokenize_query(text: str) -> list[str]:
         "is",
         "are",
         "increased",
-        "added",
     }
-    tokens = [t.lstrip("+") for t in WORD_TOKEN_RE.findall(cleaned)]
-    return [t for t in tokens if t and t not in stops and not t.isdigit()]
+    raw_tokens = [t.lstrip("+") for t in WORD_TOKEN_RE.findall(cleaned)]
+    out: list[str] = []
+    for t in raw_tokens:
+        if not t or t in stops or t.isdigit():
+            continue
+        if t in ("flat", "adds"):
+            out.append("added")
+        else:
+            out.append(t)
+    return out
+
+
+def _lookup_ref_trade_ids(
+    bundle: EE2Bundle,
+    ref_str: str,
+    *,
+    preferred_domain: str,
+    explicit_domain: bool = False,
+) -> tuple[str, list[str]]:
+    """Look up official trade IDs for a canonical stat ref across EE2 and official stats."""
+    st_obj = bundle.stat_by_ref.get(ref_str)
+    ids_map = (st_obj.get("trade") or {}).get("ids") or {} if st_obj else {}
+
+    def _get_for_dom(dom: str) -> list[str]:
+        tids = list(ids_map.get(dom) or [])
+        if tids:
+            return tids
+        off_dom = bundle.official_stats_by_domain.get(dom) or {}
+        if ref_str in off_dom:
+            return list(off_dom[ref_str])
+        _, off_cf = _get_casefold_indexes(bundle)
+        return list((off_cf.get(dom) or {}).get(ref_str.lower()) or [])
+
+    if explicit_domain:
+        exact = _get_for_dom(preferred_domain)
+        if exact:
+            return preferred_domain, exact
+
+    for dom_try in (preferred_domain, "explicit", "pseudo", "implicit", "enchant", "rune"):
+        tids = _get_for_dom(dom_try)
+        if tids:
+            return dom_try, tids
+    return preferred_domain, []
 
 
 def resolve_natural_stat(
@@ -514,14 +765,19 @@ def resolve_natural_stat(
 ) -> list[NaturalStatCandidate]:
     """
     Resolve natural-language stat queries (e.g. 'movement speed', 'spirit',
-    '+level of all lightning spell skills') to ranked official `trade2` stat IDs.
+    'flat fire', 'fractured:life', 'anoint Void', '+level of all lightning spell skills')
+    to ranked official `trade2` stat IDs.
     """
     if bundle is None:
         bundle = get_default_bundle()
 
     q_clean = query.strip()
     if STAT_ID_RE.match(q_clean):
-        dom = q_clean.split(".", 1)[0]
+        base_id, _, opt_part = q_clean.partition("|")
+        dom = base_id.split(".", 1)[0]
+        opt_val: int | str | None = None
+        if opt_part:
+            opt_val = int(opt_part) if opt_part.isdigit() else opt_part
         return [
             NaturalStatCandidate(
                 query=query,
@@ -529,26 +785,74 @@ def resolve_natural_stat(
                 domain=dom,
                 trade_ids=[q_clean],
                 score=120.0,
+                option_value=opt_val,
             )
         ]
 
+    explicit_domain_req = False
+    dom_match = _DOMAIN_PREFIX_RE.match(q_clean)
+    if dom_match:
+        domain = dom_match.group("dom").lower()
+        q_clean = dom_match.group("rest").strip()
+        explicit_domain_req = True
+
     q_norm = re.sub(r"\s+", " ", q_clean.lower()).lstrip("+")
+    q_norm_noval = re.sub(r"^\d+(?:\.\d+)?%?\+?\s+", "", q_norm)
+    if q_norm.startswith("anoint "):
+        q_norm = "allocates " + q_norm[len("anoint ") :].strip()
+        q_clean = "Allocates " + q_clean[len("anoint ") :].strip()
+        if not explicit_domain_req:
+            domain = "explicit" if resolve_slot_or_category(category) == "jewel" else "enchant"
+            explicit_domain_req = True
+    elif q_norm.startswith("涂油"):
+        rest_anoint = q_clean[2:].strip()
+        if rest_anoint:
+            q_norm = "allocates " + rest_anoint.lower()
+            q_clean = "Allocates " + rest_anoint
+            if not explicit_domain_req:
+                domain = "explicit" if resolve_slot_or_category(category) == "jewel" else "enchant"
+                explicit_domain_req = True
+    elif q_norm.startswith("allocates ") and not explicit_domain_req:
+        domain = "explicit" if resolve_slot_or_category(category) == "jewel" else "enchant"
+        explicit_domain_req = True
+
     results: list[NaturalStatCandidate] = []
     seen_key: set[tuple[str, tuple[str, ...]]] = set()
 
     trade_cat = resolve_slot_or_category(category)
+    is_weapon_cat = bool(trade_cat and trade_cat.startswith("weapon"))
+
     equipment_props = {
         "total energy shield": "es",
+        "total es": "es",
         "total armour": "ar",
+        "total armor": "ar",
+        "total ar": "ar",
         "total evasion": "ev",
+        "total ev": "ev",
         "total evasion rating": "ev",
         "physical dps": "pdps",
+        "pdps": "pdps",
+        "elemental dps": "edps",
+        "edps": "edps",
         "total dps": "dps",
+        "dps": "dps",
+        "attacks per second": "aps",
+        "aps": "aps",
+        "block": "block",
+        "block chance": "block",
+        "runic ward": "ward",
+        "ward": "ward",
+        "reload time": "reload_time",
     }
     prop = (
         "spirit"
-        if q_norm == "spirit" and trade_cat == "weapon.sceptre"
-        else equipment_props.get(q_norm)
+        if (
+            q_norm in ("spirit", "精魂")
+            and trade_cat == "weapon.sceptre"
+            and not explicit_domain_req
+        )
+        else (equipment_props.get(q_norm) if not explicit_domain_req else None)
     )
     if prop:
         return [
@@ -561,7 +865,41 @@ def resolve_natural_stat(
                 equipment_filter_key=prop,
             )
         ]
-    if q_norm == "spirit" and trade_cat is not None:
+
+    # Slot-aware flat damage resolution (weapon local vs non-weapon "to Attacks")
+    flat_spec = _FLAT_DAMAGE_ALIASES.get(q_norm) or _FLAT_DAMAGE_ALIASES.get(q_norm_noval)
+    if flat_spec:
+        force_attack = flat_spec.endswith("_attack")
+        elem_key = flat_spec.removesuffix("_attack")
+        attack_ref, weapon_ref = _FLAT_DAMAGE_REFS[elem_key]
+        ordered_refs = (
+            [weapon_ref, attack_ref]
+            if (is_weapon_cat and not force_attack)
+            else [attack_ref, weapon_ref]
+        )
+        for idx_f, ref_str in enumerate(ordered_refs):
+            use_dom, tids = _lookup_ref_trade_ids(
+                bundle,
+                ref_str,
+                preferred_domain=domain,
+                explicit_domain=explicit_domain_req,
+            )
+            if tids:
+                k = (use_dom, tuple(tids))
+                if k not in seen_key:
+                    seen_key.add(k)
+                    results.append(
+                        NaturalStatCandidate(
+                            query=query,
+                            ref=ref_str,
+                            domain=use_dom,
+                            trade_ids=tids,
+                            score=round(109.5 - idx_f * 1.5, 2),
+                            ambiguous_local_global=len(tids) > 1,
+                        )
+                    )
+
+    if q_norm in ("spirit", "精魂") and trade_cat is not None and not explicit_domain_req:
         sp_obj = bundle.stat_by_ref.get("# to Spirit")
         sp_ids_map = (sp_obj.get("trade") or {}).get("ids") or {} if sp_obj else {}
         combined_sp_ids: list[str] = []
@@ -583,14 +921,15 @@ def resolve_natural_stat(
                 )
             )
 
-    alias_targets = NATURAL_QUERY_ALIASES.get(q_norm, [])
+    alias_targets = NATURAL_QUERY_ALIASES.get(q_norm) or NATURAL_QUERY_ALIASES.get(q_norm_noval, [])
     for idx_a, (pref_dom, ref_str) in enumerate(alias_targets):
-        st_obj = bundle.stat_by_ref.get(ref_str)
-        if not st_obj:
-            continue
-        ids_map = (st_obj.get("trade") or {}).get("ids") or {}
-        use_dom = pref_dom if pref_dom in ids_map else domain
-        tids = ids_map.get(use_dom) or ids_map.get("explicit") or ids_map.get("pseudo") or []
+        target_dom = domain if explicit_domain_req else pref_dom
+        use_dom, tids = _lookup_ref_trade_ids(
+            bundle,
+            ref_str,
+            preferred_domain=target_dom,
+            explicit_domain=explicit_domain_req,
+        )
         if tids:
             k = (use_dom, tuple(tids))
             if k not in seen_key:
@@ -598,7 +937,7 @@ def resolve_natural_stat(
                 results.append(
                     NaturalStatCandidate(
                         query=query,
-                        ref=st_obj["ref"],
+                        ref=ref_str,
                         domain=use_dom,
                         trade_ids=list(tids),
                         score=round(108.0 - idx_a * 0.5, 2),
@@ -606,8 +945,8 @@ def resolve_natural_stat(
                     )
                 )
 
-    direct = match_mod_line(query, domain=domain, bundle=bundle)
-    if direct:
+    direct = match_mod_line(q_clean, domain=domain, bundle=bundle)
+    if direct and (not explicit_domain_req or direct.domain == domain):
         k = (direct.domain, tuple(direct.trade_ids))
         if k not in seen_key:
             seen_key.add(k)
@@ -620,22 +959,32 @@ def resolve_natural_stat(
                     trade_ids=list(direct.trade_ids),
                     score=109.0,
                     ambiguous_local_global=direct.ambiguous_local_global,
+                    option_value=direct.option_value,
                 ),
             )
 
-    q_tokens = _tokenize_query(query)
+    q_tokens = _tokenize_query(q_clean)
     if not q_tokens:
         return results[:limit]
     q_set = set(q_tokens)
 
     scored: list[NaturalStatCandidate] = []
-    want_pseudo = "total" in q_set or "empty" in q_set or "open" in q_set
+    want_pseudo = (
+        (explicit_domain_req and domain == "pseudo")
+        or "total" in q_set
+        or "empty" in q_set
+        or "open" in q_set
+    )
 
     for st_obj in bundle.stats:
         ids_map = (st_obj.get("trade") or {}).get("ids") or {}
         if not ids_map:
             continue
-        if want_pseudo and "pseudo" in ids_map:
+        if explicit_domain_req:
+            if domain not in ids_map or not ids_map[domain]:
+                continue
+            cand_dom = domain
+        elif want_pseudo and "pseudo" in ids_map:
             cand_dom = "pseudo"
         elif domain in ids_map:
             cand_dom = domain
@@ -653,6 +1002,43 @@ def resolve_natural_stat(
             continue
 
         ref_text = st_obj["ref"]
+        is_opt_stat = bool((st_obj.get("trade") or {}).get("option")) or ref_text == "Allocates #"
+        if is_opt_stat:
+            for m in st_obj.get("matchers", []):
+                m_str = m.get("string", "")
+                if not m_str:
+                    continue
+                m_low = m_str.lower()
+                opt_score = 0.0
+                if q_norm == m_low:
+                    opt_score = 109.5
+                elif q_norm in m_low and len(q_norm) >= 4:
+                    opt_score = 92.0 + 6.0 * (len(q_norm) / len(m_low))
+                else:
+                    m_tokens = set(_tokenize_query(m_str))
+                    ov = len(q_set & m_tokens)
+                    if ov >= len(q_set) and len(q_set) >= 2:
+                        opt_score = 62.0 + 18.0 * (ov / max(1, len(m_tokens)))
+                if opt_score <= 0.0:
+                    continue
+                opt_v = m.get("value")
+                opt_ids = [f"{tid}|{opt_v}" if opt_v is not None else tid for tid in tids]
+                k = (cand_dom, tuple(opt_ids))
+                if k not in seen_key:
+                    seen_key.add(k)
+                    scored.append(
+                        NaturalStatCandidate(
+                            query=query,
+                            ref=m_str,
+                            domain=cand_dom,
+                            trade_ids=opt_ids,
+                            score=round(opt_score, 2),
+                            ambiguous_local_global=len(opt_ids) > 1,
+                            option_value=opt_v,
+                        )
+                    )
+            continue
+
         cand_tokens = _tokenize_query(ref_text)
         if not cand_tokens:
             continue
@@ -671,27 +1057,13 @@ def resolve_natural_stat(
             score += 8.0
         if cand_dom == domain or (want_pseudo and cand_dom == "pseudo"):
             score += 4.0
-
-        if (st_obj.get("trade") or {}).get("option") or ref_text == "Allocates #":
-            for m in st_obj.get("matchers", []):
-                m_str = m.get("string", "")
-                if q_norm == m_str.lower():
-                    opt_v = m.get("value")
-                    opt_ids = [f"{tid}|{opt_v}" if opt_v is not None else tid for tid in tids]
-                    k = (cand_dom, tuple(opt_ids))
-                    if k not in seen_key:
-                        seen_key.add(k)
-                        scored.append(
-                            NaturalStatCandidate(
-                                query=query,
-                                ref=m_str,
-                                domain=cand_dom,
-                                trade_ids=opt_ids,
-                                score=98.0,
-                                ambiguous_local_global=len(opt_ids) > 1,
-                            )
-                        )
-            continue
+        # Slight slot bias for weapon local vs non-weapon attack flat mods
+        if "added" in q_set and "damage" in q_set:
+            has_to_attacks = "to attacks" in ref_text.lower()
+            if is_weapon_cat and not has_to_attacks:
+                score += 5.0
+            elif not is_weapon_cat and has_to_attacks:
+                score += 5.0
 
         k = (cand_dom, tuple(tids))
         if k not in seen_key:
@@ -707,9 +1079,12 @@ def resolve_natural_stat(
                 )
             )
 
-    if len(scored) < limit:
+    if len(scored) < limit or explicit_domain_req:
         for o_dom, o_id, o_text in bundle.official_stats_flat:
-            if domain != "any" and o_dom not in (
+            if explicit_domain_req:
+                if o_dom != domain:
+                    continue
+            elif domain != "any" and o_dom not in (
                 domain,
                 "explicit",
                 "pseudo",

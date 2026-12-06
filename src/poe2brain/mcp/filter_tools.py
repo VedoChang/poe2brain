@@ -374,6 +374,23 @@ def execute_filter_presets() -> dict[str, Any]:
     }
 
 
+def _shape_filter_output_payload(
+    out: dict[str, Any],
+    *,
+    text: str,
+    text_key: str,
+    resolved_out: Path | None,
+    include_text: bool,
+) -> dict[str, Any]:
+    out["filter_bytes"] = len(text.encode("utf-8"))
+    out["line_count"] = len(text.splitlines())
+    if resolved_out is not None:
+        out["out_path"] = str(resolved_out)
+        if not include_text:
+            out.pop(text_key, None)
+    return out
+
+
 def execute_filter_generate(
     *,
     strictness: str = "semi_strict",
@@ -397,6 +414,7 @@ def execute_filter_generate(
     filter_name: str | None = None,
     league: str = DEFAULT_LEAGUE,
     offline: bool = False,
+    include_text: bool = False,
 ) -> dict[str, Any]:
     cn = get_game_realm() == GameRealm.CN
     target_dir = resolve_filter_install_dir(install_dir) if install else None
@@ -478,7 +496,13 @@ def execute_filter_generate(
     ):
         out["cvd_audit"] = audit_theme_cvd(resolved_theme).model_dump(mode="json")
     out["sound_pack"] = sound_pack.model_dump(mode="json") if sound_pack is not None else None
-    return out
+    return _shape_filter_output_payload(
+        out,
+        text=result.filter_text,
+        text_key="filter_text",
+        resolved_out=resolved_out,
+        include_text=include_text,
+    )
 
 
 def execute_filter_restyle(
@@ -506,6 +530,7 @@ def execute_filter_restyle(
     offline: bool = False,
     base_only: bool = True,
     overwrite: bool = False,
+    include_text: bool = False,
 ) -> dict[str, Any]:
     cn = get_game_realm() == GameRealm.CN
     target_dir = resolve_filter_install_dir(install_dir) if install else None
@@ -640,7 +665,13 @@ def execute_filter_restyle(
     ):
         out["cvd_audit"] = audit_theme_cvd(resolved_theme).model_dump(mode="json")
     out["sound_pack"] = sound_pack.model_dump(mode="json") if sound_pack is not None else None
-    return out
+    return _shape_filter_output_payload(
+        out,
+        text=result.filter_text,
+        text_key="filter_text",
+        resolved_out=resolved_out,
+        include_text=include_text,
+    )
 
 
 def execute_filter_heal(
@@ -648,6 +679,7 @@ def execute_filter_heal(
     filter_file_or_text: str,
     out_path: str | Path | None = None,
     sound_dir: str | Path | None = None,
+    include_text: bool = False,
 ) -> dict[str, Any]:
     if not filter_file_or_text or not filter_file_or_text.strip():
         raise ValueError("filter_file_or_text cannot be empty.")
@@ -687,7 +719,13 @@ def execute_filter_heal(
     out["source_path"] = str(source_path) if source_path is not None else None
     out["out_path"] = str(resolved_out) if resolved_out is not None else None
     out["filter_dir"] = str(resolved_dir) if resolved_dir is not None else None
-    return out
+    return _shape_filter_output_payload(
+        out,
+        text=report.healed_text,
+        text_key="healed_text",
+        resolved_out=resolved_out,
+        include_text=include_text,
+    )
 
 
 def execute_filter_validate(
@@ -759,6 +797,7 @@ def poe2_filter_generate(
     filter_name: str | None = None,
     league: str = DEFAULT_LEAGUE,
     offline: bool = False,
+    include_text: bool = False,
 ) -> dict[str, Any]:
     """Generate a native filter from scratch on request. Usually recommend poe2_filter_restyle."""
     return common._safe_tool_call(
@@ -784,6 +823,7 @@ def poe2_filter_generate(
             filter_name=filter_name,
             league=league,
             offline=offline,
+            include_text=include_text,
         )
     )
 
@@ -813,6 +853,7 @@ def poe2_filter_restyle(
     offline: bool = False,
     base_only: bool = True,
     overwrite: bool = False,
+    include_text: bool = False,
 ) -> dict[str, Any]:
     """Recommended for creating filters. Branch from a local .filter or NeverSink 'semi_strict'.
 
@@ -845,6 +886,7 @@ def poe2_filter_restyle(
             filter_name=filter_name,
             league=league,
             offline=offline,
+            include_text=include_text,
         )
     )
 
@@ -868,6 +910,7 @@ def poe2_filter_heal(
     filter_file_or_text: str,
     out_path: str | None = None,
     sound_dir: str | None = None,
+    include_text: bool = False,
 ) -> dict[str, Any]:
     """Doctor & auto-heal broken PoE1 / PoE2 0.1 .filter files or text to 0 Patch 0.5.5 errors."""
     return common._safe_tool_call(
@@ -875,5 +918,6 @@ def poe2_filter_heal(
             filter_file_or_text=filter_file_or_text,
             out_path=out_path,
             sound_dir=sound_dir,
+            include_text=include_text,
         )
     )

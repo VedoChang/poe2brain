@@ -547,19 +547,16 @@ def trade_check_cmd(
             relax_note = f" (relaxed {relax}x)" if relax > 0 else ""
             console.print(f"  Query strategy: {data['query_strategy']}{relax_note}")
         if data.get("matched_filters"):
-            console.print(
-                f"  Matched filters: {', '.join(data['matched_filters'])}", markup=False
-            )
+            console.print(f"  Matched filters: {', '.join(data['matched_filters'])}", markup=False)
         if data.get("dropped_filters"):
-            console.print(
-                f"  Relaxed/pruned: {', '.join(data['dropped_filters'])}", markup=False
-            )
+            console.print(f"  Relaxed/pruned: {', '.join(data['dropped_filters'])}", markup=False)
         console.print(f"  Valued: {data['valued_at']}")
         for listing in data["listings"]:
             if listing["indexed_at"]:
                 console.print(
                     f"  {listing['price_amount']:g} {listing['price_currency']} | "
-                    f"Indexed: {listing['indexed_at']}", markup=False,
+                    f"Indexed: {listing['indexed_at']}",
+                    markup=False,
                 )
         if dist.get("count_whisper", 0) > 0:
             console.print(
@@ -610,7 +607,7 @@ def trade_upgrades_cmd(
         list[str] | None,
         typer.Option(
             "--stat",
-            help="Required item stat, e.g. 'movement speed >= 25' or '+80 to maximum Life'."
+            help="Required item stat, e.g. 'movement speed >= 25' or '+80 to maximum Life'.",
         ),
     ] = None,
     no_pob: Annotated[
@@ -851,5 +848,405 @@ def trade_triage_cmd(
                 str(ent["recommended_next_step"])[:72],
             )
         console.print(table)
+
+    _run_cli(json_output, _compute, _render)
+
+
+@trade_app.command("link")
+def trade_link_cmd(
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            "--preset",
+            "-p",
+            help="Scenario preset (e.g. triple_flat_ring, ms_boots, craft_base, waystone_juice).",
+        ),
+    ] = None,
+    category: Annotated[
+        str | None,
+        typer.Option(
+            "--category", "-c", help="Item category or slot (e.g. ring, gloves, bow, tablet)."
+        ),
+    ] = None,
+    base_type: Annotated[
+        str | None,
+        typer.Option("--base", help="Exact PoE2 base type (e.g. 'Breach Ring', 'Gemini Bow')."),
+    ] = None,
+    unique_name: Annotated[
+        str | None,
+        typer.Option("--unique", help="Unique item name (e.g. 'Ingenuity', 'Headhunter')."),
+    ] = None,
+    rarity: Annotated[
+        str | None,
+        typer.Option("--rarity", help="Rarity: normal|magic|rare|unique|uniquefoil|nonunique."),
+    ] = None,
+    stat: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--stat",
+            "-s",
+            help=(
+                "Required AND stat (repeatable), e.g. 'life >= 80', 't1 chaos res', "
+                "'fractured:flat fire', 'anoint Void'."
+            ),
+        ),
+    ] = None,
+    any_stat: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--any-stat",
+            help="COUNT-group stat (repeatable), paired with --min-any (e.g. 3 of 4 flat damages).",
+        ),
+    ] = None,
+    min_any: Annotated[
+        int | None,
+        typer.Option("--min-any", help="Minimum matches required from --any-stat group."),
+    ] = None,
+    max_any: Annotated[
+        int | None,
+        typer.Option("--max-any", help="Maximum matches allowed from --any-stat group."),
+    ] = None,
+    count_group: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--count-group",
+            help=(
+                "JSON count group (repeatable), e.g. "
+                '\'{"min":3,"stats":["flat phys","flat fire","flat cold","flat lightning"]}\'.'
+            ),
+        ),
+    ] = None,
+    weight: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--weight",
+            "-w",
+            help="Weighted stat (repeatable), e.g. 'flat phys*1.5', 'flat fire*1.0'.",
+        ),
+    ] = None,
+    min_weight: Annotated[
+        float | None,
+        typer.Option("--min-weight", help="Minimum weighted sum threshold for --weight group."),
+    ] = None,
+    exclude: Annotated[
+        list[str] | None,
+        typer.Option("--exclude", "-x", help="Excluded NOT-group stat (repeatable)."),
+    ] = None,
+    min_ilvl: Annotated[int | None, typer.Option("--min-ilvl", help="Minimum item level.")] = None,
+    max_ilvl: Annotated[int | None, typer.Option("--max-ilvl", help="Maximum item level.")] = None,
+    min_quality: Annotated[
+        int | None, typer.Option("--min-quality", help="Minimum quality %.")
+    ] = None,
+    min_dps: Annotated[
+        float | None, typer.Option("--min-dps", help="Minimum total weapon DPS.")
+    ] = None,
+    min_pdps: Annotated[
+        float | None, typer.Option("--min-pdps", help="Minimum physical DPS.")
+    ] = None,
+    min_edps: Annotated[
+        float | None, typer.Option("--min-edps", help="Minimum elemental DPS.")
+    ] = None,
+    min_aps: Annotated[
+        float | None, typer.Option("--min-aps", help="Minimum attacks per second.")
+    ] = None,
+    min_crit: Annotated[
+        float | None, typer.Option("--min-crit", help="Minimum critical hit chance.")
+    ] = None,
+    min_ar: Annotated[int | None, typer.Option("--min-ar", help="Minimum Armour.")] = None,
+    min_ev: Annotated[int | None, typer.Option("--min-ev", help="Minimum Evasion.")] = None,
+    min_es: Annotated[int | None, typer.Option("--min-es", help="Minimum Energy Shield.")] = None,
+    min_spirit: Annotated[int | None, typer.Option("--min-spirit", help="Minimum Spirit.")] = None,
+    min_sockets: Annotated[
+        int | None, typer.Option("--min-sockets", help="Minimum total augment sockets.")
+    ] = None,
+    min_empty_sockets: Annotated[
+        int | None, typer.Option("--min-empty-sockets", help="Minimum augmentable/empty sockets.")
+    ] = None,
+    max_level: Annotated[
+        int | None, typer.Option("--max-level", help="Maximum required level.")
+    ] = None,
+    max_str: Annotated[
+        int | None, typer.Option("--max-str", help="Maximum Strength requirement.")
+    ] = None,
+    max_dex: Annotated[
+        int | None, typer.Option("--max-dex", help="Maximum Dexterity requirement.")
+    ] = None,
+    max_int: Annotated[
+        int | None, typer.Option("--max-int", help="Maximum Intelligence requirement.")
+    ] = None,
+    min_map_tier: Annotated[
+        int | None, typer.Option("--min-map-tier", help="Minimum Waystone tier.")
+    ] = None,
+    min_revives: Annotated[
+        int | None, typer.Option("--min-revives", help="Minimum Waystone revives.")
+    ] = None,
+    min_pack_size: Annotated[
+        int | None, typer.Option("--min-pack-size", help="Minimum Waystone pack size.")
+    ] = None,
+    min_map_bonus: Annotated[
+        int | None, typer.Option("--min-map-bonus", help="Minimum Waystone drop chance %.")
+    ] = None,
+    min_gem_level: Annotated[
+        int | None, typer.Option("--min-gem-level", help="Minimum Gem level.")
+    ] = None,
+    min_gem_sockets: Annotated[
+        int | None, typer.Option("--min-gem-sockets", help="Minimum Gem sockets.")
+    ] = None,
+    min_area_level: Annotated[
+        int | None, typer.Option("--min-area-level", help="Minimum area level.")
+    ] = None,
+    corrupted: Annotated[
+        bool | None, typer.Option("--corrupted/--uncorrupted", help="Filter by corrupted state.")
+    ] = None,
+    identified: Annotated[
+        bool | None, typer.Option("--identified/--unidentified", help="Filter by identified state.")
+    ] = None,
+    fractured: Annotated[
+        bool | None, typer.Option("--fractured/--no-fractured", help="Filter by fractured state.")
+    ] = None,
+    desecrated: Annotated[
+        bool | None,
+        typer.Option("--desecrated/--no-desecrated", help="Filter by desecrated state."),
+    ] = None,
+    sanctified: Annotated[
+        bool | None,
+        typer.Option("--sanctified/--no-sanctified", help="Filter by sanctified state."),
+    ] = None,
+    mirrored: Annotated[
+        bool | None, typer.Option("--mirrored/--no-mirrored", help="Filter by mirrored state.")
+    ] = None,
+    min_price: Annotated[
+        str | None, typer.Option("--min-price", help="Minimum price (e.g. '10', '1d').")
+    ] = None,
+    max_price: Annotated[
+        str | None, typer.Option("--max-price", help="Maximum price (e.g. '200', '5d', '50c').")
+    ] = None,
+    price_currency: Annotated[
+        str | None,
+        typer.Option("--currency", help="Explicit price currency (exalted|divine|chaos|mirror)."),
+    ] = None,
+    max_gold_fee: Annotated[
+        int | None, typer.Option("--max-gold-fee", help="Maximum Instant Buyout Gold fee.")
+    ] = None,
+    indexed: Annotated[
+        str | None,
+        typer.Option("--indexed", help="Listing recency (1hour|3hours|12hours|1day|3days|1week)."),
+    ] = None,
+    collapse: Annotated[
+        bool, typer.Option("--collapse", help="Collapse listings by seller account.")
+    ] = False,
+    status: Annotated[
+        str,
+        typer.Option(
+            "--status", help="Listing status: securable|available|onlineleague|online|any."
+        ),
+    ] = "securable",
+    sort: Annotated[
+        str | None,
+        typer.Option(
+            "--sort",
+            help=(
+                "Sort order (price_asc|price_desc|weight_desc|dps_desc|pdps_desc|"
+                "es_desc|ilvl_desc)."
+            ),
+        ),
+    ] = None,
+    want: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--want",
+            help="Bulk exchange item(s) you want (e.g. 'Divine Orb', 'Omen of Whittling').",
+        ),
+    ] = None,
+    have: Annotated[
+        list[str] | None,
+        typer.Option("--have", help="Bulk exchange currency you pay with (e.g. 'Exalted Orb')."),
+    ] = None,
+    min_stock: Annotated[
+        int | None, typer.Option("--min-stock", help="Minimum seller stock for bulk exchange.")
+    ] = None,
+    live: Annotated[
+        bool,
+        typer.Option(
+            "--live/--offline",
+            help=(
+                "POST to GGG trade2 for a verified short URL + match count "
+                "(or --offline for instant ?q= URL)."
+            ),
+        ),
+    ] = True,
+    fetch_sample: Annotated[
+        int,
+        typer.Option(
+            "--fetch-sample",
+            help="Optional number of top listings (0-10) to preview alongside the link.",
+        ),
+    ] = 0,
+    list_presets: Annotated[
+        bool, typer.Option("--list-presets", help="List all built-in trade link presets.")
+    ] = False,
+    search_stats: Annotated[
+        str | None,
+        typer.Option(
+            "--search-stats", help="Search official Trade2 stat IDs instead of building a link."
+        ),
+    ] = None,
+    search_domain: Annotated[
+        str,
+        typer.Option(
+            "--search-domain",
+            help="Stat domain for --search-stats (explicit|pseudo|fractured|enchant|any).",
+        ),
+    ] = "explicit",
+    open_browser: Annotated[
+        bool, typer.Option("--open", help="Open the generated Trade2 URL in your default browser.")
+    ] = False,
+    league: Annotated[str, typer.Option("--league", help="PoE2 league name.")] = DEFAULT_LEAGUE,
+    json_output: JsonOpt = False,
+) -> None:
+    """Generate a verified PoE2 Trade2 search or bulk exchange URL for any trade scenario."""
+
+    def _compute() -> dict[str, Any]:
+        import json as _json
+
+        from poe2brain.mcp_server import execute_trade_link
+
+        parsed_cg: list[dict[str, Any]] | None = None
+        if count_group:
+            parsed_cg = [_json.loads(raw_cg) for raw_cg in count_group]
+
+        data = execute_trade_link(
+            preset=preset,
+            league=league,
+            status=status,
+            sort=sort,
+            live=live,
+            fetch_sample=fetch_sample,
+            category=category,
+            base_type=base_type,
+            unique_name=unique_name,
+            rarity=rarity,
+            min_ilvl=min_ilvl,
+            max_ilvl=max_ilvl,
+            min_quality=min_quality,
+            stats=stat,
+            any_stats=any_stat,
+            min_any_match=min_any,
+            max_any_match=max_any,
+            count_groups=parsed_cg,
+            weighted_stats=weight,
+            min_weight=min_weight,
+            exclude_stats=exclude,
+            min_dps=min_dps,
+            min_pdps=min_pdps,
+            min_edps=min_edps,
+            min_aps=min_aps,
+            min_crit=min_crit,
+            min_ar=min_ar,
+            min_ev=min_ev,
+            min_es=min_es,
+            min_spirit=min_spirit,
+            min_sockets=min_sockets,
+            min_empty_sockets=min_empty_sockets,
+            max_level=max_level,
+            max_str=max_str,
+            max_dex=max_dex,
+            max_int=max_int,
+            min_map_tier=min_map_tier,
+            min_revives=min_revives,
+            min_pack_size=min_pack_size,
+            min_map_bonus=min_map_bonus,
+            min_gem_level=min_gem_level,
+            min_gem_sockets=min_gem_sockets,
+            min_area_level=min_area_level,
+            corrupted=corrupted,
+            identified=identified,
+            fractured=fractured,
+            desecrated=desecrated,
+            sanctified=sanctified,
+            mirrored=mirrored,
+            min_price=min_price,
+            max_price=max_price,
+            price_currency=price_currency,
+            max_gold_fee=max_gold_fee,
+            indexed=indexed,
+            collapse_by_account=collapse,
+            exchange_want=want,
+            exchange_have=have,
+            min_stock=min_stock,
+            list_presets=list_presets,
+            search_stats=search_stats,
+            search_domain=search_domain,
+        )
+        if open_browser and data.get("trade_url"):
+            import webbrowser
+
+            webbrowser.open(str(data["trade_url"]))
+        return data
+
+    def _render(data: dict[str, Any]) -> None:
+        from rich.table import Table
+
+        if "presets" in data:
+            table = Table(title=f"PoE2 Trade2 Link Presets ({data['count']})")
+            table.add_column("Preset", style="bold cyan")
+            table.add_column("Category", style="yellow")
+            table.add_column("Description")
+            for p in data["presets"]:
+                table.add_row(p["name"], p.get("category") or "any", p["description"])
+            console.print(table)
+            return
+
+        if "stats" in data and "trade_url" not in data:
+            table = Table(title=f"Trade2 Stat Matches for {data['query']!r} ({data['count']})")
+            table.add_column("Domain", style="cyan")
+            table.add_column("Stat Text", style="bold")
+            table.add_column("Trade IDs", style="green")
+            table.add_column("Score", justify="right")
+            for h in data["stats"]:
+                table.add_row(
+                    h["domain"],
+                    h["ref"],
+                    ", ".join(h["trade_ids"]),
+                    f"{h['score']:.1f}",
+                )
+            console.print(table)
+            return
+
+        verified_tag = (
+            "[green]verified[/green]" if data.get("verified") else "[yellow]offline ?q=[/yellow]"
+        )
+        console.print(
+            f"[bold cyan]PoE2 Trade2 Link[/bold cyan] ({verified_tag}) — {data['summary']}",
+            markup=True,
+        )
+        console.print(f"  URL: {data['trade_url']}", markup=False, soft_wrap=True)
+        for rf in data.get("resolved_filters", []):
+            bounds = []
+            if rf.get("min") is not None:
+                bounds.append(f">={rf['min']:g}")
+            if rf.get("max") is not None:
+                bounds.append(f"<={rf['max']:g}")
+            if rf.get("weight") is not None:
+                bounds.append(f"w={rf['weight']:g}")
+            if rf.get("option") is not None:
+                bounds.append(f"opt={rf['option']}")
+            if rf.get("resolved_tier"):
+                bounds.append(str(rf["resolved_tier"]))
+            b_str = f" ({', '.join(bounds)})" if bounds else ""
+            console.print(
+                f"  [{rf['group_type']}/{rf['domain']}] {rf['label']}{b_str}", markup=False
+            )
+        for lst in data.get("sample_listings", []):
+            fee_s = f", {lst['gold_fee']:,} Gold" if lst.get("gold_fee") is not None else ""
+            console.print(
+                f"  • [{lst['sale_type']}] {lst['label']} — {lst['price_amount']:g} "
+                f"{lst['price_currency']} ({lst['price_exalted']:g} Ex{fee_s})",
+                markup=False,
+            )
+        for line in data.get("cn_filter_guide", []):
+            console.print(f"  {line}", markup=False)
+        for w in data.get("warnings", []):
+            console.print(f"  [yellow]Warning:[/yellow] {w}")
 
     _run_cli(json_output, _compute, _render)

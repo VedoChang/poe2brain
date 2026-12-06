@@ -212,7 +212,8 @@ def test_spill_preview_handles_int_dict_keys_and_mcp_guard_skips_json_roundtrip(
         "rows": [{0: "zero", 1: "one", "nested": [1, 2]}],
         "blob": "z" * 1000,
     }
-    spilled_str = serialize_json_payload(int_key_payload, OutputControls(max_bytes=180))
+    spilled_str = serialize_json_payload(int_key_payload, OutputControls(max_bytes=900))
+    assert len(spilled_str.encode("utf-8")) <= 900
     spilled = json.loads(spilled_str)
     assert spilled["truncated"] is True
     assert spilled["preview"]["revives"] == {"0": 5, "1": 5, "2": 4, "3": 3}

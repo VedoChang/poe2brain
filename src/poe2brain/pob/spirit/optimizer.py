@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -241,6 +242,7 @@ def optimize_spirit_reservations(
     exclude_skills: Sequence[str] | None = None,
     candidate_skills: Sequence[str] | None = None,
     objective: SpiritObjective = "balanced",
+    apply: bool = False,
 ) -> SpiritOptimizationReport:
     """Audit both Weapon Sets' Spirit pools, extract Spirit provenance, and solve an exact 0/1
     integer knapsack over active/candidate persistent Spirit skills and support adders.
@@ -994,6 +996,82 @@ def optimize_spirit_reservations(
             else:
                 next_bp = SpiritBreakpoint(kind="none", additional_spirit_needed=0)
 
+    applied = False
+    applied_changes: list[str] = []
+    pob_verified_unreserved_after: int | None = None
+
+    if apply:
+        if infeasible_locks:
+            notes.append("--apply skipped: locked skills exceed available Spirit capacity.")
+        else:
+            desired_by_group: dict[int, tuple[bool, str]] = {}
+            for item in dropped_equipped:
+                if item.enabled and item.group_index is not None:
+                    desired_by_group[int(item.group_index)] = (False, item.skill_name)
+            for item in selected:
+                if item.is_equipped and item.group_index is not None:
+                    g_i = int(item.group_index)
+                    if not item.enabled:
+                        desired_by_group[g_i] = (True, item.skill_name)
+                    elif g_i in desired_by_group and not desired_by_group[g_i][0]:
+                        # Keep the socket group enabled if another selected skill shares the group.
+                        desired_by_group.pop(g_i, None)
+
+            if desired_by_group:
+                states_payload = [
+                    {"groupIndex": g_i, "skillName": nm, "enabled": en}
+                    for g_i, (en, nm) in sorted(desired_by_group.items())
+                ]
+                service._push_undo_snapshot(slot)
+                try:
+                    res = service.bridge.call(
+                        "set_socket_group_states",
+                        {"slot": slot, "states": states_payload},
+                    )
+                    changed_rows = res.get("changed") if isinstance(res, Mapping) else None
+                    if isinstance(changed_rows, list) and changed_rows:
+                        for row in changed_rows:
+                            act = "Enabled" if row.get("enabled") else "Disabled"
+                            applied_changes.append(
+                                f"{act} {row.get('label')} (Group #{row.get('groupIndex')})"
+                            )
+                        applied = True
+                except Exception:
+                    # Fallback to XML toggle if bridge lacks `set_socket_group_states`.
+                    xml_text = service.export_build(slot, fmt="xml")
+                    root = ET.fromstring(xml_text)
+                    skills_el = root.find("Skills")
+                    if skills_el is not None:
+                        active_id = skills_el.get("activeSkillSet")
+                        sets = skills_el.findall("SkillSet")
+                        ss = (
+                            next((s for s in sets if s.get("id") == active_id), sets[0])
+                            if sets
+                            else skills_el
+                        )
+                        sgs = ss.findall("Skill")
+                        for g_i, (en, nm) in sorted(desired_by_group.items()):
+                            if 1 <= g_i <= len(sgs):
+                                sgs[g_i - 1].set("enabled", "true" if en else "false")
+                                act = "Enabled" if en else "Disabled"
+                                applied_changes.append(f"{act} {nm} (Group #{g_i})")
+                        if applied_changes:
+                            service.bridge.call(
+                                "load_build_xml",
+                                {
+                                    "slot": slot,
+                                    "xml": ET.tostring(root, encoding="unicode"),
+                                    "name": slot,
+                                },
+                            )
+                            applied = True
+
+                if applied:
+                    after_st = service.get_stats(slot=slot)
+                    pob_verified_unreserved_after = after_st.spirit_unreserved
+            else:
+                notes.append("--apply: equipped Spirit reservation gems already match solution.")
+
     return SpiritOptimizationReport(
         slot_name=slot,
         objective=resolved_objective,
@@ -1017,5 +1095,8 @@ def optimize_spirit_reservations(
         infeasible_locks=infeasible_locks,
         infeasible_reason=infeasible_reason,
         next_breakpoint=next_bp,
+        applied=applied,
+        applied_changes=applied_changes,
+        pob_verified_unreserved_after=pob_verified_unreserved_after,
         notes=notes,
     )

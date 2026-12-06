@@ -94,7 +94,65 @@ __all__ = [
     "build_trade_query_from_market_spec",
     "classify_budget_tier",
     "default_curated_recipes",
+    "format_craft_profit_slim",
 ]
+
+
+def format_craft_profit_slim(report: CraftProfitScanReport) -> dict[str, Any]:
+    """Build a compact (<15 KB) agent-friendly summary payload from `CraftProfitScanReport`."""
+    slim_evals: list[dict[str, Any]] = []
+    for ev in report.evaluations:
+        exit_q = ev.exit_market_quote
+        if exit_q.source == "live_trade2_securable" and exit_q.total_active_listings >= 5:
+            confidence = "high_live_securable"
+        elif exit_q.source == "live_trade2_securable":
+            confidence = "low_liquidity_live"
+        elif exit_q.source == "economy_service":
+            confidence = "live_economy_quote"
+        else:
+            confidence = "reference_benchmark"
+
+        slim_evals.append(
+            {
+                "rank": ev.rank,
+                "recipe_id": ev.recipe_id,
+                "name": ev.name,
+                "budget_tier": ev.budget_tier,
+                "base_type": ev.base_type,
+                "ilvl": ev.ilvl,
+                "expected_cost_divine": ev.expected_cost_divine,
+                "exit_price_divine": ev.exit_price_divine,
+                "profit_divine": ev.profit_divine,
+                "expected_roi_pct": ev.expected_roi_pct,
+                "p80_ex": ev.p80_ex,
+                "success_prob_per_base": ev.success_probability_per_base,
+                "competition_level": ev.competition_level,
+                "margin_tier": ev.margin_tier,
+                "confidence": confidence,
+                "steps_count": len(ev.execution_steps),
+            }
+        )
+
+    top_by_tier_ids = {
+        tier: [ev.recipe_id for ev in evs[:5]] for tier, evs in report.top_by_tier.items()
+    }
+    return {
+        "_payload_mode": "slim",
+        "_hint": (
+            "Pass --full (or full=True) for per-step playbooks, market quotes, and trade URLs."
+        ),
+        "league": report.league,
+        "divine_rate_ex": report.divine_rate_ex,
+        "chaos_rate_ex": report.chaos_rate_ex,
+        "price_source": report.price_source,
+        "live_trade_queries_used": report.live_trade_queries_used,
+        "total_recipes_evaluated": report.total_recipes_evaluated,
+        "profitable_count": report.profitable_count,
+        "top_overall_ids": [ev.recipe_id for ev in report.top_overall],
+        "top_by_tier_ids": top_by_tier_ids,
+        "evaluations": slim_evals,
+        "price_anomalies_count": len(report.price_anomalies_sanitized),
+    }
 
 
 class CraftProfitScanner:

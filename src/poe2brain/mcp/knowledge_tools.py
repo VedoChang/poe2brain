@@ -65,9 +65,16 @@ def poe2_search_knowledge(
     category: str | None = None,
     limit: int = 12,
 ) -> dict[str, Any]:
-    """FTS5 + exact search across PoE2 0.5.5 mechanics, keywords, gems, uniques, and bases."""
+    """FTS5 + exact search across PoE2 0.5.5 mechanics, keywords, gems, uniques, bases & beasts."""
 
     def _run() -> dict[str, Any]:
+        cat_norm = category.strip().lower() if category else ""
+        if cat_norm in ("companion", "companions", "tameable", "beast", "beasts"):
+            return execute_inspect_companion(
+                query=query,
+                tameable=(cat_norm in ("tameable", "beast", "beasts")),
+                limit=limit,
+            )
         records = common.get_knowledge_service().search(query, category=category, limit=limit)
         return {
             "query": query,
@@ -79,15 +86,65 @@ def poe2_search_knowledge(
     return common._safe_tool_call(_run)
 
 
+def execute_explain_mechanic(
+    topic: str = "",
+    *,
+    limit: int = 4,
+    compact: bool = False,
+    verify: bool = False,
+) -> dict[str, Any]:
+    svc = common.get_knowledge_service()
+    clean_topic = topic.strip() if topic else ""
+    if verify:
+        report = svc.verify_mechanics(
+            topic=clean_topic or None,
+            limit=limit if clean_topic else 0,
+        ).model_dump(mode="json")
+        if clean_topic:
+            expl = svc.explain_mechanic(clean_topic, limit=limit, compact=compact).model_dump(
+                mode="json"
+            )
+            report["facts"] = expl["facts"]
+            report["keywords"] = expl["keywords"]
+            report["trap_warnings"] = expl["trap_warnings"]
+        return report
+    return svc.explain_mechanic(clean_topic, limit=limit, compact=compact).model_dump(mode="json")
+
+
 @common._mcp_tool
-def poe2_explain_mechanic(topic: str, limit: int = 4, compact: bool = False) -> dict[str, Any]:
-    """Return Patch 0.5.5 MechanicFact (poe1_trap, poe2_live_rule, formula) and GGG keywords."""
+def poe2_explain_mechanic(
+    topic: str = "",
+    limit: int = 4,
+    compact: bool = False,
+    verify: bool = False,
+) -> dict[str, Any]:
+    """Return Patch 0.5.5 MechanicFact (poe1_trap, poe2_live_rule, formula) or --verify probes."""
     return common._safe_tool_call(
-        lambda: (
-            common.get_knowledge_service()
-            .explain_mechanic(topic, limit=limit, compact=compact)
-            .model_dump(mode="json")
+        lambda: execute_explain_mechanic(topic, limit=limit, compact=compact, verify=verify)
+    )
+
+
+def execute_inspect_companion(
+    *,
+    query: str | None = None,
+    tameable: bool = False,
+    category: str | None = None,
+    max_spirit: int | None = None,
+    max_spirit_pct: float | None = None,
+    limit: int = 15,
+) -> dict[str, Any]:
+    """Search PoE2 0.5.5 Spectres & Tame Beast companions from verified SQLite gamedata."""
+    return (
+        common.get_knowledge_service()
+        .inspect_companion(
+            query,
+            tameable=tameable,
+            category=category,
+            max_spirit=max_spirit,
+            max_spirit_pct=max_spirit_pct,
+            limit=limit,
         )
+        .model_dump(mode="json")
     )
 
 

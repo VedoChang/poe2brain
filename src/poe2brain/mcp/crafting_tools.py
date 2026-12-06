@@ -9,6 +9,8 @@ from poe2brain.crafting import (
     CraftingMod,
     CraftingState,
     find_craft_sweetspot,
+    format_craft_profit_slim,
+    plan_craft_v2,
     recommend_craft_next,
 )
 from poe2brain.mcp import common
@@ -236,6 +238,9 @@ def execute_craft_plan(
     base: str | None = None,
     ilvl: int = 82,
     target: list[str] | str | None = None,
+    flex: list[str] | str | None = None,
+    jackpot: list[str] | str | None = None,
+    v2: bool = False,
     buy_exalted: float | None = None,
     sims: int = 3000,
     base_cost_exalted: float = 0.0,
@@ -249,8 +254,11 @@ def execute_craft_plan(
 ) -> dict[str, Any]:
     planner = common.get_crafting_planner()
     prices, price_source = common.resolve_live_crafting_prices(league, offline_only=offline_prices)
+    flex_list = common._coerce_str_list(flex)
+    jackpot_list = common._coerce_str_list(jackpot)
+    use_v2 = bool(v2 or flex_list or jackpot_list)
 
-    if auto_target_slot:
+    if auto_target_slot and not use_v2:
         from poe2brain.crafting.auto_target import derive_auto_craft_targets
 
         svc = common.get_build_service()
@@ -288,9 +296,9 @@ def execute_craft_plan(
     if not base:
         raise ValueError("Provide --base / base (or pass --auto-target-slot / auto_target_slot).")
     targets = common._coerce_str_list(target)
-    if not targets:
+    if not targets and not flex_list:
         raise ValueError(
-            "Provide at least one target modifier via --target / target "
+            "Provide at least one target modifier via --target/--want or --flex "
             "(or pass --auto-target-slot / auto_target_slot)."
         )
 
@@ -301,6 +309,30 @@ def execute_craft_plan(
             planner.engine.resolve_lever(t)
 
     starting_state = parse_clipboard_item(item_text) if item_text else None
+    if use_v2:
+        plan_v2 = plan_craft_v2(
+            planner.engine,
+            base=base,
+            ilvl=ilvl,
+            want_mods=targets,
+            flex_exprs=flex_list,
+            jackpot_exprs=jackpot_list,
+            currency_prices_ex=prices,
+            price_source=price_source,
+            starting_state=starting_state,
+            base_cost_ex=base_cost_exalted,
+            buy_price_ex=buy_exalted,
+            trade_url=trade_url,
+            league=league,
+            n_sims=sims,
+            use_fallback_prices=True,
+        )
+        out = plan_v2.model_dump(mode="json")
+        out["price_source"] = price_source
+        if get_game_realm() == GameRealm.CN:
+            out["league"] = None
+        return out
+
     plan = planner.plan_craft(
         base=base,
         ilvl=ilvl,
@@ -353,6 +385,9 @@ def poe2_craft_odds(
 def poe2_craft_plan(
     base: str | None = None,
     target: list[str] | str | None = None,
+    flex: list[str] | str | None = None,
+    jackpot: list[str] | str | None = None,
+    v2: bool = False,
     ilvl: int = 82,
     buy_exalted: float | None = None,
     sims: int = 3000,
@@ -364,12 +399,15 @@ def poe2_craft_plan(
     pob_slot: str = "main",
     max_targets: int = 2,
 ) -> dict[str, Any]:
-    """Solve optimal PoE2 0.5.5 crafting policy, percentiles, buy-vs-craft, or PoB2 auto-target."""
+    """Solve optimal PoE2 0.5.5 crafting policy (v1 MDP or Hypergraph SSP v2 flex/jackpot)."""
     return common._safe_tool_call(
         lambda: execute_craft_plan(
             base=base,
             ilvl=ilvl,
             target=target,
+            flex=flex,
+            jackpot=jackpot,
+            v2=v2,
             buy_exalted=buy_exalted,
             sims=sims,
             base_cost_exalted=base_cost_exalted,
@@ -392,6 +430,7 @@ def execute_scan_craft_profit(
     max_trade_queries: int = 8,
     sims: int = 3000,
     league: str = DEFAULT_LEAGUE,
+    full: bool = False,
 ) -> dict[str, Any]:
     norm_budget = budget.strip().lower()
     if norm_budget not in ("all", "low", "mid", "high"):
@@ -410,7 +449,9 @@ def execute_scan_craft_profit(
         max_trade_queries=max_trade_queries,
         n_sims=sims,
     )
-    return report.model_dump(mode="json")
+    if full:
+        return {**report.model_dump(mode="json"), "_payload_mode": "full"}
+    return format_craft_profit_slim(report)
 
 
 @common._mcp_tool
@@ -422,8 +463,9 @@ def poe2_scan_craft_profit(
     max_trade_queries: int = 8,
     sims: int = 3000,
     league: str = DEFAULT_LEAGUE,
+    full: bool = False,
 ) -> dict[str, Any]:
-    """Scan & rank profitable PoE2 0.5.5 crafts with live costs, p50/p80, exit prices, and ROI."""
+    """Scan & rank profitable PoE2 0.5.5 crafts (slim default; pass full=True for playbooks)."""
     return common._safe_tool_call(
         lambda: execute_scan_craft_profit(
             budget=budget,
@@ -433,6 +475,7 @@ def poe2_scan_craft_profit(
             max_trade_queries=max_trade_queries,
             sims=sims,
             league=league,
+            full=full,
         )
     )
 
@@ -440,7 +483,10 @@ def poe2_scan_craft_profit(
 def execute_craft_next(
     *,
     item_text: str,
-    target: list[str] | str,
+    target: list[str] | str | None = None,
+    flex: list[str] | str | None = None,
+    jackpot: list[str] | str | None = None,
+    v2: bool = False,
     buy_exalted: float | None = None,
     base_cost_exalted: float | None = None,
     protect_existing: bool = True,
@@ -450,11 +496,16 @@ def execute_craft_next(
 ) -> dict[str, Any]:
     planner = common.get_crafting_planner()
     targets = common._coerce_str_list(target)
+    flexes = common._coerce_str_list(flex)
+    jackpots = common._coerce_str_list(jackpot)
     report = recommend_craft_next(
         planner.engine,
         planner,
         item_text=item_text,
         target_mods=targets,
+        flex_exprs=flexes,
+        jackpot_exprs=jackpots,
+        use_v2=v2,
         buy_price_ex=buy_exalted,
         base_cost_ex=base_cost_exalted,
         league=league,
@@ -468,7 +519,10 @@ def execute_craft_next(
 @common._mcp_tool
 def poe2_craft_next(
     item_text: str,
-    target: list[str] | str,
+    target: list[str] | str | None = None,
+    flex: list[str] | str | None = None,
+    jackpot: list[str] | str | None = None,
+    v2: bool = False,
     buy_exalted: float | None = None,
     base_cost_exalted: float | None = None,
     protect_existing: bool = True,
@@ -476,11 +530,14 @@ def poe2_craft_next(
     league: str = DEFAULT_LEAGUE,
     offline_prices: bool = False,
 ) -> dict[str, Any]:
-    """Recommend the optimal next orb/omen and stop-loss verdict for a half-crafted PoE2 item."""
+    """Recommend optimal next orb/omen and continue-vs-restart stop-loss EV (flex/jackpot)."""
     return common._safe_tool_call(
         lambda: execute_craft_next(
             item_text=item_text,
             target=target,
+            flex=flex,
+            jackpot=jackpot,
+            v2=v2,
             buy_exalted=buy_exalted,
             base_cost_exalted=base_cost_exalted,
             protect_existing=protect_existing,

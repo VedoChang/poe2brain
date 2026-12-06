@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
+from poe2brain.i18n.resolver import is_zh_language
 from poe2brain.knowledge.db import GamedataDB
 from poe2brain.models.builds import (
     ActiveSkillTelemetry,
@@ -18,10 +19,12 @@ from poe2brain.models.builds import (
     SpiritReservationEntry,
     StrippedPobFlag,
     UnmodeledMechanicWarning,
+    VaalLimbAudit,
     WeaponSwapAudit,
 )
+from poe2brain.pob.bridge import Pob2BridgeError
 from poe2brain.pob.cn import unverified_item_resistances
-from poe2brain.pob.hc_audit import _evaluate_hc_rip_risks
+from poe2brain.pob.hc_audit import _evaluate_hc_rip_risks, _to_zh_locale
 from poe2brain.pob.stats import _elemental_resistances, _spirit_reading, _to_build_stats
 
 if TYPE_CHECKING:
@@ -370,37 +373,45 @@ def _is_bonded_modifier_line(line: str) -> bool:
     return bool(_BONDED_LINE_RE.match(str(line or "")))
 
 
-def _has_fox_idol_equipped(items: Sequence[Mapping[str, Any]]) -> bool:
-    for it in items:
-        if not isinstance(it, Mapping):
-            continue
-        for rune in it.get("runes") or ():
-            r_low = str(rune or "").strip().lower()
-            if "fox idol" in r_low or "狐狸雕像" in r_low:
-                return True
-        for field in ("name", "title", "baseName"):
-            v_low = str(it.get(field) or "").strip().lower()
-            if "fox idol" in v_low or "狐狸雕像" in v_low:
-                return True
-        raw_low = str(it.get("raw") or "").lower()
-        if (
-            "idols socketed in this item gain the benefits of their bonded modifiers" in raw_low
-            or "fox idol" in raw_low
-            or "狐狸雕像" in raw_low
-        ):
+@lru_cache(maxsize=1)
+def _load_bonded_augment_index() -> dict[str, str]:
+    """Return `{augment_name_lower: augment_type}` for PoE2 augments carrying Bonded modifiers."""
+    index: dict[str, str] = {}
+    with GamedataDB() as db:
+        rows = db.query_all(
+            "SELECT name, augment_type FROM augments "
+            "WHERE bonded_effects_json IS NOT NULL "
+            "AND bonded_effects_json NOT IN ('', '{}', '[]')"
+        )
+    for row in rows:
+        name = str(row["name"] or "").strip()
+        if name:
+            index[name.lower()] = str(row["augment_type"] or "").strip()
+    return index
+
+
+def _item_has_fox_idol(item: Mapping[str, Any]) -> bool:
+    for rune in item.get("runes") or ():
+        r_low = str(rune or "").strip().lower()
+        if "fox idol" in r_low or "狐狸雕像" in r_low:
             return True
-    return False
+    for field in ("name", "title", "baseName"):
+        v_low = str(item.get(field) or "").strip().lower()
+        if "fox idol" in v_low or "狐狸雕像" in v_low:
+            return True
+    raw_low = str(item.get("raw") or "").lower()
+    return (
+        "idols socketed in this item gain the benefits of their bonded modifiers" in raw_low
+        or "fox idol" in raw_low
+        or "狐狸雕像" in raw_low
+    )
 
 
-def _has_bonded_unlock(
+def _has_shaman_bonded_unlock(
     sust_stats: BuildStats,
     tree_info: Mapping[str, Any] | None,
-    items: Sequence[Mapping[str, Any]],
 ) -> bool:
-    """Return True when Bonded rune/idol modifiers are actually active on this build."""
-    if _has_fox_idol_equipped(items):
-        return True
-
+    """Return True when character-wide Bonded unlock (Shaman Wisdom of the Maji) is active."""
     alloc_asc: set[str] = {n.strip().lower() for n in sust_stats.ascendancy_notables if n}
     alloc_notables: set[str] = {n.strip().lower() for n in sust_stats.notables if n}
     if isinstance(tree_info, Mapping):
@@ -413,14 +424,200 @@ def _has_bonded_unlock(
             for sd in node.get("stats") or ():
                 if "gain the benefits of bonded modifiers" in str(sd).lower():
                     return True
-
     if "wisdom of the maji" in alloc_asc or "wisdom of the maji" in alloc_notables:
         return True
-
     asc_name = (sust_stats.ascendancy_name or "").strip().lower()
-    if asc_name in ("shaman", "萨满") and not alloc_asc:
+    return asc_name in ("shaman", "萨满") and not alloc_asc
+
+
+def _detect_inactive_bonded_items(
+    sust_stats: BuildStats,
+    tree_info: Mapping[str, Any] | None,
+    items: Sequence[Mapping[str, Any]],
+    raw_unparsed: Sequence[Any],
+) -> list[str]:
+    """Return formatted item labels carrying inactive Bonded runes/idols on non-Shaman builds.
+
+    Idols socketed in the same item as a Fox Idol are active and excluded; other items without
+    Fox Idol (or non-Idol Bonded runes on non-Shaman) are flagged.
+    """
+    if _has_shaman_bonded_unlock(sust_stats, tree_info):
+        return []
+
+    bonded_idx = _load_bonded_augment_index()
+    unparsed_bonded_slots: set[str] = set()
+    for entry in raw_unparsed:
+        if not isinstance(entry, Mapping):
+            continue
+        src = str(entry.get("source") or "").strip()
+        line_str = str(entry.get("line") or "")
+        if src and src != "Custom modifiers" and _is_bonded_modifier_line(line_str):
+            unparsed_bonded_slots.add(src)
+
+    flagged: list[str] = []
+    seen_slots: set[str] = set()
+    for it in items:
+        if not isinstance(it, Mapping):
+            continue
+        slot_nm = str(it.get("slot") or "").strip()
+        if not slot_nm or slot_nm in seen_slots:
+            continue
+        has_fox = _item_has_fox_idol(it)
+        inactive_runes: list[str] = []
+        for rune in it.get("runes") or ():
+            r_str = str(rune or "").strip()
+            if not r_str:
+                continue
+            aug_type = bonded_idx.get(r_str.lower())
+            if aug_type is None:
+                continue
+            if has_fox and aug_type.lower() == "idol":
+                continue
+            inactive_runes.append(r_str)
+
+        has_raw_bonded = (
+            not has_fox
+            and (
+                slot_nm in unparsed_bonded_slots
+                or any(_is_bonded_modifier_line(ln) for ln in str(it.get("raw") or "").splitlines())
+            )
+        )
+        if inactive_runes or has_raw_bonded:
+            seen_slots.add(slot_nm)
+            title = str(it.get("name") or it.get("baseName") or slot_nm).strip()
+            if inactive_runes:
+                flagged.append(f"{slot_nm} ({title}: {', '.join(inactive_runes)})")
+            else:
+                flagged.append(f"{slot_nm} ({title})")
+    return flagged
+
+
+_VAAL_LIMB_SLOTS: frozenset[str] = frozenset({"Arm 1", "Arm 2", "Leg 1", "Leg 2"})
+_VAAL_LIMB_SLOT_XML_RE = re.compile(
+    r'(<Slot\b[^>]*?\bname="(?:Arm [12]|Leg [12])"[^>]*?\bitemId=")(\d+)(")'
+    r'|(<Slot\b[^>]*?\bitemId=")(\d+)("[^>]*?\bname="(?:Arm [12]|Leg [12])")',
+    re.IGNORECASE,
+)
+
+
+def _detect_vaal_limbs(items: Sequence[Mapping[str, Any]]) -> list[tuple[str, str]]:
+    """Return `[(slot, display_name), ...]` for equipped Vaal Incursion prosthetic limbs."""
+    limbs: list[tuple[str, str]] = []
+    for it in items:
+        if not isinstance(it, Mapping):
+            continue
+        slot_nm = str(it.get("slot") or "").strip()
+        item_type = str(it.get("type") or "").strip().lower()
+        if slot_nm in _VAAL_LIMB_SLOTS or item_type == "transcendent limb":
+            name = str(it.get("name") or it.get("baseName") or slot_nm).strip()
+            limbs.append((slot_nm, name))
+    return limbs
+
+
+def _strip_vaal_limbs_from_xml(xml_text: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        if match.group(1) is not None:
+            return f"{match.group(1)}0{match.group(3)}"
+        return f"{match.group(4)}0{match.group(6)}"
+
+    return _VAAL_LIMB_SLOT_XML_RE.sub(_repl, xml_text)
+
+
+def _simulate_vaal_limb_death_loss(
+    service: BuildService,
+    slot: str,
+    raw_stats: BuildStats,
+    limbs: Sequence[tuple[str, str]],
+    *,
+    lang: str | None = None,
+) -> VaalLimbAudit:
+    """Measure DPS/EHP loss when equipped Vaal Incursion limbs are destroyed on death."""
+    equipped_labels = [f"{s}: {nm}" for s, nm in limbs]
+    dps_loss: float | None = None
+    dps_loss_pct: float | None = None
+    ehp_loss: float | None = None
+    ehp_loss_pct: float | None = None
+
+    try:
+        exported = service.bridge.call("export_build_xml", {"slot": slot})
+        orig_xml = str(exported.get("xml") or "")
+        if orig_xml:
+            stripped_xml = _strip_vaal_limbs_from_xml(orig_xml)
+            if stripped_xml != orig_xml:
+                with service._scratch_slot(slot, prefix="vaallimb", restore_slot=slot) as tmp:
+                    service.bridge.call(
+                        "load_build_xml",
+                        {"slot": tmp, "xml": stripped_xml},
+                    )
+                    no_limb_stats = service.get_stats(slot=tmp)
+                base_dps = raw_stats.effective_dps
+                after_dps = no_limb_stats.effective_dps
+                dps_loss = round(max(0.0, base_dps - after_dps), 2)
+                dps_loss_pct = (
+                    round((dps_loss / base_dps) * 100.0, 2) if base_dps > 0.0 else 0.0
+                )
+                base_ehp = raw_stats.total_ehp
+                after_ehp = no_limb_stats.total_ehp
+                ehp_loss = round(max(0.0, base_ehp - after_ehp), 2)
+                ehp_loss_pct = (
+                    round((ehp_loss / base_ehp) * 100.0, 2) if base_ehp > 0.0 else 0.0
+                )
+    except (Pob2BridgeError, OSError, ValueError):
+        pass
+
+    zh = is_zh_language(lang)
+    limb_list_str = ", ".join(equipped_labels)
+    if dps_loss is not None and dps_loss_pct is not None:
+        if zh:
+            summary = _to_zh_locale(
+                f"已装备 {len(limbs)} 件瓦尔义肢（{limb_list_str}），死亡后会永久损毁"
+                f"（失去后预计损失 {dps_loss:,.0f} 秒伤 / -{dps_loss_pct:.1f}%，"
+                f"有效生命 -{ehp_loss or 0.0:,.0f} / -{ehp_loss_pct or 0.0:.1f}%）。",
+                lang,
+            )
+        else:
+            summary = (
+                f"{len(limbs)} Vaal Incursion prosthetic limb(s) equipped ({limb_list_str}) — "
+                f"permanently destroyed on death (drops DPS by -{dps_loss:,.0f} / "
+                f"-{dps_loss_pct:.1f}%, EHP by -{ehp_loss or 0.0:,.0f} / "
+                f"-{ehp_loss_pct or 0.0:.1f}%)."
+            )
+    else:
+        if zh:
+            summary = _to_zh_locale(
+                f"已装备 {len(limbs)} 件瓦尔义肢（{limb_list_str}），死亡后会永久损毁。",
+                lang,
+            )
+        else:
+            summary = (
+                f"{len(limbs)} Vaal Incursion prosthetic limb(s) equipped ({limb_list_str}) — "
+                "permanently destroyed on death in PoE2 0.5.5."
+            )
+
+    return VaalLimbAudit(
+        equipped_limbs=equipped_labels,
+        limb_count=len(limbs),
+        dps_loss_on_death=dps_loss,
+        dps_loss_pct=dps_loss_pct,
+        ehp_loss_on_death=ehp_loss,
+        ehp_loss_pct=ehp_loss_pct,
+        summary=summary,
+    )
+
+
+def _has_fox_idol_equipped(items: Sequence[Mapping[str, Any]]) -> bool:
+    return any(isinstance(it, Mapping) and _item_has_fox_idol(it) for it in items)
+
+
+def _has_bonded_unlock(
+    sust_stats: BuildStats,
+    tree_info: Mapping[str, Any] | None,
+    items: Sequence[Mapping[str, Any]],
+) -> bool:
+    """Return True when Bonded rune/idol modifiers are actually active on this build."""
+    if _has_fox_idol_equipped(items):
         return True
-    return False
+    return _has_shaman_bonded_unlock(sust_stats, tree_info)
 
 
 def _is_mundane_charm_unparsed_line(
@@ -705,7 +902,14 @@ def audit_build(
     apply_dewater: bool = False,
     keep: Sequence[str] | None = None,
     skill_group: int | None = None,
+    overcap_target: int = 15,
+    lang: str | None = None,
 ) -> DewateredAudit:
+    zh = is_zh_language(lang)
+
+    def _loc(en_text: str, zh_text: str) -> str:
+        return _to_zh_locale(zh_text, lang) if zh else en_text
+
     params: dict[str, Any] = {"slot": slot, "apply": apply_dewater}
     if keep:
         params["keep"] = list(keep)
@@ -826,9 +1030,60 @@ def audit_build(
             )
         )
 
-    warnings: list[str] = list(sust_stats.import_warnings)
+    ambiguous_grants = [str(x) for x in (skills_info.get("ambiguousGrantedSkills") or [])]
+    unresolved_eq = [str(x) for x in (skills_info.get("unresolvedEquipment") or [])]
+    unplaced_chakra = [str(x) for x in (skills_info.get("unplacedChakraRunes") or [])]
+    empty_chakra = int(skills_info.get("emptyChakraSlots") or 0)
+    warnings: list[str] = []
+    for raw_warn in sust_stats.import_warnings:
+        if zh and ambiguous_grants and "appear on equipped item/passive grants" in raw_warn:
+            warnings.append(
+                _to_zh_locale(
+                    f"技能「{'、'.join(ambiguous_grants)}」同时出现在已装备物品/天赋赋予技能"
+                    "与独立技能组中，两者目前均已启用（若仅使用装备赋予版本，请检查是否重复"
+                    "保留精魂）。",
+                    lang,
+                )
+            )
+        elif (
+            zh
+            and unresolved_eq
+            and raw_warn.startswith("Planner slots without full PoB item text")
+        ):
+            warnings.append(
+                _to_zh_locale(
+                    f"以下装备槽缺少完整 PoB 装备文本（{'、'.join(unresolved_eq)}），已暂留空；"
+                    "其余天赋、技能与有效装备均已正常加载。",
+                    lang,
+                )
+            )
+        elif (
+            zh
+            and unplaced_chakra
+            and raw_warn.startswith("Chakra runes without slot coordinates")
+        ):
+            warnings.append(
+                _to_zh_locale(
+                    f"以下符文纹身缺少槽位坐标（{'、'.join(unplaced_chakra)}），"
+                    "其效果依赖槽位位置或超出空槽上限，未计入面板。",
+                    lang,
+                )
+            )
+        elif zh and empty_chakra > 0 and raw_warn.startswith("Runic Meridians unlocks"):
+            warnings.append(
+                _to_zh_locale(
+                    f"「符文经络」解锁了 {empty_chakra} 个身体纹身符文槽，当前均为空"
+                    "（外部/WeGame 分享接口常省略身体纹身符文，可能导致护盾/闪避/回复"
+                    "/移速低于游戏内）。",
+                    lang,
+                )
+            )
+        elif zh and raw_warn.startswith("skill_group_mismatch:"):
+            continue
+        else:
+            warnings.append(raw_warn)
     warning_codes: list[str] = []
-    if skills_info.get("ambiguousGrantedSkills"):
+    if ambiguous_grants:
         warning_codes.append("ambiguous_granted_skills")
     skill_weapon_sets: list[SkillWeaponSetBinding] = []
     for sg in skills_info.get("socketGroups") or []:
@@ -910,19 +1165,27 @@ def audit_build(
         warning_codes.append("unselected_quest_rewards")
         quest_labels = [f"{q.act}: {q.area}" for q in unselected_quests[:4]]
         more = f" (+{len(unselected_quests) - 4} more)" if len(unselected_quests) > 4 else ""
+        more_zh = f" 等共 {len(unselected_quests)} 项" if len(unselected_quests) > 4 else ""
         warnings.append(
-            f"{len(unselected_quests)} permanent campaign quest reward(s) are unselected "
-            f"in this export ({', '.join(quest_labels)}{more}) — exported resistances, "
-            "attributes, or Spirit may be lower than in-game."
+            _loc(
+                f"{len(unselected_quests)} permanent campaign quest reward(s) are unselected "
+                f"in this export ({', '.join(quest_labels)}{more}) — exported resistances, "
+                "attributes, or Spirit may be lower than in-game.",
+                f"导出档中有 {len(unselected_quests)} 项剧情永久奖励未勾选"
+                f"（{'、'.join(quest_labels)}{more_zh}），面板抗性、属性或精魂可能低于游戏内实际值。",
+            )
         )
 
     unknown_resists = unverified_item_resistances(filtered_unparsed)
     if unknown_resists:
         warning_codes.append("unverified_item_resistances")
         warnings.append(
-            "PoB could not calculate an equipment resistance modifier. Verify the source "
-            "with the original item text or a converted PoE2DB character page before "
-            "recommending resistance upgrades."
+            _loc(
+                "PoB could not calculate an equipment resistance modifier. Verify the source "
+                "with the original item text or a converted PoE2DB character page before "
+                "recommending resistance upgrades.",
+                "PoB2 未能识别部分装备的抗性词缀，建议先核对游戏内原装备文本后再补抗性。",
+            )
         )
     needs_skill_confirmation = (
         not sust_stats.skill_group_confirmed
@@ -932,19 +1195,30 @@ def audit_build(
         warning_codes.append("skill_group_mismatch")
         if not any("skill_group_mismatch" in w for w in warnings):
             warnings.append(
-                f"The saved build selected skill group #{sust_stats.source_skill_group} "
-                f"({sust_stats.source_main_skill}). PoB2 used group "
-                f"#{sust_stats.calculated_skill_group} ({sust_stats.main_skill}). "
-                "Confirm the intended skill before choosing upgrades."
+                _loc(
+                    f"The saved build selected skill group #{sust_stats.source_skill_group} "
+                    f"({sust_stats.source_main_skill}). PoB2 used group "
+                    f"#{sust_stats.calculated_skill_group} ({sust_stats.main_skill}). "
+                    "Confirm the intended skill before choosing upgrades.",
+                    f"原存档选中技能组 #{sust_stats.source_skill_group}"
+                    f"（{sust_stats.source_main_skill}），"
+                    f"PoB2 实际按技能组 #{sust_stats.calculated_skill_group}"
+                    f"（{sust_stats.main_skill}）计算，换装前请确认主攻技能。",
+                )
             )
 
     duplicate_lineages = _detect_duplicate_lineage_supports(skills_info)
     for lineage_name, locations in duplicate_lineages:
         warning_codes.append("duplicate_lineage_support")
         warnings.append(
-            f"Duplicate Lineage Support '{lineage_name}' (max 1 copy per character) socketed "
-            f"in {len(locations)} groups ({', '.join(locations)}) — PoE2 forbids equipping "
-            "more than one copy of the same Lineage Support gem per character."
+            _loc(
+                f"Duplicate Lineage Support '{lineage_name}' (max 1 copy per character) socketed "
+                f"in {len(locations)} groups ({', '.join(locations)}) — PoE2 forbids equipping "
+                "more than one copy of the same Lineage Support gem per character.",
+                f"重复镶嵌血脉辅助「{lineage_name}」（每角色限带 1 颗），"
+                f"出现在 {len(locations)} 组技能中（{'、'.join(locations)}），"
+                "PoE2 禁止同角色装备多颗相同血脉辅助。",
+            )
         )
 
     duplicate_granted_spirit = _detect_duplicate_item_granted_spirit_groups(
@@ -960,10 +1234,15 @@ def audit_build(
         m_grp = f"#{dup['manual_group']}" if dup["manual_group"] is not None else "manual"
         g_grp = f"#{dup['grant_group']}" if dup["grant_group"] is not None else "item-granted"
         warnings.append(
-            f"Duplicate Spirit skill '{dup['skill_name']}': manual group {m_grp} reserves "
-            f"{dup['manual_total']} Spirit{sup_note} alongside item-granted group {g_grp} "
-            f"from {dup['grant_source']} (0 base Spirit) — disable the manual group or move "
-            "supports onto the item-granted skill to reclaim Spirit."
+            _loc(
+                f"Duplicate Spirit skill '{dup['skill_name']}': manual group {m_grp} reserves "
+                f"{dup['manual_total']} Spirit{sup_note} alongside item-granted group {g_grp} "
+                f"from {dup['grant_source']} (0 base Spirit) — disable the manual group or move "
+                "supports onto the item-granted skill to reclaim Spirit.",
+                f"重复精魂技能「{dup['skill_name']}」：手动技能组 {m_grp} 保留 "
+                f"{dup['manual_total']} 精魂，与装备 {dup['grant_source']} 自带技能组 "
+                f"{g_grp}（0 基础精魂）重复，建议关闭手动组以回收精魂。",
+            )
         )
 
     total_dps_inf = float(res.get("totalDpsInflationPct") or 0.0)
@@ -971,14 +1250,20 @@ def audit_build(
     if total_dps_inf >= 25.0:
         warning_codes.append("dps_inflated")
         warnings.append(
-            f"Configured DPS is inflated by +{total_dps_inf:.1f}% above "
-            "sustainable Pinnacle Boss baseline."
+            _loc(
+                f"Configured DPS is inflated by +{total_dps_inf:.1f}% above "
+                "sustainable Pinnacle Boss baseline.",
+                f"当前面板秒伤较可持续巅峰首领基准虚高 +{total_dps_inf:.1f}%。",
+            )
         )
     if total_ehp_inf >= 25.0:
         warning_codes.append("ehp_inflated")
         warnings.append(
-            f"Configured EHP is inflated by +{total_ehp_inf:.1f}% above "
-            "sustainable Pinnacle Boss baseline."
+            _loc(
+                f"Configured EHP is inflated by +{total_ehp_inf:.1f}% above "
+                "sustainable Pinnacle Boss baseline.",
+                f"当前面板有效生命较可持续巅峰首领基准虚高 +{total_ehp_inf:.1f}%。",
+            )
         )
 
     ws2_populated, ws2_tree_configured = _resolve_audit_ws2_flags(
@@ -1027,12 +1312,19 @@ def audit_build(
             is_dual_ws_spirit_overlap = True
             warning_codes.append("spirit_dual_weapon_set_overlap")
             warnings.append(
-                f"Dual-weapon-set Spirit overlap on group #{sust_stats.calculated_skill_group} "
-                f"({sust_stats.main_skill}), "
-                + ". ".join(readings)
-                + f".{res_detail} PoB2 defaults generic persistent auras/buffs to 'Both' weapon "
-                "sets simultaneously — assign per-set buffs to Set 1 vs Set 2 in PoB2 rather "
-                "than treating this as an impossible Spirit overload."
+                _loc(
+                    f"Dual-weapon-set Spirit overlap on group #{sust_stats.calculated_skill_group} "
+                    f"({sust_stats.main_skill}), "
+                    + ". ".join(readings)
+                    + f".{res_detail} PoB2 defaults generic persistent auras/buffs to 'Both' "
+                    "weapon sets simultaneously — assign per-set buffs to Set 1 vs Set 2 in PoB2 "
+                    "rather than treating this as an impossible Spirit overload.",
+                    f"双武器组精魂重叠：技能组 #{sust_stats.calculated_skill_group}"
+                    f"（{sust_stats.main_skill}）精魂 {sust_stats.spirit_total}，"
+                    f"保留 {sust_stats.spirit_reserved}，剩余 {sust_stats.spirit_unreserved:+d}。"
+                    "PoB2 默认将通用光环同时计入两套武器组，"
+                    "请在 PoB2 中区分武器组 1 与武器组 2 分配。",
+                )
             )
         else:
             warning_codes.append("spirit_over_reserved")
@@ -1042,10 +1334,22 @@ def audit_build(
                 if ws2_tree_configured
                 else " Check which set and persistent buffs are toggled on in game."
             )
+            tree_only_note_zh = (
+                "武器组 2 仅有天赋差异（无副手切枪或专属技能），属于真实的精魂超载。"
+                if ws2_tree_configured
+                else "请核对游戏内当前武器组实际开启的持续技能。"
+            )
             warnings.append(
-                f"PoB2 skill group #{sust_stats.calculated_skill_group} ({sust_stats.main_skill}), "
-                + ". ".join(readings)
-                + f".{res_detail}{tree_only_note}"
+                _loc(
+                    f"PoB2 skill group #{sust_stats.calculated_skill_group} "
+                    f"({sust_stats.main_skill}), "
+                    + ". ".join(readings)
+                    + f".{res_detail}{tree_only_note}",
+                    f"精魂超额保留：技能组 #{sust_stats.calculated_skill_group}"
+                    f"（{sust_stats.main_skill}）精魂 {sust_stats.spirit_total}，"
+                    f"保留 {sust_stats.spirit_reserved}，剩余 {sust_stats.spirit_unreserved:+d}。"
+                    f"{tree_only_note_zh}",
+                )
             )
     if ws_raw.get("hasWeaponSwap") and alt_stats is None:
         warning_codes.append("weapon_swap_same_set")
@@ -1113,29 +1417,74 @@ def audit_build(
                 "(only permanent with Reverie + a non-unique Life Flask)."
             )
 
+    resist_overcaps: dict[str, float] = {}
+    for elem in ("Fire", "Cold", "Lightning", "Chaos"):
+        ov_key = f"{elem}ResistOverCap"
+        if ov_key in sust_stats_raw:
+            ov_val = max(0.0, float(sust_stats_raw.get(ov_key) or 0.0))
+            resist_overcaps[elem.lower()] = round(ov_val, 1)
+
+    inactive_bonded_items = _detect_inactive_bonded_items(
+        sust_stats, tree_info, summary_items, raw_unparsed
+    )
+    equipped_vaal_limbs = _detect_vaal_limbs(summary_items)
+    vaal_limb_audit: VaalLimbAudit | None = (
+        _simulate_vaal_limb_death_loss(
+            service, slot, raw_stats, equipped_vaal_limbs, lang=lang
+        )
+        if equipped_vaal_limbs
+        else None
+    )
+
     hc_risks, pinnacle_ready, _ = _evaluate_hc_rip_risks(
         sust_stats,
         raw_pob_stats=sust_stats_raw,
         items=summary_items,
         alternate_stats=alt_stats,
         unknown_resists=unknown_resists,
+        overcap_target=overcap_target,
+        inactive_bonded_items=inactive_bonded_items,
+        vaal_limb_audit=vaal_limb_audit,
+        lang=lang,
     )
     if is_dual_ws_spirit_overlap:
         hc_risks = [r for r in hc_risks if r.risk_id != "negative_spirit_reservation"]
         pinnacle_ready = not unknown_resists and not any(
             r.severity in ("critical", "high") for r in hc_risks
         )
+    sev_zh_map = {"critical": "严重", "high": "高危", "medium": "注意", "info": "提示"}
     for risk in hc_risks:
         if risk.risk_id.startswith("uncapped_"):
             warnings.append(risk.title)
-        if risk.severity in ("critical", "high") and risk.risk_id in (
+        elif risk.risk_id in (
+            "thin_resist_overcap",
+            "brass_dome_max_res_cap",
+            "inactive_bonded_augments",
+            "vaal_limbs_lost_on_death",
+        ):
+            warning_codes.append(risk.risk_id)
+            warnings.append(f"{risk.title} — {risk.summary}")
+        elif risk.risk_id == "negative_life_regen":
+            warning_codes.append("negative_life_regen")
+            sev_tag = (
+                sev_zh_map.get(risk.severity, risk.severity.upper())
+                if zh
+                else risk.severity.upper()
+            )
+            warnings.append(f"[{sev_tag}] {risk.title}")
+        elif risk.severity in ("critical", "high") and risk.risk_id in (
             "bleed_poison_es_bypass",
             "chaos_2x_es_vulnerability",
             "low_pinnacle_phys_max_hit",
             "unmet_attribute_requirements",
             "unpayable_mana_cost",
         ):
-            warnings.append(f"[{risk.severity.upper()}] {risk.title}")
+            sev_tag = (
+                sev_zh_map.get(risk.severity, risk.severity.upper())
+                if zh
+                else risk.severity.upper()
+            )
+            warnings.append(f"[{sev_tag}] {risk.title}")
 
     # Attribute headroom margins (catches razor-thin gear-swap bricks)
     attr_margins: dict[str, int] = {}
@@ -1237,18 +1586,39 @@ def audit_build(
         first_lin, first_locs = duplicate_lineages[0]
         bottleneck_codes.append("duplicate_lineage_support")
         bottlenecks.append(
-            f"Illegal duplicate Lineage Support '{first_lin}' across {', '.join(first_locs)} "
-            "(max 1 copy per character in PoE2)."
+            _loc(
+                f"Illegal duplicate Lineage Support '{first_lin}' across {', '.join(first_locs)} "
+                "(max 1 copy per character in PoE2).",
+                f"重复装备血脉辅助「{first_lin}」（{'、'.join(first_locs)}），每角色限带 1 颗。",
+            )
         )
     if weapon_swap_audit and weapon_swap_audit.swap_warnings:
         bottleneck_codes.append("weapon_swap_trap")
-        bottlenecks.append(f"Weapon Swap Trap: {weapon_swap_audit.swap_warnings[0]}")
+        bottlenecks.append(
+            _loc(
+                f"Weapon Swap Trap: {weapon_swap_audit.swap_warnings[0]}",
+                f"切武器陷阱：{weapon_swap_audit.swap_warnings[0]}",
+            )
+        )
+    neg_regen_risk = next((r for r in hc_risks if r.risk_id == "negative_life_regen"), None)
+    if neg_regen_risk is not None:
+        bottleneck_codes.append("negative_life_regen")
+        bottlenecks.append(
+            _loc(
+                f"{neg_regen_risk.title} — offset life degen with regen, leech, "
+                "or constant Life Flask.",
+                f"{neg_regen_risk.title} — 建议通过生命回复、生命偷取或持续生命药剂抵消扣血。",
+            )
+        )
     tight_attrs = [f"{k.upper()} +{v}" for k, v in attr_margins.items() if 0 <= v <= 10]
     if tight_attrs:
         bottleneck_codes.append("thin_attribute_margin")
         bottlenecks.append(
-            f"Razor-thin attribute margin ({', '.join(tight_attrs)}) — "
-            "swapping jewelry/weapons may silently disable gems or armour."
+            _loc(
+                f"Razor-thin attribute margin ({', '.join(tight_attrs)}) — "
+                "swapping jewelry/weapons may silently disable gems or armour.",
+                f"属性余量极小（{'、'.join(tight_attrs)}），更换饰品或武器时可能导致技能或装备失效。",
+            )
         )
     uncapped_ele = [
         f"{rn} {val:g}% / {val + missing:g}%"
@@ -1258,8 +1628,11 @@ def audit_build(
     if uncapped_ele:
         bottleneck_codes.append("uncapped_elemental_resistances")
         bottlenecks.append(
-            f"Cap Elemental Resistances first ({', '.join(uncapped_ele)}) "
-            "via equipment or runes."
+            _loc(
+                f"Cap Elemental Resistances first ({', '.join(uncapped_ele)}) "
+                "via equipment or runes.",
+                f"优先补满元素抗性（{'、'.join(uncapped_ele)}），可通过装备或符文解决。",
+            )
         )
     if (
         not sust_stats.chaos_immune
@@ -1269,55 +1642,87 @@ def audit_build(
     ):
         bottleneck_codes.append("low_chaos_resist")
         bottlenecks.append(
-            f"Low Chaos Resistance ({sust_stats.chaos_resist:.0f}%) — Chaos deals 2x to ES; "
-            "prioritize Chaos Res on Amethyst Ring / Belt / Soul Cores."
+            _loc(
+                f"Low Chaos Resistance ({sust_stats.chaos_resist:.0f}%) — Chaos deals 2x to ES; "
+                "prioritize Chaos Res on Amethyst Ring / Belt / Soul Cores.",
+                f"混沌抗性偏低（{sust_stats.chaos_resist:.0f}%）——PoE2 混沌伤害对护盾造成双倍损耗，"
+                "优先通过紫晶戒指、腰带或塔卡提灵魂核心补足。",
+            )
         )
     if not sust_stats.mana_sustainable and sust_stats.mana_per_second_cost > 0:
         bottleneck_codes.append("unsustainable_mana")
         bottlenecks.append(
-            f"Unsustainable Mana ({sust_stats.mana_regen:.0f}/s vs "
-            f"{sust_stats.mana_per_second_cost:.0f}/s cost) — check `poe2 pob calc-breakdown "
-            "ManaCost` or Mana Remnants / Efficiency support."
+            _loc(
+                f"Unsustainable Mana ({sust_stats.mana_regen:.0f}/s vs "
+                f"{sust_stats.mana_per_second_cost:.0f}/s cost) — check `poe2 pob calc-breakdown "
+                "ManaCost` or Mana Remnants / Efficiency support.",
+                f"魔力续航不足（回复 {sust_stats.mana_regen:.0f}/秒 vs 消耗 "
+                f"{sust_stats.mana_per_second_cost:.0f}/秒），建议排查耗蓝或补充魔力残片/降耗辅助。",
+            )
         )
     if sust_stats.level >= 75 and sust_stats.phys_max_hit < 6000.0:
         bottleneck_codes.append("low_phys_max_hit")
         bottlenecks.append(
-            f"Low Pinnacle Physical Max Hit ({sust_stats.phys_max_hit:,.0f} < 6,000) — "
-            "run `poe2 pob hc-audit` for highest-EHP defensive passives/gear."
+            _loc(
+                f"Low Pinnacle Physical Max Hit ({sust_stats.phys_max_hit:,.0f} < 6,000) — "
+                "run `poe2 pob hc-audit` for highest-EHP defensive passives/gear.",
+                f"巅峰物理最大承伤过低（{sust_stats.phys_max_hit:,.0f} < 6,000），"
+                "建议运行 `poe2 pob hc-audit` 排查高性价比防御天赋与装备。",
+            )
         )
     if sust_stats.level >= 70 and 0.0 < sust_stats.movement_speed_mod < 1.2:
         bottleneck_codes.append("slow_mobility")
         bottlenecks.append(
-            f"Slow map mobility ({(sust_stats.movement_speed_mod - 1.0) * 100:+.0f}% MS) — "
-            "upgrade Boots MS (30–35%) or add a travel skill (Blink/Shattering Palm/Pounce)."
+            _loc(
+                f"Slow map mobility ({(sust_stats.movement_speed_mod - 1.0) * 100:+.0f}% MS) — "
+                "upgrade Boots MS (30–35%) or add a travel skill (Blink/Shattering Palm/Pounce).",
+                f"刷图移速偏慢（{(sust_stats.movement_speed_mod - 1.0) * 100:+.0f}% 移速），"
+                "建议升级高移速鞋子（30–35%）或携带位移技能。",
+            )
         )
     if sust_stats.level >= 78 and sust_stats.item_rarity_pct > 165.0:
         bottleneck_codes.append("over_invested_iir")
         bottlenecks.append(
-            f"Over-invested Player IIR ({sust_stats.item_rarity_pct:.0f}% > 150% soft cap) — "
-            "PoE2 Item Rarity hits steep diminishing returns past ~125–150%; "
-            "reclaim suffixes for DPS/EHP/MS."
+            _loc(
+                f"Over-invested Player IIR ({sust_stats.item_rarity_pct:.0f}% > 150% soft cap) — "
+                "PoE2 Item Rarity hits steep diminishing returns past ~125–150%; "
+                "reclaim suffixes for DPS/EHP/MS.",
+                f"物品稀有度（IIR {sust_stats.item_rarity_pct:.0f}%）超过 150% 边际软上限，"
+                "可将溢出后缀转投伤害、防御或移速。",
+            )
         )
     elif sust_stats.level >= 78 and 0.0 <= sust_stats.item_rarity_pct < 35.0:
         warning_codes.append("low_player_iir")
         warnings.append(
-            f"Low Player Item Rarity ({sust_stats.item_rarity_pct:.0f}% IIR) — "
-            "for endgame mapping (Breach/Wildwood/Expedition), targeting ~100–125% IIR "
-            "on rings/helm gives the steepest drop-tier gain."
+            _loc(
+                f"Low Player Item Rarity ({sust_stats.item_rarity_pct:.0f}% IIR) — "
+                "for endgame mapping (Breach/Wildwood/Expedition), targeting ~100–125% IIR "
+                "on rings/helm gives the steepest drop-tier gain.",
+                f"角色物品稀有度偏低（{sust_stats.item_rarity_pct:.0f}% IIR），"
+                "终局刷图建议在戒指/头盔适当堆至约 100–125% IIR。",
+            )
         )
     elif sust_stats.item_rarity_pct < 0.0:
         warning_codes.append("negative_player_iir")
         warnings.append(
-            f"Negative Player Item Rarity ({sust_stats.item_rarity_pct:+.0f}% IIR) — "
-            "configured for white/Exceptional ilvl 82 crafting-base farming "
-            "rather than raw currency/unique drops."
+            _loc(
+                f"Negative Player Item Rarity ({sust_stats.item_rarity_pct:+.0f}% IIR) — "
+                "configured for white/Exceptional ilvl 82 crafting-base farming "
+                "rather than raw currency/unique drops.",
+                f"角色物品稀有度为负（{sust_stats.item_rarity_pct:+.0f}% IIR），"
+                "当前偏向刷白底/高物等底材而非通货与传奇掉落。",
+            )
         )
     if total_dps_inf >= 30.0:
         top_culprit = stripped[0].flag if stripped else "config"
         bottleneck_codes.append("high_pob_inflation")
         bottlenecks.append(
-            f"High PoB inflation (+{total_dps_inf:.0f}%, top culprit: {top_culprit}) — "
-            "evaluate upgrades against sustainable Pinnacle DPS rather than padded tooltip."
+            _loc(
+                f"High PoB inflation (+{total_dps_inf:.0f}%, top culprit: {top_culprit}) — "
+                "evaluate upgrades against sustainable Pinnacle DPS rather than padded tooltip.",
+                f"PoB2 面板虚高明显（+{total_dps_inf:.0f}%，主因：{top_culprit}），"
+                "请以脱水后的可持续巅峰秒伤评估换装收益。",
+            )
         )
     if support_padding_flags:
         bottleneck_codes.append("support_padding")
@@ -1370,10 +1775,15 @@ def audit_build(
         if active_skill_telemetry.totem_limit > 1 and sust_stats.full_dps <= 0:
             warning_codes.append("totem_per_totem_dps")
             warnings.append(
-                f"Per-totem PoB2 DPS: active totem limit is "
-                f"{active_skill_telemetry.totem_limit} while FullDPS is not enabled — "
-                f"multiply single-totem DPS (~{sust_stats.effective_dps:,.0f}) by active "
-                "totems placed on boss."
+                _loc(
+                    f"Per-totem PoB2 DPS: active totem limit is "
+                    f"{active_skill_telemetry.totem_limit} while FullDPS is not enabled — "
+                    f"multiply single-totem DPS (~{sust_stats.effective_dps:,.0f}) by active "
+                    "totems placed on boss.",
+                    f"单图腾 PoB2 秒伤：当前图腾上限为 {active_skill_telemetry.totem_limit} "
+                    f"且未启用 FullDPS，请将单图腾秒伤（约 {sust_stats.effective_dps:,.0f}）"
+                    "乘以实战放置的图腾数量。",
+                )
             )
         active_parts = [p for p in active_skill_telemetry.parts if p.combined_dps > 0]
         if len(active_parts) >= 2:
@@ -1382,16 +1792,24 @@ def audit_build(
             )
             warning_codes.append("multi_part_skill_dps")
             warnings.append(
-                f"Multi-part skill ({active_skill_telemetry.skill_name}: {part_summary}) — "
-                "sheet DPS reflects one part only; overlapping hits or combo stages may "
-                "scale real boss/clear damage higher."
+                _loc(
+                    f"Multi-part skill ({active_skill_telemetry.skill_name}: {part_summary}) — "
+                    "sheet DPS reflects one part only; overlapping hits or combo stages may "
+                    "scale real boss/clear damage higher.",
+                    f"多段技能（{active_skill_telemetry.skill_name}：{part_summary}）——"
+                    "面板秒伤仅反映其中一段，重叠命中或连段机制在实战首领/清图时可能更高。",
+                )
             )
 
     if bool(res.get("hasHeadhunter")):
         warning_codes.append("unmodeled_headhunter_buffs")
         warnings.append(
-            "Headhunter equipped — PoB2 cannot simulate dynamic rare-monster stolen "
-            "modifiers; mapping DPS/speed/EHP will far exceed static boss sheet stats."
+            _loc(
+                "Headhunter equipped — PoB2 cannot simulate dynamic rare-monster stolen "
+                "modifiers; mapping DPS/speed/EHP will far exceed static boss sheet stats.",
+                "已装备猎首（Headhunter）——PoB2 无法模拟动态偷取稀有怪词缀，实际刷图伤害"
+                "/移速/有效生命远高于静态首领面板。",
+            )
         )
 
     unmodeled_mechanics = _detect_unmodeled_poe2_mechanics(
@@ -1410,23 +1828,36 @@ def audit_build(
             if herbalism_gem
             else ""
         )
+        herb_note_zh = (
+            f" {herbalism_gem} 已豁免虚假药剂覆盖/虚高有效生命告警。"
+            if herbalism_gem
+            else ""
+        )
         unmodeled_mechanics.append(
             UnmodeledMechanicWarning(
                 code="reverie_constant_life_flask_synergy",
                 skill_or_item=synergy_label,
                 severity="info",
-                reason=(
+                reason=_loc(
                     f"Reverie applies non-unique Life Flask ({reverie_flask_name}) constantly — "
                     f"permanent Life Flask recovery synergy.{herb_note} Note: PoB2 does not "
                     "natively model Reverie's constant Life Flask or less-recovery modifiers in "
-                    "sheet regen/EHP."
+                    "sheet regen/EHP.",
+                    f"Reverie 持续施加非传奇生命药剂（{reverie_flask_name}）的常驻回复联动。"
+                    f"{herb_note_zh}注：PoB2 面板回复/有效生命未原生模拟 Reverie 常驻药剂"
+                    "及降低回复词缀。",
                 ),
             )
         )
     for um in unmodeled_mechanics:
         if um.code not in warning_codes:
             warning_codes.append(um.code)
-            warnings.append(f"Unmodeled PoB2 mechanic ({um.skill_or_item}): {um.reason}")
+            warnings.append(
+                _loc(
+                    f"Unmodeled PoB2 mechanic ({um.skill_or_item}): {um.reason}",
+                    f"PoB2 未建模机制（{um.skill_or_item}）：{um.reason}",
+                )
+            )
 
     return DewateredAudit(
         slot_name=slot,
@@ -1450,6 +1881,9 @@ def audit_build(
         bottleneck_codes=[] if needs_skill_confirmation else bottleneck_codes[:6],
         hc_rip_risks=hc_risks,
         attribute_margins=attr_margins,
+        resist_overcaps=resist_overcaps,
+        inactive_bonded_items=inactive_bonded_items,
+        vaal_limb_audit=vaal_limb_audit,
         weapon_swap_audit=weapon_swap_audit,
         pinnacle_ready=pinnacle_ready,
     )

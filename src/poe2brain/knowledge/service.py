@@ -16,6 +16,12 @@ from poe2brain.knowledge.inspectors import (
     BaseItemInspection as BaseItemInspection,
 )
 from poe2brain.knowledge.inspectors import (
+    CompanionSearchReport as CompanionSearchReport,
+)
+from poe2brain.knowledge.inspectors import (
+    CompanionSummary as CompanionSummary,
+)
+from poe2brain.knowledge.inspectors import (
     GemInspection as GemInspection,
 )
 from poe2brain.knowledge.inspectors import (
@@ -35,6 +41,9 @@ from poe2brain.knowledge.inspectors import (
 )
 from poe2brain.knowledge.inspectors import (
     inspect_base_item as _inspect_base_item_fn,
+)
+from poe2brain.knowledge.inspectors import (
+    inspect_companion as _inspect_companion_fn,
 )
 from poe2brain.knowledge.inspectors import (
     inspect_gem as _inspect_gem_fn,
@@ -100,6 +109,12 @@ from poe2brain.knowledge.mechanics import (
     MechanicExplanation as MechanicExplanation,
 )
 from poe2brain.knowledge.mechanics import (
+    MechanicVerificationItem as MechanicVerificationItem,
+)
+from poe2brain.knowledge.mechanics import (
+    MechanicVerificationReport as MechanicVerificationReport,
+)
+from poe2brain.knowledge.mechanics import (
     _clean_unique_lines as _clean_unique_lines,
 )
 from poe2brain.knowledge.mechanics import (
@@ -119,6 +134,9 @@ from poe2brain.knowledge.mechanics import (
 )
 from poe2brain.knowledge.mechanics import (
     touches_mechanics as _touches_mechanics_fn,
+)
+from poe2brain.knowledge.mechanics import (
+    verify_mechanics as _verify_mechanics_fn,
 )
 from poe2brain.knowledge.meta import (
     ASCENDANCY_SHORTHAND_ALIASES,
@@ -983,6 +1001,35 @@ class KnowledgeService:
         self, topic: str, limit: int = 4, *, compact: bool = False
     ) -> MechanicExplanation:
         return _explain_mechanic_fn(self.db, topic, limit=limit, compact=compact)
+
+    def verify_mechanics(
+        self,
+        topic: str | None = None,
+        *,
+        limit: int = 0,
+        pob2_dir: Path | None = None,
+    ) -> MechanicVerificationReport:
+        return _verify_mechanics_fn(self.db, topic=topic, limit=limit, pob2_dir=pob2_dir)
+
+    def inspect_companion(
+        self,
+        query: str | None = None,
+        *,
+        tameable: bool = False,
+        category: str | None = None,
+        max_spirit: int | None = None,
+        max_spirit_pct: float | None = None,
+        limit: int = 15,
+    ) -> CompanionSearchReport:
+        return _inspect_companion_fn(
+            self.db,
+            query,
+            tameable=tameable,
+            category=category,
+            max_spirit=max_spirit,
+            max_spirit_pct=max_spirit_pct,
+            limit=limit,
+        )
 
     def _merge_gem_rows(
         self,

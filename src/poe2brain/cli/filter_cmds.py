@@ -6,17 +6,9 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from rich.table import Table
 
 from poe2brain.cli.common import JsonOpt, _run_cli, console
 from poe2brain.config import DEFAULT_LEAGUE
-from poe2brain.mcp_server import (
-    execute_filter_generate,
-    execute_filter_heal,
-    execute_filter_presets,
-    execute_filter_restyle,
-    execute_filter_validate,
-)
 
 filter_app = typer.Typer(
     help="Start with 'restyle semi_strict' for a NeverSink-based filter (base-only by default).",
@@ -54,7 +46,14 @@ def _render_filter_compile_summary(data: dict[str, Any], label: str) -> None:
 def filter_presets_cmd(json_output: JsonOpt = False) -> None:
     """List PoE2 0.5.5 visual theme presets, strictness tiers, soundpack styles, and filter dir."""
 
+    def _compute() -> dict[str, Any]:
+        from poe2brain.mcp.filter_tools import execute_filter_presets
+
+        return execute_filter_presets()
+
     def _render(data: dict[str, Any]) -> None:
+        from rich.table import Table
+
         console.print(
             f"[bold cyan]PoE2 {data['patch']} Filter Studio Presets[/bold cyan] "
             f"{data.get('install_hint') or data['detected_poe2_filter_dir']}"
@@ -80,7 +79,7 @@ def filter_presets_cmd(json_output: JsonOpt = False) -> None:
             s_table.add_row(s["id"], s["description"])
         console.print(s_table)
 
-    _run_cli(json_output, execute_filter_presets, _render)
+    _run_cli(json_output, _compute, _render)
 
 
 @filter_app.command("generate")
@@ -189,11 +188,20 @@ def filter_generate_cmd(
     offline: Annotated[
         bool, typer.Option("--offline", help="Use offline Patch 0.5.5 currency/unique baselines.")
     ] = False,
+    include_text: Annotated[
+        bool,
+        typer.Option(
+            "--include-text",
+            help="Include inline filter_text in JSON output even when --out is set.",
+        ),
+    ] = False,
     json_output: JsonOpt = False,
 ) -> None:
     """Generate a native filter from scratch. For a new filter, start with restyle."""
 
     def _compute() -> dict[str, Any]:
+        from poe2brain.mcp.filter_tools import execute_filter_generate
+
         return execute_filter_generate(
             strictness=strictness,
             theme=theme,
@@ -216,6 +224,7 @@ def filter_generate_cmd(
             filter_name=filter_name,
             league=league,
             offline=offline,
+            include_text=include_text,
         )
 
     _run_cli(
@@ -337,10 +346,19 @@ def filter_restyle_cmd(
             help="Allow overwriting the source .filter file in place (refused by default).",
         ),
     ] = False,
+    include_text: Annotated[
+        bool,
+        typer.Option(
+            "--include-text",
+            help="Include inline filter_text in JSON output even when --out is set.",
+        ),
+    ] = False,
 ) -> None:
     """Branch from NeverSink or a local .filter (base-only by default; safe non-overwrite)."""
 
     def _compute() -> dict[str, Any]:
+        from poe2brain.mcp.filter_tools import execute_filter_restyle
+
         return execute_filter_restyle(
             source=source,
             base_only=base_only,
@@ -365,6 +383,7 @@ def filter_restyle_cmd(
             filter_name=filter_name,
             league=league,
             offline=offline,
+            include_text=include_text,
         )
 
     _run_cli(
@@ -388,6 +407,8 @@ def filter_validate_cmd(
     """Validate a PoE2 0.5.5 .filter file or text against live BaseTypes, Classes, and grammar."""
 
     def _compute() -> dict[str, Any]:
+        from poe2brain.mcp.filter_tools import execute_filter_validate
+
         return execute_filter_validate(
             filter_file_or_text=filter_file_or_text,
             sound_dir=sound_dir,
@@ -424,15 +445,25 @@ def filter_heal_cmd(
         Path | None,
         typer.Option("--sound-dir", help="Optional directory to verify CustomAlertSound files."),
     ] = None,
+    include_text: Annotated[
+        bool,
+        typer.Option(
+            "--include-text",
+            help="Include inline healed_text in JSON output even when --out is set.",
+        ),
+    ] = False,
     json_output: JsonOpt = False,
 ) -> None:
-    """Filter Doctor: auto-heal broken PoE1 / PoE2 0.1 .filter syntax, classes, & BaseTypes."""
+    """Filter Doctor: auto-heal broken PoE1/0.1 .filter syntax, classes, & BaseTypes."""
 
     def _compute() -> dict[str, Any]:
+        from poe2brain.mcp.filter_tools import execute_filter_heal
+
         return execute_filter_heal(
             filter_file_or_text=filter_file_or_text,
             out_path=out_path,
             sound_dir=sound_dir,
+            include_text=include_text,
         )
 
     def _render(data: dict[str, Any]) -> None:

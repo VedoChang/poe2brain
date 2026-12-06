@@ -37,6 +37,70 @@ if TYPE_CHECKING:
     from poe2brain.pob.service import BuildService
 
 
+def _resolve_active_weapon_set(stats: Any, summary: Mapping[str, Any]) -> int:
+    """Return the active weapon set (`1` or `2`) for the build's calculated main skill."""
+    if getattr(stats, "weapon_set", None) in (1, 2):
+        return int(stats.weapon_set)
+    skills = summary.get("skills")
+    if isinstance(skills, Mapping):
+        calc_sg = getattr(stats, "calculated_skill_group", None)
+        for grp in skills.get("socketGroups") or ():
+            if not isinstance(grp, Mapping) or not grp.get("enabled", True):
+                continue
+            if grp.get("isMainSkill") or (calc_sg is not None and grp.get("index") == calc_sg):
+                grp_slot = str(grp.get("slot") or "")
+                if grp_slot in ("Weapon 1 Swap", "Weapon 2 Swap"):
+                    return 2
+                if grp_slot in ("Weapon 1", "Weapon 2"):
+                    return 1
+                ws_lbl = str(grp.get("weaponSet") or "")
+                if ws_lbl == "Set 2":
+                    return 2
+                if ws_lbl == "Set 1":
+                    return 1
+        if skills.get("itemTabWeaponSet") in (1, 2):
+            return int(skills["itemTabWeaponSet"])
+    if getattr(stats, "item_tab_weapon_set", None) in (1, 2):
+        return int(stats.item_tab_weapon_set)
+    return 1
+
+
+_CATALYST_POB_TYPE_BY_KIND: dict[str, str] = {
+    "fire": "Fire",
+    "cold": "Cold",
+    "lightning": "Lightning",
+    "chaos": "Chaos",
+    "attribute": "Attribute",
+}
+
+
+def _rewrite_item_catalyst(raw_text: str, catalyst_kind: str, quality: int = 20) -> str:
+    """Rewrite PoB2 jewellery text to apply `quality`% of `catalyst_kind`."""
+    pob_cat = _CATALYST_POB_TYPE_BY_KIND.get(catalyst_kind, catalyst_kind.title())
+    lines = raw_text.splitlines()
+    out: list[str] = []
+    inserted = False
+    for line in lines:
+        low = line.strip().lower()
+        if (
+            low.startswith("catalyst:")
+            or low.startswith("catalystquality:")
+            or low.startswith("quality:")
+            or low.startswith("quality (")
+        ):
+            continue
+        if not inserted and low.startswith("implicits:"):
+            out.append(f"Catalyst: {pob_cat}")
+            out.append(f"CatalystQuality: {int(quality)}")
+            inserted = True
+        out.append(line)
+    if not inserted:
+        insert_at = min(3, len(out))
+        out.insert(insert_at, f"CatalystQuality: {int(quality)}")
+        out.insert(insert_at, f"Catalyst: {pob_cat}")
+    return "\n".join(out)
+
+
 def fix_build_gaps(
     service: BuildService,
     slot: str = "main",
@@ -46,6 +110,7 @@ def fix_build_gaps(
     attr_buffer: int = 0,
     max_passive_points: int = 3,
     verify_in_pob: bool = True,
+    apply: bool = False,
 ) -> GapFixReport:
     """Resolve elemental/chaos resistance and attribute deficits via a zero-buy / low-cost cascade:
 
@@ -67,14 +132,24 @@ def fix_build_gaps(
         target_chaos_resist=target_chaos_resist,
         attr_buffer=attr_buffer,
     )
+    base_res_gap = dict(rem_res)
+    base_attr_gap = dict(rem_attr)
     deficits_before = _build_deficits(rem_res, rem_attr)
     eff_res_before = _effective_resistances(stats, raw_stats)
+    base_attr_totals: dict[str, int] = {
+        "str": int(stats.str_total),
+        "dex": int(stats.dex_total),
+        "int": int(stats.int_total),
+    }
 
     steps: list[GapFixStep] = []
     notes: list[str] = []
     pob_verified = False
     pob_res_after: dict[str, float] = {}
     pob_attr_after: dict[str, int] = {}
+    quest_config_values: dict[str, Any] = {}
+    catalyst_equip: dict[str, str] = {}
+    passive_node_ids_to_add: list[int] = []
 
     if not deficits_before.has_any_gap():
         notes.append("All target resistances and attribute requirements are already satisfied.")
@@ -133,6 +208,8 @@ def fix_build_gaps(
                 for k, v in a_g.items():
                     stage1_attr_gains[k] = stage1_attr_gains.get(k, 0) + v
                     cur_attr[k] = cur_attr.get(k, 0) + int(v)
+                if q.key:
+                    quest_config_values[q.key] = True
                 steps.append(
                     GapFixStep(
                         stage="quest_rewards",
@@ -170,6 +247,8 @@ def fix_build_gaps(
                 for k, v in best_ag.items():
                     stage1_attr_gains[k] = stage1_attr_gains.get(k, 0) + v
                     cur_attr[k] = cur_attr.get(k, 0) + int(v)
+                if q.key:
+                    quest_config_values[q.key] = best_opt
                 steps.append(
                     GapFixStep(
                         stage="quest_rewards",
@@ -188,8 +267,13 @@ def fix_build_gaps(
         ele_rune_specs = aug_catalog.ele_resist_specs()
         chaos_rune_name, chaos_rune_gain, chaos_rune_line = aug_catalog.chaos_resist_spec()
 
+        active_weapon_set = _resolve_active_weapon_set(stats, summary)
         armour_slots = {"Body Armour", "Helmet", "Gloves", "Boots"}
-        weapon_slots = {"Weapon 1", "Weapon 2"}
+        weapon_slots = (
+            {"Weapon 1 Swap", "Weapon 2 Swap"}
+            if active_weapon_set == 2
+            else {"Weapon 1", "Weapon 2"}
+        )
 
         # Track remaining pre-Stage-1 surplus across ALL items so multiple runes contributing
         # to the same overcap cannot all be marked replaceable and uncap the stat together.
@@ -294,8 +378,6 @@ def fix_build_gaps(
         armour_inv = [e for e in slot_inventory if e["cat"] in ("armour", "shield", "focus")]
         weapon_inv = [e for e in slot_inventory if e["cat"] == "weapon"]
 
-        rune_step_start_idx = len(steps)
-
         def _pick_attr_rune(
             attr_key: str, needed: int
         ) -> tuple[str, str, dict[str, float], dict[str, int]]:
@@ -351,6 +433,7 @@ def fix_build_gaps(
                     _apply_gains_to_remaining(r_g, a_g, rem_res, rem_attr)
 
     modified_equip: dict[str, str] = {}
+    rune_step_slots: list[tuple[GapFixStep, str]] = []
     any_stage2_swaps = False
     for entry in slot_inventory:
         chosen_list = entry["new_runes"]
@@ -395,17 +478,17 @@ def fix_build_gaps(
                 agg_ag[ak] = agg_ag.get(ak, 0) - int(av)
 
         rune_summary = ", ".join(f"{cnt}x {rn} ({line_by_rune[rn]})" for rn, cnt in counts.items())
-        steps.append(
-            GapFixStep(
-                stage="rune_swaps",
-                category=_step_category(agg_rg, agg_ag),
-                action=f"Socket {rune_summary} into {entry['title']} ({entry['slot']})",
-                slot_or_target=f"{entry['slot']} ({entry['title']})",
-                gains=_combine_gains(agg_rg, agg_ag),
-                cost_summary=f"{k_new} overwriteable socket(s) (standard 0.5.5 Rune/Soul Core)",
-                verified_in_pob=False,
-            )
+        rune_step = GapFixStep(
+            stage="rune_swaps",
+            category=_step_category(agg_rg, agg_ag),
+            action=f"Socket {rune_summary} into {entry['title']} ({entry['slot']})",
+            slot_or_target=f"{entry['slot']} ({entry['title']})",
+            gains=_combine_gains(agg_rg, agg_ag),
+            cost_summary=f"{k_new} overwriteable socket(s) (standard 0.5.5 Rune/Soul Core)",
+            verified_in_pob=False,
         )
+        steps.append(rune_step)
+        rune_step_slots.append((rune_step, str(entry["slot"])))
 
     if any_stage2_swaps:
         rem_res, rem_attr = _recompute_remaining_from_totals(
@@ -418,6 +501,7 @@ def fix_build_gaps(
             attr_buffer=attr_buffer,
         )
 
+    verified_equip_slots: set[str] = set()
     if verify_in_pob and modified_equip:
         try:
             with service._scratch_slot(slot, prefix="fixgaps", restore_slot=slot) as tmp:
@@ -436,12 +520,67 @@ def fix_build_gaps(
                 )
                 after_raw: Mapping[str, Any] = after_sum.get("stats") or {}
 
-            pob_verified = True
-            for step in steps[rune_step_start_idx:]:
-                if step.stage == "rune_swaps":
-                    step.verified_in_pob = True
-
             eff_after = _effective_resistances(after_stats, after_raw)
+            after_attr_totals: dict[str, int] = {
+                "str": int(after_stats.str_total),
+                "dex": int(after_stats.dex_total),
+                "int": int(after_stats.int_total),
+            }
+            post_res_gap, post_attr_gap = _measure_deficits(
+                after_stats,
+                after_raw,
+                target_ele_resist=target_ele_resist,
+                target_chaos_resist=target_chaos_resist,
+                attr_buffer=attr_buffer,
+            )
+
+            def _step_reduced_deficit(step: GapFixStep) -> bool:
+                pos_keys = [k for k, v in step.gains.items() if v > 0]
+                if not pos_keys:
+                    return False
+                targeted_deficit_keys = [
+                    k
+                    for k in pos_keys
+                    if (k in base_res_gap and base_res_gap[k] > 0.0)
+                    or (k in base_attr_gap and base_attr_gap[k] > 0)
+                ]
+                check_keys = targeted_deficit_keys or pos_keys
+                improved_any = False
+                for k in check_keys:
+                    if k in eff_after:
+                        delta = eff_after[k] - eff_res_before.get(k, 0.0)
+                        gap_reduced = post_res_gap.get(k, 0.0) < base_res_gap.get(k, 0.0)
+                        if k in targeted_deficit_keys:
+                            if delta <= 0.0 or not gap_reduced:
+                                return False
+                            improved_any = True
+                        elif delta > 0.0:
+                            improved_any = True
+                    elif k in after_attr_totals:
+                        delta_a = after_attr_totals[k] - base_attr_totals.get(k, 0)
+                        gap_reduced_a = post_attr_gap.get(k, 0) < base_attr_gap.get(k, 0)
+                        if k in targeted_deficit_keys:
+                            if delta_a <= 0 or not gap_reduced_a:
+                                return False
+                            improved_any = True
+                        elif delta_a > 0:
+                            improved_any = True
+                return improved_any
+
+            all_rune_steps_ok = bool(rune_step_slots)
+            for r_step, eq_slot in rune_step_slots:
+                if _step_reduced_deficit(r_step):
+                    r_step.verified_in_pob = True
+                    verified_equip_slots.add(eq_slot)
+                else:
+                    r_step.verified_in_pob = False
+                    all_rune_steps_ok = False
+                    notes.append(
+                        f"PoB2 verification did not observe deficit reduction for rune swap on "
+                        f"{r_step.slot_or_target}; step left unverified."
+                    )
+            pob_verified = all_rune_steps_ok
+
             pob_res_after = {
                 "fire": round(after_stats.fire_resist, 1),
                 "cold": round(after_stats.cold_resist, 1),
@@ -479,6 +618,8 @@ def fix_build_gaps(
             )
         except Exception as exc:
             notes.append(f"PoB2 rune swap verification skipped: {exc}")
+    else:
+        verified_equip_slots = set(modified_equip.keys())
 
     if _any_remaining_gap(rem_res, rem_attr):
         jewellery_slots = ("Ring 1", "Ring 2", "Amulet")
@@ -546,6 +687,8 @@ def fix_build_gaps(
 
             if best_cat_name is not None and best_score > 0:
                 item_title = str(it.get("name") or it.get("baseName") or j_slot)
+                if best_cat_kind is not None:
+                    catalyst_equip[j_slot] = _rewrite_item_catalyst(raw_text, best_cat_kind, 20)
                 for rk, rv in best_rg.items():
                     cur_eff_res[rk] = cur_eff_res.get(rk, 0.0) + rv
                 for ak, av in best_ag.items():
@@ -636,6 +779,12 @@ def fix_build_gaps(
                 if _score_coverage(r_g, a_g, rem_res, rem_attr) <= 0:
                     continue
                 used_node_ids.add(node.node_id)
+                path_ids = [
+                    int(nid) for nid in (getattr(node, "path_node_ids", None) or [node.node_id])
+                ]
+                for nid in path_ids:
+                    if nid not in passive_node_ids_to_add:
+                        passive_node_ids_to_add.append(nid)
                 points_left -= p_dist
                 _apply_gains_to_remaining(r_g, a_g, rem_res, rem_attr)
                 respec_gold = p_dist * gold_est.gold_per_passive_point
@@ -655,6 +804,73 @@ def fix_build_gaps(
                     )
                 )
                 break
+
+    applied_mutations: list[str] = []
+    if apply:
+        if quest_config_values:
+            try:
+                service.bridge.call("set_config", {"slot": slot, "values": quest_config_values})
+                applied_mutations.append(
+                    f"quest_rewards: set {len(quest_config_values)} quest reward config key(s)"
+                )
+            except Exception as exc:
+                notes.append(f"Failed to apply quest rewards: {exc}")
+
+        equip_to_apply: dict[str, str] = {
+            eq_slot: txt
+            for eq_slot, txt in modified_equip.items()
+            if eq_slot in verified_equip_slots
+        }
+        equip_to_apply.update(catalyst_equip)
+        for eq_slot, item_text in equip_to_apply.items():
+            try:
+                service.bridge.call(
+                    "equip_item",
+                    {"slot": slot, "targetSlot": eq_slot, "itemText": item_text},
+                )
+                applied_mutations.append(f"equip_item: updated {eq_slot}")
+            except Exception as exc:
+                notes.append(f"Failed to apply item update on {eq_slot}: {exc}")
+
+        if passive_node_ids_to_add:
+            try:
+                service.bridge.call(
+                    "mutate_tree",
+                    {"slot": slot, "addNodeIds": passive_node_ids_to_add},
+                )
+                applied_mutations.append(
+                    f"mutate_tree: allocated {len(passive_node_ids_to_add)} passive node(s)"
+                )
+            except Exception as exc:
+                notes.append(f"Failed to apply passive tree allocations: {exc}")
+
+        if applied_mutations:
+            try:
+                live_stats = service.get_stats(slot=slot)
+                live_sum = service.bridge.call(
+                    "get_build_summary", {"slot": slot, "includeItemRaw": False}
+                )
+                live_raw: Mapping[str, Any] = live_sum.get("stats") or {}
+                pob_res_after = {
+                    "fire": round(live_stats.fire_resist, 1),
+                    "cold": round(live_stats.cold_resist, 1),
+                    "lightning": round(live_stats.lightning_resist, 1),
+                    "chaos": round(live_stats.chaos_resist, 1),
+                }
+                pob_attr_after = {
+                    "str": int(live_stats.str_total),
+                    "dex": int(live_stats.dex_total),
+                    "int": int(live_stats.int_total),
+                }
+                rem_res, rem_attr = _measure_deficits(
+                    live_stats,
+                    live_raw,
+                    target_ele_resist=target_ele_resist,
+                    target_chaos_resist=target_chaos_resist,
+                    attr_buffer=attr_buffer,
+                )
+            except Exception as exc:
+                notes.append(f"Post-apply PoB2 stat refresh skipped: {exc}")
 
     deficits_after = _build_deficits(rem_res, rem_attr)
     all_resolved = not deficits_after.has_any_gap()
@@ -704,4 +920,6 @@ def fix_build_gaps(
         steps=steps,
         next_gear_recommendations=next_gear_recs,
         notes=notes,
+        applied=bool(applied_mutations),
+        applied_mutations=applied_mutations,
     )
