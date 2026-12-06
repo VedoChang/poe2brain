@@ -10,14 +10,15 @@ from rich.table import Table
 
 from poe2brain.cli.common import JsonOpt, _read_item_input, _run_cli, console
 from poe2brain.config import DEFAULT_LEAGUE
+from poe2brain.knowledge.regex import POE2_STASH_REGEX_MAX_CHARS, RegexDomain
 from poe2brain.knowledge.relic import RelicToolMode
 from poe2brain.knowledge.tablet import TabletBudget, TabletToolMode
 from poe2brain.mcp_server import (
     execute_inspect_ascendancy,
     execute_meta_ladder,
+    execute_regex,
     execute_relic_plan,
     execute_tablet_plan,
-    execute_waystone_regex,
     get_knowledge_service,
 )
 
@@ -385,160 +386,282 @@ def wiki_meta_cmd(
 
 @wiki_app.command("regex")
 def wiki_regex_cmd(
-    slot: Annotated[
+    domain: Annotated[
+        RegexDomain,
+        typer.Option(
+            "--domain",
+            "-d",
+            help=(
+                "Target domain: auto, item, vendor, waystone, tablet, relic, jewel, flask, "
+                "charm, gem, or stash."
+            ),
+        ),
+    ] = "auto",
+    preset: Annotated[
         str | None,
-        typer.Option("--slot", help="Optional persisted PoB2 slot to auto-detect build hazards."),
+        typer.Option(
+            "--preset",
+            "-p",
+            help=(
+                "Curated preset across any domain (e.g. boots_ms_30, exceptional_quality, "
+                "campaign_caster, salvage_sockets, t15_juiced, expedition_verisium, "
+                "sekhema_starter, jewel_crit, gem_20_20). Use --list-presets to inspect all."
+            ),
+        ),
     ] = None,
+    list_presets: Annotated[
+        bool,
+        typer.Option("--list-presets", help="List available curated regex presets and exit."),
+    ] = False,
+    must: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--must",
+            help=(
+                "AND clauses (CSV/repeatable). Supports mod names, EN/ZH shorthands, "
+                "numeric thresholds ('movement speed >= 30', '+4 spell skills'), "
+                "mod tiers ('t1-t2 chaos resistance'), header checks, or raw 're:...'."
+            ),
+        ),
+    ] = None,
+    any_match: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--any",
+            help="OR clauses (CSV/repeatable — at least one must match).",
+        ),
+    ] = None,
+    exclude: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--exclude",
+            help='NOT clauses (CSV/repeatable — compiled into PoE2 `!"..."` exclusion).',
+        ),
+    ] = None,
+    item_class: Annotated[
+        list[str] | None,
+        typer.Option("--item-class", help="Filter Item Class (e.g. Boots, Rings, Wands, Jewels)."),
+    ] = None,
+    base_name: Annotated[
+        list[str] | None,
+        typer.Option("--base", help="Filter base item / tablet / relic / jewel name."),
+    ] = None,
+    rarity: Annotated[
+        list[str] | None,
+        typer.Option("--rarity", help="Filter Rarity (normal, magic, rare, unique)."),
+    ] = None,
+    min_ilvl: Annotated[int | None, typer.Option("--min-ilvl", help="Minimum Item Level.")] = None,
+    max_ilvl: Annotated[int | None, typer.Option("--max-ilvl", help="Maximum Item Level.")] = None,
+    min_req_level: Annotated[
+        int | None, typer.Option("--min-req-level", help="Minimum required character level.")
+    ] = None,
+    max_req_level: Annotated[
+        int | None, typer.Option("--max-req-level", help="Maximum required character level.")
+    ] = None,
+    min_quality: Annotated[
+        int | None, typer.Option("--min-quality", help="Minimum Quality % (e.g. 20 or 21).")
+    ] = None,
+    max_quality: Annotated[
+        int | None, typer.Option("--max-quality", help="Maximum Quality %.")
+    ] = None,
+    min_sockets: Annotated[
+        int | None, typer.Option("--min-sockets", help="Minimum Rune/Gem sockets (e.g. 2 or 5).")
+    ] = None,
+    corrupted: Annotated[
+        bool | None, typer.Option("--corrupted/--no-corrupted", help="Filter Corrupted state.")
+    ] = None,
+    unidentified: Annotated[
+        bool | None,
+        typer.Option("--unidentified/--no-unidentified", help="Filter Unidentified state."),
+    ] = None,
+    fractured: Annotated[
+        bool | None, typer.Option("--fractured/--no-fractured", help="Filter Fractured state.")
+    ] = None,
+    desecrated: Annotated[
+        bool | None, typer.Option("--desecrated/--no-desecrated", help="Filter Desecrated state.")
+    ] = None,
+    delirious: Annotated[
+        bool | None, typer.Option("--delirious/--no-delirious", help="Filter Delirious Waystones.")
+    ] = None,
+    exceptional: Annotated[
+        bool | None, typer.Option("--exceptional", help="Highlight Exceptional bases.")
+    ] = None,
+    min_tier: Annotated[
+        int | None, typer.Option("--min-tier", help="Minimum Waystone Tier (1-16).")
+    ] = None,
+    max_tier: Annotated[
+        int | None, typer.Option("--max-tier", help="Maximum Waystone Tier (1-16).")
+    ] = None,
+    min_revives: Annotated[
+        int | None, typer.Option("--min-revives", help="Minimum Waystone Revives Available.")
+    ] = None,
+    max_revives: Annotated[
+        int | None,
+        typer.Option("--max-revives", help="Maximum Waystone Revives Available (0=6mod)."),
+    ] = None,
+    min_waystone_drop: Annotated[
+        int | None, typer.Option("--min-waystone-drop", help="Minimum +Waystone Drop Chance %.")
+    ] = None,
+    min_pack_size: Annotated[
+        int | None, typer.Option("--min-pack-size", help="Minimum +Pack Size %.")
+    ] = None,
+    min_item_rarity: Annotated[
+        int | None, typer.Option("--min-item-rarity", help="Minimum +Item Rarity % on Waystones.")
+    ] = None,
+    min_monster_rarity: Annotated[
+        int | None, typer.Option("--min-monster-rarity", help="Minimum +Monster Rarity %.")
+    ] = None,
+    min_monster_effectiveness: Annotated[
+        int | None,
+        typer.Option("--min-monster-effectiveness", help="Minimum +Monster Effectiveness %."),
+    ] = None,
+    min_delirious: Annotated[
+        int | None, typer.Option("--min-delirious", help="Minimum % Delirious on Waystones.")
+    ] = None,
+    min_uses: Annotated[
+        int | None, typer.Option("--min-uses", help="Minimum Precursor Tablet uses remaining.")
+    ] = None,
+    max_uses: Annotated[
+        int | None, typer.Option("--max-uses", help="Maximum Precursor Tablet uses remaining.")
+    ] = None,
+    min_gem_level: Annotated[
+        int | None, typer.Option("--min-gem-level", help="Minimum Skill/Uncut Gem Level.")
+    ] = None,
+    max_gem_level: Annotated[
+        int | None, typer.Option("--max-gem-level", help="Maximum Skill/Uncut Gem Level.")
+    ] = None,
+    avoid_hazards: Annotated[
+        bool,
+        typer.Option(
+            "--avoid-hazards",
+            help="Opt-in: append Waystone brick hazard exclusions for build/archetypes.",
+        ),
+    ] = False,
     archetype: Annotated[
         list[str] | None,
         typer.Option(
             "--archetype",
-            help="Explicit archetype CSV/tags (ci, archmage_mom, leech, crit, hybrid_es_life).",
+            help="Opt-in Waystone hazard archetypes (es_ci, mana_heavy, leech, crit, evasion).",
         ),
     ] = None,
-    avoid: Annotated[
-        list[str] | None,
-        typer.Option("--avoid", help="Waystone mod keywords to treat as bricks (CSV/repeatable)."),
-    ] = None,
-    want: Annotated[
-        list[str] | None,
-        typer.Option("--want", help="Desired Waystone juicing keywords (CSV/repeatable)."),
-    ] = None,
-    tablet_want: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--tablet-want", help="Desired Precursor Tablet mod keywords (CSV/repeatable)."
-        ),
-    ] = None,
-    tablet_preset: Annotated[
+    slot: Annotated[
         str | None,
         typer.Option(
-            "--tablet-preset",
-            help=(
-                "Tablet preset (expedition_verisium, ritual_nameless, breach_juice, "
-                "delirium_splinters, boss_irradiated, abyss_farm, temple_farm)."
-            ),
+            "--slot", help="Optional loaded PoB2 slot for opt-in Waystone hazard detection."
         ),
-    ] = None,
-    vendor_preset: Annotated[
-        str | None,
-        typer.Option(
-            "--vendor-preset",
-            help=(
-                "Vendor regex preset (campaign_caster, campaign_attack, campaign_minion, "
-                "boots_ms, salvage_sockets)."
-            ),
-        ),
-    ] = None,
-    vendor_want: Annotated[
-        list[str] | None,
-        typer.Option("--vendor-want", help="Custom NPC vendor search tokens (CSV/repeatable)."),
-    ] = None,
-    relic_preset: Annotated[
-        str | None,
-        typer.Option(
-            "--relic-preset",
-            help=(
-                "Sekhema Relic preset (sekhema_starter, sekhema_quant_farm, sekhema_speed_carry)."
-            ),
-        ),
-    ] = None,
-    relic_want: Annotated[
-        list[str] | None,
-        typer.Option("--relic-want", help="Custom Sekhema Relic mod keywords (CSV/repeatable)."),
-    ] = None,
-    stash_want: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--stash-want",
-            help="General PoE2 stash/vendor/crafting desired mod/base keywords (CSV/repeatable).",
-        ),
-    ] = None,
-    stash_avoid: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--stash-avoid",
-            help="General PoE2 stash/vendor/crafting unwanted mod keywords to exclude (CSV).",
-        ),
-    ] = None,
-    stash_base: Annotated[
-        str | None,
-        typer.Option(
-            "--stash-base",
-            help="Optional item base/class filter for --stash-want (e.g. Boots, Wands, Bows).",
-        ),
-    ] = None,
-    min_waystone_drop: Annotated[
-        int, typer.Option("--min-waystone-drop", help="Minimum +Waystone Drop Chance %.")
-    ] = 120,
-    min_pack_size: Annotated[
-        int | None, typer.Option("--min-pack-size", help="Minimum +Pack Size % (or omit).")
-    ] = 20,
-    item_text: Annotated[
-        str | None, typer.Option("--item-text", help="Optional Waystone Ctrl+C text to inspect.")
-    ] = None,
-    file_path: Annotated[
-        Path | None, typer.Option("--file", help="Optional Waystone Ctrl+C file to inspect.")
     ] = None,
     include_dangerous: Annotated[
-        bool, typer.Option("--include-dangerous", help="Include dangerous non-brick mods in regex.")
+        bool,
+        typer.Option(
+            "--include-dangerous", help="Opt-in: include dangerous non-brick map hazards."
+        ),
     ] = False,
+    test_item: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--test-item", help="Ctrl+C item tooltip(s) to verify against compiled regex."
+        ),
+    ] = None,
+    file_path: Annotated[
+        Path | None,
+        typer.Option("--file", help="Path to Ctrl+C item tooltip file to verify against regex."),
+    ] = None,
     max_chars: Annotated[
-        int, typer.Option("--max-chars", help="Maximum PoE2 Stash Search regex length (<= 50).")
-    ] = 50,
+        int,
+        typer.Option(
+            "--max-chars",
+            help=(
+                f"Maximum PoE2 search-bar length (default {POE2_STASH_REGEX_MAX_CHARS}; "
+                "pass 50 for compact)."
+            ),
+        ),
+    ] = POE2_STASH_REGEX_MAX_CHARS,
+    round_down_10: Annotated[
+        bool,
+        typer.Option("--round-down-10", help="Round numeric lower bounds down to nearest 10."),
+    ] = False,
     json_output: JsonOpt = False,
 ) -> None:
-    """Compile <=50-char PoE2 Waystone, Tablet, Vendor Shopping & Sekhema Relic regexes."""
+    """Build verified PoE2 stash/vendor/item/map/tablet/relic/jewel/gem search regexes."""
 
     def _compute() -> dict[str, Any]:
-        raw_ws = _read_item_input(file_path=file_path, text=item_text, allow_empty=True)
-        return execute_waystone_regex(
-            slot=slot,
+        tests: list[str] = [t for t in (test_item or ()) if t.strip()]
+        if file_path is not None:
+            raw_file = _read_item_input(file_path=file_path, text=None, allow_empty=True)
+            if raw_file:
+                tests.append(raw_file)
+        return execute_regex(
+            domain=domain,
+            preset=preset,
+            must_match=must,
+            any_match=any_match,
+            exclude=exclude,
+            item_class=item_class,
+            base_name=base_name,
+            rarity=rarity,
+            min_ilvl=min_ilvl,
+            max_ilvl=max_ilvl,
+            min_req_level=min_req_level,
+            max_req_level=max_req_level,
+            min_quality=min_quality,
+            max_quality=max_quality,
+            min_sockets=min_sockets,
+            corrupted=corrupted,
+            unidentified=unidentified,
+            fractured=fractured,
+            desecrated=desecrated,
+            delirious=delirious,
+            exceptional=exceptional,
+            min_tier=min_tier,
+            max_tier=max_tier,
+            min_revives=min_revives,
+            max_revives=max_revives,
+            min_waystone_drop=min_waystone_drop,
+            min_pack_size=min_pack_size,
+            min_item_rarity=min_item_rarity,
+            min_monster_rarity=min_monster_rarity,
+            min_monster_effectiveness=min_monster_effectiveness,
+            min_delirious=min_delirious,
+            min_uses=min_uses,
+            max_uses=max_uses,
+            min_gem_level=min_gem_level,
+            max_gem_level=max_gem_level,
+            avoid_hazards=avoid_hazards,
             archetypes=archetype,
-            avoid_keywords=avoid,
-            want_keywords=want,
-            tablet_want_keywords=tablet_want,
-            tablet_preset=tablet_preset,
-            vendor_preset=vendor_preset,
-            vendor_want_keywords=vendor_want,
-            relic_preset=relic_preset,
-            relic_want_keywords=relic_want,
-            stash_want_keywords=stash_want,
-            stash_avoid_keywords=stash_avoid,
-            stash_base_group=stash_base,
-            min_waystone_drop_pct=min_waystone_drop,
-            min_pack_size_pct=min_pack_size,
-            item_text=raw_ws,
+            slot=slot,
             include_dangerous=include_dangerous,
             max_chars=max_chars,
+            round_down_10=round_down_10,
+            test_items=tests or None,
+            list_presets=list_presets,
         )
 
     def _render(data: dict[str, Any]) -> None:
-        arch_s = ", ".join(data.get("detected_archetypes") or []) or "default_mapper"
-        console.print(f"[bold cyan]PoE2 0.5.5 Stash Regex Plan[/bold cyan] (archetypes: {arch_s})")
-        for key, label in (
-            ("custom_stash_regex", "Custom Stash"),
-            ("vendor_regex", "Vendor Shopping"),
-            ("tablet_regex", "Tablet Rolling"),
-            ("relic_regex", "Sekhema Relics"),
-            ("juicing_regex", "Waystone Juicing"),
-            ("safe_runnable_regex", "Safe Runnable"),
-            ("brick_regex", "Brick Highlight"),
-        ):
-            rx = data.get(key)
-            if not rx:
-                continue
-            console.print(
-                f"  [bold]{label:<17}[/bold]: [green]{rx['regex']}[/green] "
-                f"({rx['char_length']}/{rx['max_chars']} chars)"
-            )
-        if data.get("item_check"):
-            ic = data["item_check"]
-            verdict = "[red]BRICK[/red]" if ic["is_brick"] else "[green]SAFE[/green]"
-            console.print(
-                f"  Item Check       : {ic['waystone_name']} -> {verdict} "
-                f"(revives={ic['revives_available']})"
-            )
+        if data.get("available_presets") and not data.get("regex"):
+            tbl = Table(title="PoE2 Regex Presets")
+            tbl.add_column("Preset", style="cyan")
+            tbl.add_column("Domain", style="magenta")
+            tbl.add_column("Description")
+            for p in data["available_presets"]:
+                tbl.add_row(p["name"], p["domain"], p["description"])
+            console.print(tbl)
+            return
+
+        preset_tag = f" · preset={data['preset']}" if data.get("preset") else ""
+        console.print(
+            f"[bold cyan]PoE2 Search Regex[/bold cyan] "
+            f"(domain={data['domain']}{preset_tag} · "
+            f"{data['char_length']}/{data['max_chars']} chars)"
+        )
+        console.print(f"  [bold green]{data['regex']}[/bold green]")
+        for cl in data.get("clauses") or []:
+            rng = f" [{cl['resolved_range']}]" if cl.get("resolved_range") else ""
+            console.print(f"  • [{cl['kind']}] {cl['label']}{rng} -> [dim]{cl['formatted']}[/dim]")
+        for tr in data.get("test_results") or []:
+            verdict = "[green]MATCH[/green]" if tr["matched"] else "[red]NO MATCH[/red]"
+            console.print(f"  Test #{tr['index'] + 1} ({tr['label']}): {verdict}")
+        for w in data.get("warnings") or []:
+            console.print(f"  [yellow]Warning:[/yellow] {w}")
 
     _run_cli(json_output, _compute, _render)
 

@@ -17,11 +17,11 @@ from poe2brain.knowledge import (
     mechanics,
     meta,
     meta_catalog,
+    regex,
     service,
     tablet,
-    waystone_presets,
-    waystone_regex,
 )
+from poe2brain.knowledge.regex import presets as regex_presets
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 KNOWLEDGE_DIR = REPO_ROOT / "src" / "poe2brain" / "knowledge"
@@ -36,8 +36,12 @@ KNOWLEDGE_DIR = REPO_ROOT / "src" / "poe2brain" / "knowledge"
         "poe2brain.knowledge.service",
         "poe2brain.knowledge.meta_catalog",
         "poe2brain.knowledge.meta",
-        "poe2brain.knowledge.waystone_presets",
-        "poe2brain.knowledge.waystone_regex",
+        "poe2brain.knowledge.regex",
+        "poe2brain.knowledge.regex.presets",
+        "poe2brain.knowledge.regex.syntax",
+        "poe2brain.knowledge.regex.catalog",
+        "poe2brain.knowledge.regex.waystone_hazards",
+        "poe2brain.knowledge.regex.builder",
         "poe2brain.knowledge.tablet",
         "poe2brain.knowledge.tablet.models",
         "poe2brain.knowledge.tablet.data",
@@ -60,7 +64,7 @@ def test_cold_imports_no_circular_dependencies(module_name: str) -> None:
     assert proc.returncode == 0, f"Cold import failed for {module_name}:\n{proc.stderr}"
 
 
-@pytest.mark.parametrize("filename", ["meta_catalog.py", "waystone_presets.py"])
+@pytest.mark.parametrize("filename", ["meta_catalog.py", "regex/presets.py"])
 def test_leaf_data_modules_have_no_internal_imports(filename: str) -> None:
     src = (KNOWLEDGE_DIR / filename).read_text(encoding="utf-8")
     tree = ast.parse(src)
@@ -82,7 +86,12 @@ def test_leaf_data_modules_have_no_internal_imports(filename: str) -> None:
         "inspectors.py",
         "mechanics.py",
         "meta_catalog.py",
-        "waystone_presets.py",
+        "regex/__init__.py",
+        "regex/presets.py",
+        "regex/syntax.py",
+        "regex/catalog.py",
+        "regex/waystone_hazards.py",
+        "regex/builder.py",
         "tablet/__init__.py",
         "tablet/models.py",
         "tablet/data.py",
@@ -103,31 +112,29 @@ def test_new_submodules_carry_spdx_header(filename: str) -> None:
     assert lines[1] == expected_copyright
 
 
-def test_waystone_presets_reexport_parity() -> None:
+def test_regex_presets_reexport_parity() -> None:
     expected_symbols = (
-        "POE2_STASH_REGEX_MAX_CHARS",
         "WAYSTONE_REVIVES_BY_MOD_COUNT",
         "WAYSTONE_REVIVE_LABELS",
-        "_STANDARD_TOOLTIP_BOILERPLATE",
         "HazardSeverity",
+        "REGEX_PRESETS",
         "TABLET_REGEX_PRESETS",
-        "DEFAULT_TABLET_KEYWORDS",
         "RELIC_REGEX_PRESETS",
         "VENDOR_REGEX_PRESETS",
-        "_HazardDefinition",
-        "_KNOWN_HAZARDS",
+        "KNOWN_WAYSTONE_HAZARDS",
         "DEFAULT_MAPPER_HAZARDS",
         "waystone_revives_for_mod_count",
     )
     for name in expected_symbols:
-        assert getattr(waystone_regex, name) is getattr(waystone_presets, name), name
+        assert getattr(regex, name) is getattr(regex_presets, name), name
 
-    assert len(waystone_presets.TABLET_REGEX_PRESETS) == 7
-    assert set(waystone_presets.TABLET_REGEX_PRESETS) == set(tablet.TABLET_REGEX_PRESET_SPECS)
-    assert len(waystone_presets.RELIC_REGEX_PRESETS) == 3
-    assert len(waystone_presets.VENDOR_REGEX_PRESETS) == 5
-    assert len(waystone_presets._KNOWN_HAZARDS) == 20
-    assert [waystone_presets.waystone_revives_for_mod_count(i) for i in range(7)] == [
+    assert len(regex_presets.TABLET_REGEX_PRESETS) == 7
+    assert set(regex_presets.TABLET_REGEX_PRESETS) == set(tablet.TABLET_REGEX_PRESET_SPECS)
+    assert len(regex_presets.RELIC_REGEX_PRESETS) >= 4
+    assert len(regex_presets.VENDOR_REGEX_PRESETS) >= 5
+    assert len(regex_presets.REGEX_PRESETS) >= 30
+    assert len(regex_presets.KNOWN_WAYSTONE_HAZARDS) == 20
+    assert [regex_presets.waystone_revives_for_mod_count(i) for i in range(7)] == [
         5,
         5,
         4,
@@ -136,7 +143,7 @@ def test_waystone_presets_reexport_parity() -> None:
         1,
         0,
     ]
-    assert len(waystone_regex.build_revive_schedule()) == 7
+    assert len(regex.build_revive_schedule()) == 7
 
 
 def test_meta_catalog_reexport_parity() -> None:
@@ -207,7 +214,6 @@ def test_service_mechanics_and_inspectors_reexport_parity() -> None:
     for pkg_sym in (
         "KnowledgeService",
         "MetaService",
-        "WaystoneRegexEngine",
         "KeywordEntry",
         "MechanicExplanation",
         "GemInspection",
@@ -220,9 +226,11 @@ def test_service_mechanics_and_inspectors_reexport_parity() -> None:
         "sanitize_fts5_query",
         "POE2_STASH_REGEX_MAX_CHARS",
         "WAYSTONE_REVIVES_BY_MOD_COUNT",
+        "build_poe2_regex",
         "build_revive_schedule",
-        "build_waystone_regex_plan",
+        "compile_int_range_regex",
         "compile_minimal_stash_regex",
+        "evaluate_poe2_search_regex",
         "waystone_revives_for_mod_count",
     ):
         assert hasattr(knowledge, pkg_sym), pkg_sym

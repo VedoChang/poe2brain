@@ -18,8 +18,9 @@ For CN realm or custom shortlists, pass an `offers.json` array (English PoB2 bas
 ]
 ```
 
-## Arbitrage, Tablets & Relics
+## Search Regex, Arbitrage, Tablets & Relics
 
+- **General PoE2 Search Regex (`poe2_regex` / `poe2 wiki regex`):** Supports ALL PoE2 stash/vendor search domains (`item`, `vendor`, `waystone`, `tablet`, `relic`, `jewel`, `flask`, `charm`, `gem`, `stash`) up to PoE2's `250`-char limit (or `max_chars=50` compact). Compose AND (`must_match`), OR (`any_match`), NOT (`exclude`), SQLite mod-tier bounds (`"t1-t2 chaos resistance"`), numeric roll/header thresholds (`"movement speed >= 30"`, `"+4 spell skills"`, `min_ilvl`, `min_quality`, `min_sockets`, `min_uses`, `min_tier`, `max_revives`, `min_pack_size`, `delirious`), presets (`list_presets=True`), and live `test_items` verification. Waystone hazard avoidance (`archetypes` / `avoid_hazards=True`) is strictly opt-in.
 - **Alva Arbitrage (`poe2_scan_arbitrage`):** Post asynchronous Alva limit orders instead of crossing public exchange spreads, and quote bulk legs in Divine/Chaos to control received-item Gold fees (`profit_ex_per_10k_gold`).
-- **Precursor Tablets (`poe2_tablet_plan`):** Up to 3 Map Device slots (`plan`, `inspect`, `regex` `<=50c`).
+- **Precursor Tablets (`poe2_tablet_plan`):** Up to 3 Map Device slots (`plan`, `inspect`, `regex`).
 - **Sekhema Relics (`poe2_relic_plan`):** `6x3` non-rotating altar with strict `75%` Honour Resistance cap (`plan`, `pack`, `inspect`).

@@ -21,7 +21,7 @@ CORE_MCP_TOOL_NAMES: frozenset[str] = frozenset(
         "poe2_init",
         "poe2_search_knowledge",
         "poe2_explain_mechanic",
-        "poe2_waystone_regex",
+        "poe2_regex",
         "poe2_pob_import_local",
         "poe2_pob_load",
         "poe2_pob_export",

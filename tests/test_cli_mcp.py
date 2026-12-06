@@ -435,18 +435,17 @@ def test_cli_wiki_and_trade_parse(isolated_cli_env: dict[str, str]) -> None:
             "150",
             "--min-pack-size",
             "20",
-            "--item-text",
+            "--test-item",
             sample_ws,
             "--json",
         ],
     )
     assert rx_res.exit_code == 0, rx_res.stdout
     rx_data = json.loads(rx_res.stdout)
-    for rx_key in ("brick_regex", "safe_runnable_regex", "juicing_regex", "tablet_regex"):
-        assert rx_data[rx_key]["char_length"] <= 50
-        assert rx_data[rx_key]["within_client_limit"] is True
-    assert rx_data["item_check"]["is_brick"] is True
-    assert rx_data["item_check"]["matches_juicing_regex"] is True
+    assert rx_data["within_client_limit"] is True
+    assert rx_data["char_length"] <= 250
+    assert rx_data["brick_regex"]["within_client_limit"] is True
+    assert rx_data["test_results"][0]["matched"] is False
     assert runner.invoke(app, ["wiki", "regex", "--archetype", "ci"]).exit_code == 0
 
     multi_dump = (
@@ -923,11 +922,11 @@ def test_cross_process_cli_pob_slot_persistence(isolated_cli_env: dict[str, str]
     assert "physical" in hc_audit["max_hits"]  # type: ignore[operator]
     assert isinstance(hc_audit["rip_risks"], list)
 
-    ws_rx = _run_poe2("wiki", "regex", "--slot", "main")
+    ws_rx = _run_poe2("wiki", "regex", "--slot", "main", "--max-chars", "50")
     assert ws_rx["slot"] == "main"
     assert "archmage_mom" in ws_rx["detected_archetypes"]  # type: ignore[operator]
     assert int(ws_rx["brick_regex"]["char_length"]) <= 50  # type: ignore[index]
-    assert int(ws_rx["safe_runnable_regex"]["char_length"]) <= 50  # type: ignore[index]
+    assert int(ws_rx["char_length"]) <= 50
 
 
 def test_cli_ninja_and_filter_commands_and_structured_errors(
@@ -1474,7 +1473,7 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
                 "poe2_farming_strategy",
                 "poe2_inspect_ascendancy",
                 "poe2_meta_ladder",
-                "poe2_waystone_regex",
+                "poe2_regex",
                 "poe2_tablet_plan",
                 "poe2_relic_plan",
                 "poe2_pob_compare",
@@ -1567,18 +1566,31 @@ async def test_mcp_server_stdio_roundtrip(isolated_cli_env: dict[str, str], tmp_
             assert fv_json["error_count"] == 0
 
             wr_res = await session.call_tool(
-                "poe2_waystone_regex",
+                "poe2_regex",
                 {
-                    "archetypes": ["ci", "archmage_mom"],
-                    "min_waystone_drop_pct": 120,
-                    "min_pack_size_pct": 20,
+                    "domain": "item",
+                    "item_class": ["Boots"],
+                    "must_match": ["movement speed >= 30", "t1-t2 chaos resistance"],
+                    "any_match": ["maximum life >= 80", "energy shield"],
                 },
             )
             wr_json = json.loads(wr_res.content[0].text)  # type: ignore[union-attr]
-            assert wr_json["brick_regex"]["char_length"] <= 50
-            assert wr_json["safe_runnable_regex"]["char_length"] <= 50
-            assert wr_json["juicing_regex"]["char_length"] <= 50
-            assert wr_json["tablet_regex"]["char_length"] <= 50
+            assert wr_json["domain"] == "item"
+            assert wr_json["within_client_limit"] is True
+            assert wr_json["char_length"] <= 250
+            assert "hazards" not in wr_json
+
+            wh_res = await session.call_tool(
+                "poe2_regex",
+                {
+                    "domain": "waystone",
+                    "archetypes": ["ci", "archmage_mom"],
+                    "max_chars": 50,
+                },
+            )
+            wh_json = json.loads(wh_res.content[0].text)  # type: ignore[union-attr]
+            assert wh_json["brick_regex"]["char_length"] <= 50
+            assert wh_json["char_length"] <= 50
 
             td_res = await session.call_tool(
                 "poe2_triage_dump",

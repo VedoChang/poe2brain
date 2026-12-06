@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from poe2brain.config import POE2_PATCH
+from poe2brain.knowledge.regex import POE2_STASH_REGEX_MAX_CHARS
 from poe2brain.knowledge.tablet.blueprints import (
     _DEFAULT_FALLBACK_SLOTS,
     _GOAL_BLUEPRINTS,
@@ -32,7 +33,6 @@ from poe2brain.knowledge.tablet.models import (
     TabletToolMode,
 )
 from poe2brain.knowledge.tablet.regex import _compile_mods_stash_regex, compile_tablet_regex
-from poe2brain.knowledge.waystone_regex import POE2_STASH_REGEX_MAX_CHARS
 from poe2brain.models.common import coerce_str_list
 
 

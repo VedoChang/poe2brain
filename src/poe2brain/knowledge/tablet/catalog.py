@@ -10,6 +10,7 @@ from pathlib import Path
 
 from poe2brain.config import get_gamedata_db_path
 from poe2brain.knowledge.db import GamedataDB
+from poe2brain.knowledge.regex import _sanitize_stat_text
 from poe2brain.knowledge.tablet.data import (
     _MOD_VALUE_TAGS,
     _PLURAL_NORMALIZATIONS,
@@ -19,7 +20,6 @@ from poe2brain.knowledge.tablet.data import (
     ZH_TABLET_KEYWORD_MAP,
 )
 from poe2brain.knowledge.tablet.models import TabletGoal, TabletModOption, _TabletBaseRecord
-from poe2brain.knowledge.waystone_regex import _sanitize_stat_text
 
 _USES_REMAINING_RE = re.compile(r"(?P<uses>\d+)(?:\(\d+-\d+\))?\s+uses remaining", re.I)
 _TABLET_IMPLICIT_LINE_RE = re.compile(

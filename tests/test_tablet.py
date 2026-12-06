@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from poe2brain.knowledge.regex import _render_roll_endpoints
 from poe2brain.knowledge.tablet import (
     ALL_TABLET_SLUGS,
     POE2_MAP_DEVICE_MAX_TABLET_SLOTS,
@@ -21,7 +22,6 @@ from poe2brain.knowledge.tablet import (
     resolve_tablet_slug,
     run_tablet_tool,
 )
-from poe2brain.knowledge.waystone_regex import _render_roll_endpoints
 
 BREACH_RARE_JACKPOT_CLIPBOARD = """Item Class: Tablet
 Rarity: Rare
@@ -510,12 +510,12 @@ Item Level: 79
         tablets=["breach"],
         want=["Wombgifts", "Hiveblood", "Pack Size"],
         avoid=["Gold", "Rogue Exiles"],
-        max_chars=30,
+        max_chars=24,
     )
     assert rep_over.want_regex.within_client_limit is True
     assert rep_over.avoid_regex is not None and rep_over.avoid_regex.within_client_limit is True
     assert rep_over.combined_regex is None
-    assert rep_over.char_length > 30
+    assert rep_over.char_length > 24
     assert rep_over.within_client_limit is False
 
     db_copy = tmp_path / "copy_gamedata.sqlite"

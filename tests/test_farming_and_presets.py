@@ -47,8 +47,7 @@ class _StubCategoryEconomy:
         matched = [
             e
             for e in self._entries
-            if e["category"] in cat_set
-            and (not toks or any(t in e["name"].lower() for t in toks))
+            if e["category"] in cat_set and (not toks or any(t in e["name"].lower() for t in toks))
         ]
         entries_out = [
             {
@@ -368,34 +367,24 @@ def test_new_0_5_5_creator_mechanics_facts_in_sqlite() -> None:
     ):
         res = ks.explain_mechanic(query)
         slugs = {f.slug for f in res.facts}
-        assert expected_slug in slugs, (
-            f"Expected {expected_slug} for query {query!r}, got {slugs}"
-        )
+        assert expected_slug in slugs, f"Expected {expected_slug} for query {query!r}, got {slugs}"
 
 
-def test_waystone_regex_preset_validation_and_farming_command_presets() -> None:
+def test_regex_preset_validation_and_farming_command_presets() -> None:
     import shlex
 
+    from poe2brain.knowledge.regex import REGEX_PRESETS, TABLET_REGEX_PRESETS, build_poe2_regex
     from poe2brain.knowledge.tablet import TABLET_REGEX_PRESET_SPECS
-    from poe2brain.knowledge.waystone_presets import (
-        RELIC_REGEX_PRESETS,
-        TABLET_REGEX_PRESETS,
-        VENDOR_REGEX_PRESETS,
-    )
-    from poe2brain.knowledge.waystone_regex import build_waystone_regex_plan
     from poe2brain.trade.farming import _FARMING_LOOPS
 
     assert set(TABLET_REGEX_PRESETS) == set(TABLET_REGEX_PRESET_SPECS)
-    for preset_name in TABLET_REGEX_PRESETS:
-        plan = build_waystone_regex_plan(tablet_preset=preset_name)
-        assert plan.tablet_regex.within_client_limit is True
+    for preset_name in REGEX_PRESETS:
+        res = build_poe2_regex(preset=preset_name)
+        assert res.within_client_limit is True
+        assert res.regex, f"Preset {preset_name} emitted empty regex"
 
     with pytest.raises(ValueError, match="Valid presets:.*expedition_verisium"):
-        build_waystone_regex_plan(tablet_preset="expedition")
-    with pytest.raises(ValueError, match="Valid presets:.*sekhema_starter"):
-        build_waystone_regex_plan(relic_preset="sekhema_safe")
-    with pytest.raises(ValueError, match="Valid presets:.*campaign_caster"):
-        build_waystone_regex_plan(vendor_preset="unknown_vendor_preset")
+        build_poe2_regex(preset="unknown_preset_xyz")
 
     checked_cmds = 0
     for spec in _FARMING_LOOPS:
@@ -405,18 +394,8 @@ def test_waystone_regex_preset_validation_and_farming_command_presets() -> None:
                 continue
             checked_cmds += 1
             for idx, tok in enumerate(tokens):
-                if tok == "--tablet-preset":
+                if tok == "--preset":
                     p_val = tokens[idx + 1]
-                    assert p_val in TABLET_REGEX_PRESETS, f"{spec.id}: invalid {p_val}"
-                    assert build_waystone_regex_plan(tablet_preset=p_val).tablet_regex.regex
-                elif tok == "--relic-preset":
-                    p_val = tokens[idx + 1]
-                    assert p_val in RELIC_REGEX_PRESETS, f"{spec.id}: invalid {p_val}"
-                    plan = build_waystone_regex_plan(relic_preset=p_val)
-                    assert plan.relic_regex is not None and plan.relic_regex.regex
-                elif tok == "--vendor-preset":
-                    p_val = tokens[idx + 1]
-                    assert p_val in VENDOR_REGEX_PRESETS, f"{spec.id}: invalid {p_val}"
-                    plan = build_waystone_regex_plan(vendor_preset=p_val)
-                    assert plan.vendor_regex is not None and plan.vendor_regex.regex
+                    assert p_val in REGEX_PRESETS, f"{spec.id}: invalid preset {p_val}"
+                    assert build_poe2_regex(preset=p_val).regex
     assert checked_cmds >= 4

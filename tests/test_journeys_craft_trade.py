@@ -11,11 +11,12 @@ import pytest
 
 from poe2brain.crafting.planner import CraftingPlanner
 from poe2brain.crafting.pool import CraftingMod, CraftingState, ModPoolEngine
-from poe2brain.knowledge.waystone_regex import (
+from poe2brain.knowledge.regex import (
     POE2_STASH_REGEX_MAX_CHARS,
-    WaystoneRegexEngine,
+    build_poe2_regex,
     build_revive_schedule,
-    build_waystone_regex_plan,
+    evaluate_poe2_search_regex,
+    get_mod_catalog,
     waystone_revives_for_mod_count,
 )
 from poe2brain.models.builds import BuildStats
@@ -563,58 +564,55 @@ def test_journey6_ci_archmage_crit_waystone_and_tablet_regex_under_50_chars() ->
         chaos_resist=100.0,
     )
 
-    plan = build_waystone_regex_plan(
-        ci_archmage_crit,
-        avoid_keywords=[
-            "Cannot Leech",
-            "less Recovery Rate",
-            "Elemental Weakness",
-            "Penetrates",
-            "Critical",
-            "Stun Buildup",
-        ],
-        min_waystone_drop_pct=150,
-        min_pack_size_pct=20,
-        waystone_item=J4_04_WAYSTONE_6MOD_T15,
+    plan = build_poe2_regex(
+        domain="waystone",
+        build=ci_archmage_crit,
+        avoid_hazards=True,
+        exclude=["Cannot Leech", "Critical"],
+        min_waystone_drop=150,
+        min_pack_size=20,
+        test_items=[J4_04_WAYSTONE_6MOD_T15],
     )
 
+    assert plan.detected_archetypes is not None
     assert {"ci", "archmage_mom", "crit"}.issubset(set(plan.detected_archetypes))
-
-    for rx in (plan.brick_regex, plan.safe_runnable_regex, plan.juicing_regex, plan.tablet_regex):
-        assert rx.char_length == len(rx.regex)
-        assert rx.char_length <= POE2_STASH_REGEX_MAX_CHARS
-        assert rx.within_client_limit is True
-        assert rx.false_negatives == 0
-
+    assert plan.char_length == len(plan.regex)
+    assert plan.char_length <= POE2_STASH_REGEX_MAX_CHARS
+    assert plan.within_client_limit is True
+    assert plan.false_negatives == 0
+    assert plan.brick_regex is not None
     assert plan.brick_regex.false_positives == 0
-    assert plan.safe_runnable_regex.regex.startswith('!"')
+    assert '!"' in plan.regex
 
     brick_pat = re.compile(plan.brick_regex.regex.strip('"'), re.I)
-    with WaystoneRegexEngine() as eng:
-        deadly_mtypes = {mt for h in plan.hazards for mt in h.mod_types}
-        assert len(deadly_mtypes) >= 6
-        for mt in deadly_mtypes:
-            fam = eng._waystone_families[mt]
-            for sample_tooltip in fam.rendered_samples:
-                assert brick_pat.search(sample_tooltip) is not None, (
-                    f"False negative on {mt}: {sample_tooltip!r}"
-                )
-        assert brick_pat.search("Monsters cannot be Leeched from") is not None
+    cat = get_mod_catalog()
+    ws_rows = cat.rows_for_slugs(cat.slugs_for_domain("waystone"), include_special_pools=True)
+    samples_by_mt: dict[str, list[str]] = {}
+    for r in ws_rows:
+        samples_by_mt.setdefault(r.mod_type, []).extend([r.rendered_lo, r.rendered_hi])
+    assert plan.hazards is not None
+    deadly_mtypes = {mt for h in plan.hazards for mt in h.mod_types if mt in samples_by_mt}
+    assert len(deadly_mtypes) >= 6
+    for mt in deadly_mtypes:
+        for sample_tooltip in samples_by_mt[mt]:
+            assert brick_pat.search(sample_tooltip) is not None, (
+                f"False negative on {mt}: {sample_tooltip!r}"
+            )
+    # Combined regex must reject the brick 6-mod T15 Waystone despite meeting drop/pack bounds
+    assert len(plan.test_results) == 1
+    assert plan.test_results[0].matched is False
+    assert (
+        evaluate_poe2_search_regex(plan.brick_regex.regex, J4_04_WAYSTONE_6MOD_T15).matched is True
+    )
 
     sched = {r.mod_count: r.revives_available for r in build_revive_schedule()}
     assert sched == {0: 5, 1: 5, 2: 4, 3: 3, 4: 2, 5: 1, 6: 0}
     assert waystone_revives_for_mod_count(0) == 5
     assert waystone_revives_for_mod_count(6) == 0
 
-    assert plan.item_check is not None
-    assert plan.item_check.is_brick is True
-    assert plan.item_check.revives_available == 0
-    assert plan.item_check.matches_brick_regex is True
-    assert plan.item_check.matches_juicing_regex is True
-    assert len(plan.item_check.brick_mods_hit) >= 5
-
-    extreme_plan = build_waystone_regex_plan(
-        {
+    extreme_plan = build_poe2_regex(
+        domain="waystone",
+        build={
             "keystones": ["Acrobatics"],
             "skills": ["Archmage", "Comet"],
             "life": 1400,
@@ -623,10 +621,13 @@ def test_journey6_ci_archmage_crit_waystone_and_tablet_regex_under_50_chars() ->
             "crit_chance": 45.0,
             "is_leech": True,
         },
+        avoid_hazards=True,
         include_dangerous=True,
     )
+    assert extreme_plan.within_client_limit is True
+    assert extreme_plan.char_length <= POE2_STASH_REGEX_MAX_CHARS
+    assert extreme_plan.brick_regex is not None
     assert extreme_plan.brick_regex.char_length <= POE2_STASH_REGEX_MAX_CHARS
-    assert extreme_plan.safe_runnable_regex.char_length <= POE2_STASH_REGEX_MAX_CHARS
 
 
 def test_journey7_budget_arbitrage_filter_and_compounding_ladder_mocked(tmp_path: Path) -> None:

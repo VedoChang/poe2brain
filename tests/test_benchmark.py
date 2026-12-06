@@ -15,8 +15,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from benchmarks.scorer import render_comparison_markdown, score_answer, score_dataset  # noqa: E402
 
+from poe2brain.knowledge.regex import build_poe2_regex  # noqa: E402
 from poe2brain.knowledge.service import KnowledgeService  # noqa: E402
-from poe2brain.knowledge.waystone_regex import WaystoneRegexEngine  # noqa: E402
 from poe2brain.trade.advisor import TradeAdvisor  # noqa: E402
 
 BENCH_PATH = REPO_ROOT / "benchmarks" / "poe2_bench_0_5_5.json"
@@ -114,19 +114,26 @@ def test_engine_regression_fixes_from_benchmark_loop() -> None:
     assert gem.name == "Rakiata's Flow"
     assert gem.resolved_from == "拉基亚塔的流光"
 
-    eng = WaystoneRegexEngine()
-    plan = eng.build_plan(archetypes=["es_ci"], min_waystone_drop_pct=120, min_pack_size_pct=20)
-    assert "ci" in plan.detected_archetypes
-    mm = next(h for h in plan.hazards if h.hazard_id == "minus_max_resists")
+    haz_plan = build_poe2_regex(domain="waystone", archetypes=["es_ci"], max_chars=50)
+    assert haz_plan.detected_archetypes and "ci" in haz_plan.detected_archetypes
+    assert haz_plan.hazards is not None
+    mm = next(h for h in haz_plan.hazards if h.hazard_id == "minus_max_resists")
     assert "12–32%" in mm.reason
-    jrx = plan.juicing_regex.regex.strip('"')
-    assert plan.juicing_regex.within_client_limit
+    assert haz_plan.within_client_limit and haz_plan.char_length <= 50
+
+    juice_or = build_poe2_regex(
+        domain="waystone",
+        any_match=["waystone drop >= 120", "pack size >= 20"],
+        max_chars=50,
+    )
+    jrx = juice_or.regex.strip('"')
+    assert juice_or.within_client_limit
     assert re.search(jrx, "Waystone Drop Chance: +1000% (augmented)", re.I)
     assert re.search(jrx, "Pack Size: +100% (augmented)", re.I)
     assert not re.search(jrx, "Pack Size: +19% (augmented)", re.I)
 
-    plan_125 = eng.build_plan(archetypes=["es_ci"], min_waystone_drop_pct=125)
-    jrx_125 = plan_125.juicing_regex.regex.strip('"')
+    juice_125 = build_poe2_regex(domain="waystone", min_waystone_drop=125)
+    jrx_125 = juice_125.regex.strip('"')
     assert re.search(jrx_125, "Waystone Drop Chance: +125% (augmented)", re.I)
     assert not re.search(jrx_125, "Waystone Drop Chance: +124% (augmented)", re.I)
 

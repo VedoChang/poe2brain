@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import Field
 
 from poe2brain.config import POE2_PATCH
-from poe2brain.knowledge.waystone_regex import CompiledStashRegex
+from poe2brain.knowledge.regex import CompiledStashRegex
 from poe2brain.models.common import Poe2Model
 
 POE2_MAP_DEVICE_MAX_TABLET_SLOTS: int = 3

@@ -9,6 +9,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from poe2brain.config import POE2_PATCH
+from poe2brain.knowledge.regex import (
+    _STANDARD_TOOLTIP_BOILERPLATE,
+    POE2_STASH_REGEX_MAX_CHARS,
+    CompiledStashRegex,
+    _render_roll_endpoints,
+    compile_minimal_stash_regex,
+)
 from poe2brain.knowledge.tablet.catalog import (
     _translate_tablet_keyword,
     get_tablet_catalog,
@@ -23,13 +30,6 @@ from poe2brain.knowledge.tablet.models import (
     TabletModOption,
     TabletRegexReport,
     _RegexPresetSpec,
-)
-from poe2brain.knowledge.waystone_regex import (
-    _STANDARD_TOOLTIP_BOILERPLATE,
-    POE2_STASH_REGEX_MAX_CHARS,
-    CompiledStashRegex,
-    _render_roll_endpoints,
-    compile_minimal_stash_regex,
 )
 
 

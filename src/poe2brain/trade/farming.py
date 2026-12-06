@@ -97,7 +97,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "while early demand peaks.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --slot main --min-waystone-drop 120",
+            "poe2 wiki regex --domain waystone --min-waystone-drop 120 --min-pack-size 20",
             "poe2 econ scan --min-volume-divine 5",
         ),
     ),
@@ -148,7 +148,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "uniques — or bulk-sell Logbooks on Day 1–2.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --slot main --tablet-preset expedition_verisium",
+            "poe2 wiki regex --preset expedition_verisium --min-uses 10",
             "poe2 econ bosses --encounter olroth",
         ),
     ),
@@ -198,7 +198,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "Defer top-value live Omens and Sacred Blooms surfaced by the live economy feed.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --slot main --tablet-preset ritual_nameless",
+            "poe2 wiki regex --preset ritual_nameless --min-uses 10",
             "poe2 econ bosses --encounter king",
         ),
         requires_non_negative_iir=True,
@@ -245,7 +245,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "crafters; run or sell Breachstones based on live boss EV.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --slot main --tablet-preset breach_juice",
+            "poe2 wiki regex --preset breach_juice --min-uses 10",
             "poe2 econ bosses --encounter xesht",
         ),
         requires_non_negative_iir=True,
@@ -291,7 +291,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "drops double Unique Relics.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --relic-preset sekhema_starter",
+            "poe2 wiki regex --preset sekhema_starter",
             "poe2 econ bosses --encounter sekhema",
         ),
         honour_sensitive=True,
@@ -424,7 +424,7 @@ _FARMING_LOOPS: tuple[_FarmingLoopSpec, ...] = (
             "Target Fate of the Vaal Temple runs for top live Incursion/Vaal currencies.",
         ),
         recommended_commands=(
-            "poe2 wiki regex --slot main --min-waystone-drop 140",
+            "poe2 wiki regex --domain waystone --min-waystone-drop 140",
             "poe2 econ bosses --encounter arbiter",
         ),
     ),

@@ -27,7 +27,7 @@ EXPECTED_MCP_TOOL_NAMES: list[str] = [
     "poe2_inspect_augment",
     "poe2_inspect_ascendancy",
     "poe2_meta_ladder",
-    "poe2_waystone_regex",
+    "poe2_regex",
     "poe2_tablet_plan",
     "poe2_relic_plan",
     "poe2_pob_load",
@@ -188,9 +188,7 @@ def test_mcp_lang_defaults_none_and_cn_auto_zh_cn(
     assert localized["names_zh"]["skill"]["Spark"] == "电球"
 
 
-def test_runtime_notices_mcp_and_cli_json(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_runtime_notices_mcp_and_cli_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir(parents=True)
     monkeypatch.setenv("POE2BRAIN_CACHE_DIR", str(cache_dir))

@@ -15,7 +15,7 @@ from pydantic import Field
 
 from poe2brain.config import POE2_PATCH, get_gamedata_db_path
 from poe2brain.knowledge.db import GamedataDB
-from poe2brain.knowledge.waystone_regex import (
+from poe2brain.knowledge.regex import (
     POE2_STASH_REGEX_MAX_CHARS,
     CompiledStashRegex,
     _render_roll_endpoints,
