@@ -60,6 +60,11 @@ _READ_ONLY_RPC_METHODS: frozenset[str] = frozenset(
         "get_weapon_set_cap",
         "snapshot_all_slots",
         "switch_slot",
+        "simulate_what_if_fast",
+        "ablate_slots_batch",
+        "dewater_export_snapshot",
+        "dewater_export_pair",
+        "eval_xml_snapshots_batch",
     }
 )
 

@@ -59,6 +59,7 @@ POB2_UPSTREAM_REPO = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-
 POB2_UPSTREAM_GIT = f"{POB2_UPSTREAM_REPO}.git"
 BOOTSTRAP_SCRIPT_PATH: Path = REPO_ROOT / "scripts" / "bootstrap_pob2.sh"
 POB2_ENGINE_BUNDLE_ASSET = "pob2-engine.zip"
+POB2_COMMIT_MARKER_FILENAME = ".pob2_commit"
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({429, 503})
@@ -94,19 +95,127 @@ def expected_pob2_ref() -> str:
     return os.environ.get("POE2BRAIN_POB2_REF", POB2_PINNED_COMMIT).strip() or POB2_PINNED_COMMIT
 
 
-def read_pob2_manifest_commit(paths: Pob2RuntimePaths | None = None) -> str | None:
-    target = paths if paths is not None else get_pob2_paths()
-    manifest_path = target.root_dir / "manifest.json"
-    if not manifest_path.is_file():
+def _read_git_head_commit(repo_dir: Path) -> str | None:
+    """Resolve the checked-out commit SHA from `.git/HEAD` without invoking `git`."""
+    git_dir = repo_dir / ".git"
+    if git_dir.is_file():
+        try:
+            ptr = git_dir.read_text(encoding="utf-8", errors="ignore").strip()
+            if ptr.lower().startswith("gitdir:"):
+                rel = ptr.split(":", 1)[1].strip()
+                git_dir = (repo_dir / rel).resolve()
+        except OSError:
+            return None
+    head_path = git_dir / "HEAD"
+    if not head_path.is_file():
         return None
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        head_raw = head_path.read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return None
+    if not head_raw:
+        return None
+    if head_raw.startswith("ref:"):
+        ref_name = head_raw.split(":", 1)[1].strip()
+        ref_file = git_dir / ref_name
+        if ref_file.is_file():
+            try:
+                sha = ref_file.read_text(encoding="utf-8", errors="ignore").strip()
+                if sha:
+                    return sha
+            except OSError:
+                pass
+        packed = git_dir / "packed-refs"
+        if packed.is_file():
+            try:
+                for line in packed.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    s = line.strip()
+                    if not s or s.startswith("#") or s.startswith("^"):
+                        continue
+                    parts = s.split()
+                    if len(parts) >= 2 and parts[1] == ref_name:
+                        return parts[0]
+            except OSError:
+                pass
+        return None
+    return head_raw
+
+
+def _read_commit_marker(marker_path: Path) -> str | None:
+    """Read a verified PoB2 commit SHA from a `.pob2_commit` JSON or plain-text marker."""
+    if not marker_path.is_file():
+        return None
+    try:
+        raw = marker_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    if raw.startswith("{"):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return None
+        if isinstance(data, dict):
+            val = str(
+                data.get("pob2_commit") or data.get("commit") or data.get("pob2_ref") or ""
+            ).strip()
+            return val or None
+        return None
+    first_line = raw.splitlines()[0].strip()
+    return first_line or None
+
+
+def _write_commit_marker(repo_dir: Path, commit: str, *, slim: bool = True) -> Path:
+    marker_path = repo_dir / POB2_COMMIT_MARKER_FILENAME
+    payload = {"pob2_commit": commit.strip(), "slim": bool(slim)}
+    marker_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return marker_path
+
+
+def _read_json_commit(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict):
         return None
     raw = str(data.get("pob2_commit") or data.get("pob2_ref") or "").strip()
     return raw or None
+
+
+def read_pob2_manifest_commit(paths: Pob2RuntimePaths | None = None) -> str | None:
+    target = paths if paths is not None else get_pob2_paths()
+    for candidate in (
+        _read_json_commit(target.root_dir / "manifest.json"),
+        _read_commit_marker(target.repo_dir / POB2_COMMIT_MARKER_FILENAME),
+        _read_commit_marker(target.root_dir / POB2_COMMIT_MARKER_FILENAME),
+        _read_json_commit(target.repo_dir / "poe2brain_engine_manifest.json"),
+        _read_git_head_commit(target.repo_dir),
+    ):
+        if candidate:
+            return candidate
+    return None
+
+
+def is_pob2_slim(paths: Pob2RuntimePaths | None = None) -> bool:
+    """Return True when the cached PoB2 tree is a stripped slim installation."""
+    target = paths if paths is not None else get_pob2_paths()
+    if (target.repo_dir / ".git").exists():
+        return False
+    if (target.repo_dir / POB2_COMMIT_MARKER_FILENAME).is_file():
+        return True
+    manifest_path = target.root_dir / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("slim") is True:
+                return True
+        except (OSError, ValueError):
+            pass
+    return False
 
 
 def is_pob2_commit_current(paths: Pob2RuntimePaths | None = None) -> bool | None:
@@ -1000,16 +1109,25 @@ def _dir_usage(path: Path) -> tuple[int, int]:
     return files, total_bytes
 
 
-def slim_pob2_tree(repo_dir: Path) -> dict[str, int]:
+def slim_pob2_tree(repo_dir: Path, *, commit: str | None = None) -> dict[str, int]:
     """Strip `.git` history and GUI-only image/font assets from a cached PoB2 tree.
 
     Preserves all Lua engine scripts, `src/HeadlessWrapper.lua`, `src/TreeData/*/tree.lua`,
-    `src/TreeData/*/tree.json`, `src/Data/*`, `runtime/lua/*`, and native DLL/SO binaries.
+    `src/TreeData/*/tree.json`, `src/Data/*`, `runtime/lua/*`, and native DLL/SO binaries,
+    and writes a compact `.pob2_commit` marker when a commit SHA is known.
     """
     if not (repo_dir / "src" / "HeadlessWrapper.lua").is_file():
         raise RuntimeError(
             f"Refusing to slim {repo_dir}: missing src/HeadlessWrapper.lua"
         )
+
+    resolved_commit = (
+        (commit.strip() if isinstance(commit, str) and commit.strip() else None)
+        or _read_git_head_commit(repo_dir)
+        or _read_commit_marker(repo_dir / POB2_COMMIT_MARKER_FILENAME)
+        or _read_json_commit(repo_dir.parent / "manifest.json")
+        or _read_json_commit(repo_dir / "poe2brain_engine_manifest.json")
+    )
 
     dirs_removed = 0
     files_removed = 0
@@ -1068,6 +1186,9 @@ def slim_pob2_tree(repo_dir: Path) -> dict[str, int]:
             ):
                 _remove_file(root_p / fn)
 
+    if resolved_commit:
+        _write_commit_marker(repo_dir, resolved_commit, slim=True)
+
     return {
         "dirs_removed": dirs_removed,
         "files_removed": files_removed,
@@ -1094,7 +1215,8 @@ def _apply_slim_after_verify(paths: Pob2RuntimePaths) -> dict[str, int]:
         raise RuntimeError(
             f"Refusing to slim PoB2 repo outside cache root: {paths.repo_dir}"
         )
-    stats = slim_pob2_tree(paths.repo_dir)
+    commit_sha = read_pob2_manifest_commit(paths) or expected_pob2_ref()
+    stats = slim_pob2_tree(paths.repo_dir, commit=commit_sha)
     if not _verify_headless_pob2_smoke(paths):
         raise RuntimeError(
             f"Headless PoB2 runtime smoke test failed after --slim strip at {paths.root_dir}"
@@ -1106,6 +1228,7 @@ def _apply_slim_after_verify(paths: Pob2RuntimePaths) -> dict[str, int]:
         except (OSError, ValueError):
             manifest = {}
         if isinstance(manifest, dict):
+            manifest.setdefault("pob2_commit", commit_sha)
             manifest["slim"] = True
             manifest["slim_bytes_freed"] = int(stats["bytes_freed"])
             manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

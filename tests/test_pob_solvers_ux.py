@@ -6,6 +6,7 @@ P1-5 30-step undo/redo, what-if --level, NO-OP guard, spirit/fix-gaps --apply, P
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -31,9 +32,7 @@ from poe2brain.pob.what_if import (
     attribute_compare_slots,
 )
 
-BENCH_DIR = Path(
-    "/Users/lfan/.gemini/antigravity/brain/c14be05a-7f3d-4bdd-ac5d-a7f094d14b7e/scratch/bench_inputs"
-)
+BENCH_DIR = Path(os.environ.get("POE2_BENCH_INPUTS_DIR", ""))
 BUILD_A_XML = BENCH_DIR / "builds" / "build_a_amazon_ice_shot.xml"
 BUILD_C_XML = BENCH_DIR / "builds" / "build_c_flawed_witchhunter.xml"
 BUILD_D_XML = BENCH_DIR / "builds" / "build_d_oracle_resist_gap.xml"
@@ -42,7 +41,9 @@ ITEM_ZH_BOW = BENCH_DIR / "items" / "item_zh_bow_0_5_5.txt"
 
 
 def _has_bench_inputs() -> bool:
-    return all(p.is_file() for p in (BUILD_A_XML, BUILD_C_XML, BUILD_D_XML, BUILD_E_XML))
+    return bool(os.environ.get("POE2_BENCH_INPUTS_DIR")) and all(
+        p.is_file() for p in (BUILD_A_XML, BUILD_C_XML, BUILD_D_XML, BUILD_E_XML)
+    )
 
 
 # ---------------------------------------------------------------------------

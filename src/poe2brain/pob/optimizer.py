@@ -6,7 +6,6 @@ import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import quote as url_quote
 
 from pydantic import Field
 
@@ -36,7 +35,6 @@ from poe2brain.models.builds import (
 from poe2brain.models.common import Poe2Model
 from poe2brain.pob.bridge import Pob2BridgeError
 from poe2brain.pob.stats import _elemental_resistances, _to_build_stats
-from poe2brain.pob.upgrades import estimate_poe2_gold_respec
 
 if TYPE_CHECKING:
     from poe2brain.pob.service import BuildService
@@ -446,7 +444,14 @@ def _rank_anoints_fast(
 
     sn = service.bridge.call(
         "search_nodes",
-        {"slot": slot, "query": "", "nodeType": "Notable", "limit": 2000},
+        {
+            "slot": slot,
+            "query": "",
+            "nodeType": "Notable",
+            "limit": 2000,
+            "skipPaths": True,
+            "anointableOnly": True,
+        },
     )
     raw_nodes = sn.get("nodes") or []
     if not raw_nodes:
@@ -587,35 +592,85 @@ def _rank_anoints_fast(
     scored_keys.sort(key=lambda x: -x[0])
     probe_limit = min(max(top_n * 6, 40), 45, len(scored_keys))
     selected_keys = [skey for _, skey in scored_keys[:probe_limit]]
-    calls = [
-        {
-            "method": "diff_passive_nodes",
-            "params": {"slot": slot, "addNodeIds": [int(by_stat_key[skey][0]["id"])]},
-        }
-        for skey in selected_keys
-    ]
-    batch_res = service.bridge.call(
-        "call_batch",
-        {"calls": calls},
-        timeout=max(service.bridge.request_timeout, 60.0),
-    )
-    results = batch_res.get("results") or []
+    probe_node_ids = [int(by_stat_key[skey][0]["id"]) for skey in selected_keys]
+
+    eval_pairs: list[tuple[tuple[str, ...], float, float]] = []
+    used_fast_rpc = False
+    try:
+        fast_wrapper = service.bridge.call(
+            "call_batch",
+            {
+                "calls": [
+                    {
+                        "method": "rank_anoint_candidates",
+                        "params": {
+                            "slot": slot,
+                            "stat": eff_stat,
+                            "nodeIds": probe_node_ids,
+                            "topN": top_n,
+                        },
+                    }
+                ]
+            },
+            timeout=max(service.bridge.request_timeout, 60.0),
+        )
+        wrapper_results = fast_wrapper.get("results") or []
+        first_item = wrapper_results[0] if wrapper_results else None
+        fast_batch = (
+            first_item.get("result")
+            if isinstance(first_item, Mapping) and first_item.get("ok")
+            else None
+        )
+        fast_rows = fast_batch.get("results") if isinstance(fast_batch, Mapping) else None
+        if isinstance(fast_rows, list) and len(fast_rows) == len(selected_keys):
+            used_fast_rpc = True
+            for skey, row in zip(selected_keys, fast_rows, strict=False):
+                if not isinstance(row, Mapping) or not row.get("ok"):
+                    continue
+                delta_val = float(row.get("delta") or 0.0)
+                if delta_val <= 0.001:
+                    continue
+                pct_val = (
+                    float(row["pct"])
+                    if row.get("pct") is not None
+                    else ((delta_val / base_val * 100.0) if base_val > 0 else 0.0)
+                )
+                eval_pairs.append((skey, delta_val, pct_val))
+    except Exception:
+        used_fast_rpc = False
+
+    if not used_fast_rpc:
+        calls = [
+            {
+                "method": "diff_passive_nodes",
+                "params": {"slot": slot, "addNodeIds": [nid]},
+            }
+            for nid in probe_node_ids
+        ]
+        batch_res = service.bridge.call(
+            "call_batch",
+            {"calls": calls},
+            timeout=max(service.bridge.request_timeout, 60.0),
+        )
+        results = batch_res.get("results") or []
+        for skey, item in zip(selected_keys, results, strict=False):
+            if not isinstance(item, Mapping) or not item.get("ok"):
+                continue
+            res = item.get("result") or {}
+            delta_map = res.get("delta") or {}
+            pct_map = res.get("pctChange") or {}
+            delta_val = float(delta_map.get(eff_stat, delta_map.get("EffectiveDPS", 0.0)) or 0.0)
+            if delta_val <= 0.001:
+                continue
+            pct_val = (
+                float(pct_map[eff_stat])
+                if eff_stat in pct_map and pct_map[eff_stat] is not None
+                else ((delta_val / base_val * 100.0) if base_val > 0 else 0.0)
+            )
+            eval_pairs.append((skey, delta_val, pct_val))
 
     upgrades: list[PassiveNodeUpgrade] = []
-    for skey, item in zip(selected_keys, results, strict=False):
-        if not isinstance(item, Mapping) or not item.get("ok"):
-            continue
-        res = item.get("result") or {}
-        delta_map = res.get("delta") or {}
-        pct_map = res.get("pctChange") or {}
-        delta_val = float(delta_map.get(eff_stat, delta_map.get("EffectiveDPS", 0.0)) or 0.0)
-        if delta_val <= 0.001:
-            continue
-        pct_val = (
-            float(pct_map[eff_stat])
-            if eff_stat in pct_map and pct_map[eff_stat] is not None
-            else ((delta_val / base_val * 100.0) if base_val > 0 else 0.0)
-        )
+    for skey, delta_val, pct_val in eval_pairs:
         for node in by_stat_key[skey]:
             p_dist = int(node["pathDist"]) if isinstance(node.get("pathDist"), int) else None
             emotions, ssf_tier = _resolve_anoint_emotions(node.get("recipe"))
@@ -684,6 +739,8 @@ def rank_passive_upgrades(
         },
         timeout=max(service.bridge.request_timeout, 120.0),
     )
+    from poe2brain.pob.upgrades import estimate_poe2_gold_respec
+
     cur_level = service.get_stats(slot=slot).level
     gold_per_pt = estimate_poe2_gold_respec(cur_level).gold_per_passive_point
     out: list[PassiveNodeUpgrade] = []
@@ -741,6 +798,8 @@ def search_passive_tree(
         },
         timeout=max(service.bridge.request_timeout, 90.0),
     )
+    from poe2brain.pob.upgrades import estimate_poe2_gold_respec
+
     cur_level = service.get_stats(slot=slot).level
     gold_per_pt = estimate_poe2_gold_respec(cur_level).gold_per_passive_point
     matches: list[PassiveNodeUpgrade] = []
@@ -1222,6 +1281,8 @@ def find_megalomaniac_upgrades(
         },
         "sort": {"price": "asc"},
     }
+    from urllib.parse import quote as url_quote
+
     enc_league = url_quote(league, safe="")
     q_encoded = url_quote(json.dumps(trade2_query, separators=(",", ":")), safe="")
     trade_url = f"{GGG_TRADE2_WEB_BASE_URL}/{enc_league}?q={q_encoded}"
@@ -1350,6 +1411,86 @@ def _normalize_rune_equip_slot(equip_slot: str) -> str:
     return canon
 
 
+_RUNE_ELE_SPECS: tuple[tuple[str, str], ...] = (
+    ("fire", "Greater Desert Rune"),
+    ("cold", "Greater Glacial Rune"),
+    ("lightning", "Greater Storm Rune"),
+)
+_RUNE_CHAOS_NAME = "Soul Core of Tacati"
+_RUNE_RES_SINGLE_RE = re.compile(
+    r"(?<!-)\+(\d+)%\s+to\s+(Fire|Cold|Lightning|Chaos)\s+Resistance\b",
+    re.IGNORECASE,
+)
+
+
+class _RuneAugmentCatalog:
+    """Lightweight SQLite augment lookup for optimize_rune_sockets."""
+
+    __slots__ = ("_db", "_cache")
+
+    def __init__(self, db: Any) -> None:
+        self._db = db
+        self._cache: dict[str, tuple[dict[str, list[str]], bool]] = {}
+
+    def lookup(self, aug_name: str) -> tuple[dict[str, list[str]], bool]:
+        if aug_name not in self._cache:
+            q_norm = aug_name.strip().replace("\u2019", "'")
+            eff_map: dict[str, list[str]] = {}
+            overwritable = True
+            if q_norm:
+                row = self._db.query_one(
+                    """
+                    SELECT slot_effects_json, is_socket_bound
+                    FROM augments
+                    WHERE is_live_poe2 = 1
+                      AND name NOT LIKE '[DNT%'
+                      AND lower(name) = lower(?)
+                    LIMIT 1
+                    """,
+                    (q_norm,),
+                )
+                if row is not None:
+                    raw_eff = json.loads(row["slot_effects_json"] or "{}")
+                    eff_map = {str(k): [str(x) for x in v] for k, v in raw_eff.items()}
+                    overwritable = not bool(row["is_socket_bound"])
+            self._cache[aug_name] = (eff_map, overwritable)
+        return self._cache[aug_name]
+
+    def slot_effect_line(
+        self,
+        aug_name: str,
+        slot_keys: tuple[str, ...],
+        *,
+        fallback: str = "",
+    ) -> tuple[str, bool]:
+        eff_map, overwritable = self.lookup(aug_name)
+        for sk in slot_keys:
+            vals = eff_map.get(sk)
+            if vals:
+                return str(vals[0]), overwritable
+        return fallback, overwritable
+
+    def ele_resist_specs(self) -> list[tuple[str, str, float, str]]:
+        specs: list[tuple[str, str, float, str]] = []
+        for elem_key, rune_name in _RUNE_ELE_SPECS:
+            line, _overw = self.slot_effect_line(rune_name, ("Armour", "All"))
+            gain = 0.0
+            for m in _RUNE_RES_SINGLE_RE.finditer(line):
+                if m.group(2).lower() == elem_key:
+                    gain += float(m.group(1))
+            if gain > 0.0 and line:
+                specs.append((elem_key, rune_name, gain, line))
+        return specs
+
+    def chaos_resist_spec(self) -> tuple[str, float, str]:
+        line, _overw = self.slot_effect_line(_RUNE_CHAOS_NAME, ("Armour", "All"))
+        gain = 0.0
+        for m in _RUNE_RES_SINGLE_RE.finditer(line):
+            if m.group(2).lower() == "chaos":
+                gain += float(m.group(1))
+        return _RUNE_CHAOS_NAME, gain, line
+
+
 def optimize_rune_sockets(
     service: BuildService,
     slot: str = "main",
@@ -1363,8 +1504,6 @@ def optimize_rune_sockets(
 ) -> RuneOptimizationReport:
     """Solve Resist Tetris & optimal Armour/Weapon Rune/Soul Core socket allocation in PoB2."""
     from poe2brain.knowledge.db import GamedataDB
-    from poe2brain.knowledge.service import KnowledgeService
-    from poe2brain.pob.fix_gaps.parsers import AugmentSlotCatalog
 
     target_equip_slot = _normalize_rune_equip_slot(equip_slot) if equip_slot is not None else None
     rewrite_fn = rewrite_item_runes or _rewrite_item_runes
@@ -1385,7 +1524,7 @@ def optimize_rune_sockets(
         weapon_slots = {*weapon_slots, target_equip_slot}
 
     with GamedataDB() as db:
-        aug_catalog = AugmentSlotCatalog(KnowledgeService(db=db))
+        aug_catalog = _RuneAugmentCatalog(db)
         ele_rune_specs = aug_catalog.ele_resist_specs()
         chaos_rune_name, chaos_rune_gain, chaos_rune_line = aug_catalog.chaos_resist_spec()
 
@@ -1394,6 +1533,7 @@ def optimize_rune_sockets(
         raw_by_slot: dict[str, str] = {}
         item_type_by_slot: dict[str, str] = {}
         locked_by_slot: dict[str, list[str]] = {}
+        equipped_runes_by_slot: dict[str, list[str]] = {}
         locked_notes: list[str] = []
         armour_socks = 0
         weapon_socks = 0
@@ -1412,6 +1552,7 @@ def optimize_rune_sockets(
             item_type_by_slot[s_name] = item_type
             item_title = str(it.get("name") or it.get("baseName") or s_name)
             equipped_runes = [str(r) for r in (it.get("runes") or []) if r]
+            equipped_runes_by_slot[s_name] = equipped_runes
             locked_names = [r for r in equipped_runes if not aug_catalog.lookup(r)[1]]
             s_cnt = max(0, raw_s_cnt - len(locked_names))
             if locked_names:
@@ -1673,6 +1814,9 @@ def optimize_rune_sockets(
 
             batch_items: list[dict[str, Any]] = []
             cand_meta: dict[str, tuple[str, bool, float | None]] = {}
+            cur_equipped_runes = equipped_runes_by_slot.get(t_slot, [])
+            cur_locked_runes = locked_by_slot.get(t_slot, [])
+            noop_cands: list[str] = []
             for cand_name in dict.fromkeys(cand_pool):
                 eff_line, overwritable = aug_catalog.slot_effect_line(cand_name, slot_keys)
                 if not eff_line or not overwritable:
@@ -1685,6 +1829,12 @@ def optimize_rune_sockets(
                 ):
                     continue
                 cand_meta[cand_name] = (eff_line, overwritable, u_cost)
+                proposed_runes = [*cur_locked_runes, *([cand_name] * t_socks)]
+                if proposed_runes == cur_equipped_runes:
+                    noop_cands.append(cand_name)
+                    if isinstance(summary.get("stats"), Mapping):
+                        single_slot_batch_after[cand_name] = summary["stats"]
+                    continue
                 batch_items.append(
                     {
                         "id": cand_name,
@@ -1692,18 +1842,47 @@ def optimize_rune_sockets(
                         "targetSlot": t_slot,
                         "itemText": rewrite_fn(
                             raw_by_slot[t_slot],
-                            locked_by_slot.get(t_slot, []),
+                            cur_locked_runes,
                             [cand_name] * t_socks,
                         ),
                     }
                 )
-            if batch_items:
-                try:
-                    batch_res = service.bridge.call(
-                        "diff_items_batch",
-                        {"slot": slot, "items": batch_items},
+            for c_name in noop_cands:
+                eff_line, overwritable, u_cost = cand_meta[c_name]
+                slot_candidates.append(
+                    SlotRuneCandidate(
+                        rank=1,
+                        equipment_slot=t_slot,
+                        augment_name=c_name,
+                        effect_summary=eff_line,
+                        sockets_filled=t_socks,
+                        dps_delta=0.0,
+                        dps_pct=0.0,
+                        ehp_delta=0.0,
+                        ehp_pct=0.0,
+                        spirit_delta=0,
+                        unit_cost_exalted=u_cost,
+                        total_cost_exalted=(
+                            round(u_cost * t_socks, 2) if u_cost is not None else None
+                        ),
+                        can_overwrite_in_socket=overwritable,
                     )
-                    for row in batch_res.get("results") or []:
+                )
+            if batch_items or slot_candidates:
+                try:
+                    batch_rows: list[Any] = []
+                    if batch_items:
+                        batch_res = service.bridge.call(
+                            "diff_items_batch",
+                            {
+                                "slot": slot,
+                                "items": batch_items,
+                                "omitBefore": True,
+                                "skipWarnings": True,
+                            },
+                        )
+                        batch_rows = list(batch_res.get("results") or [])
+                    for row in batch_rows:
                         if not isinstance(row, Mapping) or not row.get("ok"):
                             continue
                         c_name = str(row.get("id") or row.get("label") or "")

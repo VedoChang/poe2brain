@@ -10,12 +10,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from poe2brain.knowledge.service import KnowledgeService
 from poe2brain.models.builds import BuildStats
 from poe2brain.pob.bridge import Pob2Bridge
 from poe2brain.pob.spirit.models import SpiritObjective, SpiritRole
 
 if TYPE_CHECKING:
+    from poe2brain.knowledge.service import KnowledgeService
     from poe2brain.pob.service import BuildService
 
 
@@ -462,30 +462,28 @@ def _disable_skill_group_in_xml(base_xml: str, group_index: int) -> str | None:
     return ET.tostring(root, encoding="unicode")
 
 
-def measure_spirit_skills_in_pob(
+def probe_spirit_impacts_in_pob(
     service: BuildService,
     slot: str,
     baseline_stats: BuildStats,
     *,
     equipped_groups: Sequence[tuple[str, int]] = (),
     candidate_skills: Sequence[tuple[str, Sequence[str]]] = (),
+    include_spirit_sources: bool = False,
     max_equipped_probes: int = 6,
     max_candidate_probes: int = 6,
-) -> dict[str, MeasuredSpiritImpact]:
-    """Measure modeled Spirit skills directly in PoB2 before falling back to static profiles.
+) -> tuple[dict[str, MeasuredSpiritImpact], list[dict[str, Any]] | None]:
+    """Measure modeled Spirit skills directly in PoB2 via single batched CoW Lua RPC,
+    optionally returning Spirit provenance rows in the same round-trip.
 
-    Uses a single isolated scratch slot: equipped enabled Spirit skills are toggled OFF in XML
-    to measure their exact marginal contribution; candidate active Spirit skills are pasted ON
-    and rolled back via `undo`. Skills with ~0% delta in PoB2 remain unmodeled (`is_modeled=False`)
-    so `_score_spirit_skill` falls back cleanly to curated profiles.
+    Falls back cleanly to scratch-slot XML probing if a mock/legacy bridge lacks
+    `probe_spirit_impacts`.
     """
-    if not equipped_groups and not candidate_skills:
-        return {}
     if not (
         isinstance(service.bridge, Pob2Bridge)
         or getattr(service.bridge, "supports_spirit_probe", False)
     ):
-        return {}
+        return {}, None
 
     eq_list = list(equipped_groups)[:max_equipped_probes]
     cand_list = [
@@ -493,10 +491,48 @@ def measure_spirit_skills_in_pob(
         for name, stypes in candidate_skills
         if "support" not in {s.lower() for s in stypes}
     ][:max_candidate_probes]
-    if not eq_list and not cand_list:
-        return {}
+    if not eq_list and not cand_list and not include_spirit_sources:
+        return {}, None
 
-    measured: dict[str, MeasuredSpiritImpact] = {}
+    try:
+        res = service.bridge.call(
+            "probe_spirit_impacts",
+            {
+                "slot": slot,
+                "equippedGroups": [
+                    {"skillName": sk_name, "groupIndex": int(g_idx)} for sk_name, g_idx in eq_list
+                ],
+                "candidateSkills": [{"skillName": c_name} for c_name, _ in cand_list],
+                "includeSpiritSources": include_spirit_sources,
+            },
+        )
+        raw_impacts = res.get("impacts") if isinstance(res, Mapping) else None
+        measured: dict[str, MeasuredSpiritImpact] = {}
+        if isinstance(raw_impacts, Mapping):
+            for k, v in raw_impacts.items():
+                if not isinstance(v, Mapping):
+                    continue
+                measured[str(k).strip().lower()] = MeasuredSpiritImpact(
+                    dps_pct=round(float(v.get("dpsPct") or 0.0), 2),
+                    ehp_pct=round(float(v.get("ehpPct") or 0.0), 2),
+                    mana_regen_pct=round(float(v.get("manaRegenPct") or 0.0), 2),
+                    life_regen_pct=round(float(v.get("lifeRegenPct") or 0.0), 2),
+                )
+        raw_sources = res.get("spiritSources") if isinstance(res, Mapping) else None
+        sources_list = (
+            [dict(row) for row in raw_sources if isinstance(row, Mapping)]
+            if isinstance(raw_sources, list)
+            else None
+        )
+        return measured, sources_list
+    except Exception:
+        pass
+
+    if not eq_list and not cand_list:
+        return {}, None
+
+    # Fallback for mock bridges (`supports_spirit_probe=True`) without `probe_spirit_impacts`.
+    measured = {}
     try:
         with service._scratch_slot(slot, prefix="spirit_probe", restore_slot=slot) as tmp:
             mutated_xml = False
@@ -552,8 +588,32 @@ def measure_spirit_skills_in_pob(
                 except Exception:
                     continue
     except Exception:
-        return measured
+        return measured, None
 
+    return measured, None
+
+
+def measure_spirit_skills_in_pob(
+    service: BuildService,
+    slot: str,
+    baseline_stats: BuildStats,
+    *,
+    equipped_groups: Sequence[tuple[str, int]] = (),
+    candidate_skills: Sequence[tuple[str, Sequence[str]]] = (),
+    max_equipped_probes: int = 6,
+    max_candidate_probes: int = 6,
+) -> dict[str, MeasuredSpiritImpact]:
+    """Measure modeled Spirit skills directly in PoB2 before falling back to static profiles."""
+    measured, _ = probe_spirit_impacts_in_pob(
+        service,
+        slot,
+        baseline_stats,
+        equipped_groups=equipped_groups,
+        candidate_skills=candidate_skills,
+        include_spirit_sources=False,
+        max_equipped_probes=max_equipped_probes,
+        max_candidate_probes=max_candidate_probes,
+    )
     return measured
 
 

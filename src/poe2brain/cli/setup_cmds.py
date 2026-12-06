@@ -392,22 +392,23 @@ def bootstrap_pob2_cmd(
     slim: Annotated[
         bool,
         typer.Option(
-            "--slim",
+            "--slim/--full-repo",
             help=(
                 "Strip PoB2 .git history and GUI-only image/font assets after verifying "
-                "headless LuaJIT works."
+                "headless LuaJIT works (default: --slim; use --full-repo to keep all)."
             ),
         ),
-    ] = False,
+    ] = True,
     json_output: JsonOpt = False,
 ) -> None:
     """Bootstrap local headless LuaJIT + PathOfBuilding-PoE2 runtime."""
 
     def _compute() -> dict[str, Any]:
         if not slim:
-            return run_bootstrap_script(
+            res = run_bootstrap_script(
                 force=force, cn=cn, mirror=mirror, pob2_app_dir=pob2_app_dir
             )
+            return {**res, "slim": False}
         import json as _json
 
         from poe2brain.pob.bootstrap import bootstrap_pob2_runtime

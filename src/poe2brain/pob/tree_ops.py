@@ -19,10 +19,9 @@ from poe2brain.knowledge.db import GamedataDB
 from poe2brain.knowledge.tree import PassiveTree, try_load_passive_tree
 from poe2brain.models.builds import GoldRespecEstimate, SkillWeaponSetBinding
 from poe2brain.models.common import Poe2Model
-from poe2brain.pob.bridge import Pob2BridgeError
+from poe2brain.pob.bridge import Pob2Bridge, Pob2BridgeError
 from poe2brain.pob.optimizer import PassiveNodeUpgrade
 from poe2brain.pob.stats import _to_build_stats
-from poe2brain.pob.upgrades import estimate_poe2_gold_respec
 
 if TYPE_CHECKING:
     from poe2brain.pob.service import BuildService
@@ -566,6 +565,8 @@ def rank_passive_wheels(
     tree_path: Path | str | None = None,
 ) -> PassiveWheelReport:
     """Group top unallocated notables into passive wheels and evaluate exact joint allocation."""
+    from poe2brain.pob.upgrades import estimate_poe2_gold_respec
+
     eff_top_n = max(1, int(top_n))
     stats = service.get_stats(slot=slot)
     gold_per_pt = estimate_poe2_gold_respec(stats.level).gold_per_passive_point
@@ -776,6 +777,8 @@ def prune_passive_nodes(
         )
     used_tree_graph = tree_graph is not None and (graph_has_edges or len(main_alloc) <= 1)
 
+    from poe2brain.pob.upgrades import estimate_poe2_gold_respec
+
     gold_one = estimate_poe2_gold_respec(stats.level, refunded_passives=1)
     gold_per_pt = gold_one.gold_per_passive_point
 
@@ -954,14 +957,15 @@ def _resolve_max_weapon_set_points(
     tree_graph: PassiveTree | None,
 ) -> int:
     """Derive dynamic Weapon Set passive point cap from PoB2 or allocated ascendancy nodes."""
-    try:
-        cap_res = service.bridge.call("get_weapon_set_cap", {"slot": slot})
-        if isinstance(cap_res, Mapping):
-            raw_cap = cap_res.get("maxWeaponSetPoints")
-            if isinstance(raw_cap, (int, float)) and int(raw_cap) > 0:
-                return int(raw_cap)
-    except (Pob2BridgeError, RuntimeError, OSError):
-        pass
+    if isinstance(service.bridge, Pob2Bridge):
+        try:
+            cap_res = service.bridge.call("get_weapon_set_cap", {"slot": slot})
+            if isinstance(cap_res, Mapping):
+                raw_cap = cap_res.get("maxWeaponSetPoints")
+                if isinstance(raw_cap, (int, float)) and int(raw_cap) > 0:
+                    return int(raw_cap)
+        except (Pob2BridgeError, RuntimeError, OSError):
+            pass
 
     base_cap = MAX_WEAPON_SET_POINTS
     weapon_swap = summary.get("weaponSwap")
@@ -1662,6 +1666,8 @@ def solve_steiner_tree(
                 stats=list(node.stats) if node is not None else [],
             )
         )
+
+    from poe2brain.pob.upgrades import estimate_poe2_gold_respec
 
     total_pts = len(ordered_added_ids)
     shared_saved = max(0, naive_sum - total_pts)

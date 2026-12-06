@@ -5,28 +5,55 @@
 from __future__ import annotations
 
 import contextvars
-import hashlib
 import json
 import os
-import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from poe2brain.config import get_cache_dir
+if TYPE_CHECKING:
+    from pathlib import Path
 
 ENV_MAX_JSON_BYTES = "POE2BRAIN_MAX_JSON_BYTES"
 DEFAULT_SPILL_PREVIEW_ITEMS = 5
 
 
-@dataclass(frozen=True, slots=True)
 class OutputControls:
-    compact: bool = False
-    fields: tuple[str, ...] = ()
-    json_out: Path | None = None
-    max_bytes: int | None = None
-    full: bool = False
+    __slots__ = ("compact", "fields", "full", "json_out", "max_bytes")
+
+    def __init__(
+        self,
+        *,
+        compact: bool = False,
+        fields: tuple[str, ...] = (),
+        json_out: Path | None = None,
+        max_bytes: int | None = None,
+        full: bool = False,
+    ) -> None:
+        object.__setattr__(self, "compact", compact)
+        object.__setattr__(self, "fields", fields)
+        object.__setattr__(self, "json_out", json_out)
+        object.__setattr__(self, "max_bytes", max_bytes)
+        object.__setattr__(self, "full", full)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError(f"{type(self).__name__!r} object is immutable")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, OutputControls):
+            return NotImplemented
+        return (
+            self.compact == other.compact
+            and self.fields == other.fields
+            and self.json_out == other.json_out
+            and self.max_bytes == other.max_bytes
+            and self.full == other.full
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"OutputControls(compact={self.compact!r}, fields={self.fields!r}, "
+            f"json_out={self.json_out!r}, max_bytes={self.max_bytes!r}, full={self.full!r})"
+        )
 
 
 _DEFAULT_CONTROLS = OutputControls()
@@ -225,16 +252,23 @@ def _trim_scalar(val: Any, *, max_str: int = 160, max_dict_keys: int = 6) -> Any
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
+    import tempfile
+    from pathlib import Path as _Path
+
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         mode="w", dir=path.parent, delete=False, encoding="utf-8"
     ) as tmp:
         tmp.write(text)
         tmp_name = tmp.name
-    Path(tmp_name).replace(path)
+    _Path(tmp_name).replace(path)
 
 
 def _write_spill_file(serialized: str) -> Path:
+    import hashlib
+
+    from poe2brain.config import get_cache_dir
+
     digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:12]
     spill_path = get_cache_dir() / "spill" / f"poe2-{digest}.json"
     _atomic_write_text(spill_path, serialized)
@@ -465,3 +499,64 @@ def serialize_json_payload(data: Any, controls: OutputControls | None = None) ->
         return encoded
 
     return serialized
+
+
+def classify_error_code(
+    exc: Exception | None = None,
+    *,
+    error_type: str = "",
+    message: str = "",
+) -> str:
+    """Classify CLI/MCP exceptions into stable machine-readable S10 error codes."""
+    et = (error_type or (type(exc).__name__ if exc is not None else "")).strip()
+    msg_low = (message or (str(exc) if exc is not None else "")).strip().lower()
+
+    if et == "RemovedLeverError":
+        return "POE2_REMOVED_LEVER"
+    if et == "RealmUnavailableError":
+        return "POE2_REALM_UNAVAILABLE"
+    if et == "BrowserVerificationRequired":
+        return "POE2_BROWSER_VERIFICATION_REQUIRED"
+    if et == "SocketedItemTextRequired":
+        return "POE2_SOCKETED_ITEM_REQUIRED"
+    if isinstance(exc, FileNotFoundError) or et == "FileNotFoundError":
+        return "POE2_FILE_NOT_FOUND"
+
+    if (
+        "pathofbuilding2" in msg_low
+        or "unsupported root xml tag" in msg_low
+        or ("<pathofbuilding" in msg_low and "<pathofbuilding2" not in msg_low)
+        or "poe1 build" in msg_low
+    ):
+        return "POE2_CROSS_GAME_XML"
+
+    if (
+        "invalid base64" in msg_low
+        or "invalid zlib" in msg_low
+        or "failed to base64-decode" in msg_low
+        or "failed to inflate" in msg_low
+        or "malformed pob2 share code" in msg_low
+        or "empty share code" in msg_low
+        or "params.code looks like a url" in msg_low
+        or "params.code (pob2 share code) is required" in msg_low
+    ):
+        return "POE2_MALFORMED_CODE"
+
+    if (
+        "invalid pob2 slot name" in msg_low
+        or "no pob2 build loaded in slot" in msg_low
+        or "nothing to undo in slot" in msg_low
+        or "nothing to redo in slot" in msg_low
+        or ("slot" in msg_low and ("not found" in msg_low or "unknown slot" in msg_low))
+    ):
+        return "POE2_INVALID_SLOT"
+
+    if et == "Pob2BridgeError":
+        return "POE2_BRIDGE_ERROR"
+    if "http" in et.lower() or "timeout" in et.lower():
+        return "POE2_UPSTREAM_HTTP_ERROR"
+    if isinstance(exc, LookupError) and not isinstance(exc, KeyError):
+        return "POE2_NOT_FOUND"
+    if et == "LookupError":
+        return "POE2_NOT_FOUND"
+    return "POE2_INVALID_INPUT"

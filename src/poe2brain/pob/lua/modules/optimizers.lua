@@ -15,8 +15,7 @@ return function(ctx)
 	local stripPobColorCodes = ctx.stripPobColorCodes
 	local checkParentAlive = ctx.checkParentAlive
 
-	local function buildStatComparison(baseOut, newOut)
-		local before = ctx.extractStatsTable(baseOut)
+	local function buildStatComparisonFromBefore(baseOut, before, newOut)
 		local after = ctx.extractStatsTable(newOut)
 
 		local function pct(beforeVal, afterVal)
@@ -58,6 +57,542 @@ return function(ctx)
 				TotalDPS = pct(before.TotalDPS, after.TotalDPS),
 				TotalEHP = pct(before.TotalEHP, after.TotalEHP),
 			},
+		}
+	end
+
+	local function buildStatComparison(baseOut, newOut)
+		return buildStatComparisonFromBefore(baseOut, ctx.extractStatsTable(baseOut), newOut)
+	end
+
+	local function extractScalarStat(out, statName)
+		if type(out) ~= "table" then return 0 end
+		if statName == "EffectiveDPS" then
+			local fullDps = safeNum(out.FullDPS, 0)
+			if fullDps > 0 then return fullDps end
+			local playerDps = safeNum(out[actorDpsStat(out)], 0)
+			if out.Minion then
+				local minionDps = safeNum(out.Minion[actorDpsStat(out.Minion)], 0)
+				if minionDps > playerDps then return minionDps end
+			end
+			return playerDps
+		end
+		if statName == "FullDPS" then
+			local fullDps = safeNum(out.FullDPS, 0)
+			if fullDps > 0 then return fullDps end
+			return extractScalarStat(out, "EffectiveDPS")
+		end
+		if statName == "CombinedDPS" or statName == "TotalDPS" then
+			local v = safeNum(out[statName], 0)
+			if v > 0 then return v end
+			return extractScalarStat(out, "EffectiveDPS")
+		end
+		return safeNum(out[statName], 0)
+	end
+
+	local function resolveSpiritModSourceLabel(mod, targetBuild)
+		local rawSrc = tostring((mod and mod.source) or "")
+		local srcType = rawSrc:match("^([^:]+)") or "Unknown"
+		local label = rawSrc
+		if srcType == "Item" then
+			local itemId = tonumber(rawSrc:match("^Item:(%d+)"))
+			local item = itemId and targetBuild.itemsTab and targetBuild.itemsTab.items[itemId]
+			local slotStr = (mod and mod.sourceSlot) and (" (" .. tostring(mod.sourceSlot) .. ")") or ""
+			if item then
+				label = stripPobColorCodes(item.name or item.baseName or ("Item #" .. tostring(itemId))) .. slotStr
+			else
+				label = stripPobColorCodes(rawSrc:match("^Item:%d+:(.+)") or rawSrc) .. slotStr
+			end
+		elseif srcType == "Tree" then
+			local nodeId = tonumber(rawSrc:match("^Tree:(%d+)"))
+			local node = nodeId and targetBuild.spec and (
+				targetBuild.spec.nodes[nodeId]
+				or (targetBuild.spec.switchableNodes and targetBuild.spec.switchableNodes[nodeId])
+				or (targetBuild.spec.tree and targetBuild.spec.tree.nodes[nodeId])
+			)
+			if node and node.dn then
+				label = stripPobColorCodes(node.dn) .. " (#" .. tostring(nodeId) .. ")"
+			end
+		elseif srcType == "Skill" then
+			local skillId = rawSrc:match("^Skill:(.+)")
+			local sk = skillId and targetBuild.data and targetBuild.data.skills and targetBuild.data.skills[skillId]
+			label = (sk and sk.name) or skillId or rawSrc
+		elseif srcType == "Rune" or srcType == "Custom" or srcType == "Config" or srcType == "Many Sources" then
+			label = stripPobColorCodes(rawSrc:match("^[^:]+:(.+)") or rawSrc)
+		end
+		return srcType, label
+	end
+
+	local function extractSpiritSourcesFromEnv(targetBuild, env)
+		local actor = env and env.player
+		if not actor or not actor.modDB or not actor.modDB.Tabulate then
+			return nil
+		end
+		local cfg = {}
+		local mainSkill = actor.mainSkill
+		if mainSkill and mainSkill.skillCfg then
+			for k, v in pairs(mainSkill.skillCfg) do cfg[k] = v end
+		end
+		cfg.ignoreSourceInCheckConditions = true
+		local stores = {}
+		if mainSkill and mainSkill.skillModList and mainSkill.skillModList.Tabulate then
+			stores[#stores + 1] = mainSkill.skillModList
+		end
+		stores[#stores + 1] = actor.modDB
+
+		local rows = {}
+		local seen = {}
+		for _, store in ipairs(stores) do
+			local okTab, tab = pcall(function() return store:Tabulate(nil, cfg, "Spirit") end)
+			if okTab and type(tab) == "table" then
+				for _, r in ipairs(tab) do
+					local mod = r.mod
+					local val = r.value
+					if mod and type(val) == "number" then
+						local numVal = safeNum(val, 0)
+						if numVal ~= 0 then
+							local srcType, srcLabel = resolveSpiritModSourceLabel(mod, targetBuild)
+							local sig = table.concat({
+								tostring(mod.name or "Spirit"),
+								tostring(mod.type or "BASE"),
+								tostring(numVal),
+								tostring(mod.source or ""),
+							}, "|")
+							if not seen[sig] then
+								seen[sig] = true
+								rows[#rows + 1] = {
+									sourceType = srcType,
+									sourceLabel = srcLabel,
+									amount = math.floor(numVal * 100 + 0.5) / 100,
+									modType = tostring(mod.type or "BASE"),
+								}
+							end
+						end
+					end
+				end
+			end
+		end
+		table.sort(rows, function(a, b)
+			local aa, ba = math.abs(a.amount), math.abs(b.amount)
+			if aa ~= ba then return aa > ba end
+			if a.sourceLabel ~= b.sourceLabel then return a.sourceLabel < b.sourceLabel end
+			return a.modType < b.modType
+		end)
+		return rows
+	end
+
+	local SPECIAL_NODE_MODS = {
+		PassiveSkillHasNoEffect = true,
+		AllocatedPassiveSkillHasNoEffect = true,
+		PassiveSkillHasOtherEffect = true,
+		ExtraSkill = true,
+		CanExplode = true,
+		SmallPassiveSkillEffect = true,
+		GiantsBlood = true,
+		InstrumentsOfPower = true,
+		LordOfTheWilds = true,
+		AdditionalRingSlot = true,
+		SocketRunesOnCharacter = true,
+		CannotGainSpiritFromEquipment = true,
+		EffectOfBonusesFromFocus = true,
+		GemlingQuality = true,
+		CanUseBonded = true,
+		CanNotUseHelm = true,
+	}
+
+	local function isNodeSafeForIncremental(node, radiusAffectedIds)
+		if not node or not node.id or node.type == "Keystone" or node.isKeystone then
+			return false
+		end
+		if radiusAffectedIds and radiusAffectedIds[node.id] then
+			return false
+		end
+		if node.grantedSkills and #node.grantedSkills > 0 then
+			return false
+		end
+		local ml = node.modList
+		if type(ml) ~= "table" then
+			return false
+		end
+		for i = 1, #ml do
+			local m = ml[i]
+			if m and SPECIAL_NODE_MODS[m.name] then
+				return false
+			end
+		end
+		return true
+	end
+
+	local function installIncrementalNodeModCache(calcs)
+		local origBuildNodes = calcs.buildModListForNodeList
+		local cache = {}
+		local activeAddNodes = nil
+		local enabled = true
+
+		calcs.buildModListForNodeList = function(env, nodeList, finishJewels, includeKeystoneMods)
+			if not enabled or not env or nodeList ~= env.allocNodes then
+				return origBuildNodes(env, nodeList, finishJewels, includeKeystoneMods)
+			end
+			local radList = env.radiusJewelList
+			local radCount = type(radList) == "table" and #radList or 0
+			local key = tostring(env.weaponSet)
+				.. ":" .. tostring(finishJewels == true)
+				.. ":" .. tostring(includeKeystoneMods == true)
+				.. ":" .. tostring(radCount)
+
+			if activeAddNodes == nil then
+				local entry = cache[key]
+				if entry ~= nil then
+					return entry.baseModList
+				end
+				local built = origBuildNodes(env, nodeList, finishJewels, includeKeystoneMods)
+				local baseAllocIds = {}
+				local baseInc = 0
+				for nid, nd in pairs(nodeList) do
+					baseAllocIds[nid] = true
+					if nd and nd.modList then
+						baseInc = baseInc + nd.modList:Sum("INC", nil, "SmallPassiveSkillEffect")
+					end
+				end
+				local radiusAffectedIds = {}
+				if type(radList) == "table" then
+					for _, rad in pairs(radList) do
+						if type(rad.nodes) == "table" then
+							for rId, _ in pairs(rad.nodes) do
+								radiusAffectedIds[rId] = true
+							end
+						end
+					end
+				end
+				local resCopy = new("ModList"):ModList()
+				local baseLen = #built
+				for i = 1, baseLen do
+					resCopy[i] = built[i]
+				end
+				cache[key] = {
+					baseModList = built,
+					resModList = resCopy,
+					baseLen = baseLen,
+					baseAllocIds = baseAllocIds,
+					baseInc = baseInc,
+					radiusAffectedIds = radiusAffectedIds,
+					scratch = new("ModList"):ModList(),
+				}
+				return built
+			end
+
+			local entry = cache[key]
+			if entry == nil then
+				return origBuildNodes(env, nodeList, finishJewels, includeKeystoneMods)
+			end
+			local addedList = {}
+			for nd, _ in pairs(activeAddNodes) do
+				if type(nd) == "table" and nd.id and not entry.baseAllocIds[nd.id] then
+					if not nodeList[nd.id] or not isNodeSafeForIncremental(nd, entry.radiusAffectedIds) then
+						return origBuildNodes(env, nodeList, finishJewels, includeKeystoneMods)
+					end
+					addedList[#addedList + 1] = nd
+				end
+			end
+			if #addedList == 0 then
+				return entry.baseModList
+			end
+			local res = entry.resModList
+			local baseLen = entry.baseLen
+			for i = #res, baseLen + 1, -1 do
+				res[i] = nil
+			end
+			local idx = baseLen
+			for _, nd in ipairs(addedList) do
+				local nm = calcs.buildModListForNode(env, nd, entry.scratch, entry.baseInc, includeKeystoneMods)
+				for i = 1, #nm do
+					idx = idx + 1
+					res[idx] = nm[i]
+				end
+			end
+			return res
+		end
+
+		return {
+			setActiveAddNodes = function(addSet) activeAddNodes = addSet end,
+			setEnabled = function(flag) enabled = (flag == true) end,
+			restore = function() calcs.buildModListForNodeList = origBuildNodes end,
+		}
+	end
+
+	local function collectExtraJewelFuncs(baseEnv)
+		local ejfList = new("ModList"):ModList()
+		if baseEnv and baseEnv.modDB then
+			for _, mod in ipairs(baseEnv.modDB:Tabulate("LIST", nil, "ExtraJewelFunc")) do
+				ejfList:AddMod(mod.mod)
+			end
+		end
+		return ejfList
+	end
+
+	local function shallowCopyTable(t)
+		local r = {}
+		if type(t) == "table" then
+			for k, v in pairs(t) do r[k] = v end
+		end
+		return r
+	end
+
+	local function nodeNeedsExactPerform(node)
+		if not node or node.type == "Keystone" or node.isKeystone then
+			return true
+		end
+		if node.grantedSkills and #node.grantedSkills > 0 then
+			return true
+		end
+		local ml = node.modList
+		if type(ml) ~= "table" or #ml == 0 then
+			return false
+		end
+		for i = 1, #ml do
+			local m = ml[i]
+			if m then
+				local mn = m.name
+				if SPECIAL_NODE_MODS[mn] or mn == "GemLevel" or mn == "GemProperty" or mn == "SocketProperty" then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	local PURE_NON_OFFENCE_MODS = {
+		FireResist = true, ColdResist = true, LightningResist = true, ChaosResist = true, ElementalResist = true,
+		FireResistMax = true, ColdResistMax = true, LightningResistMax = true, ChaosResistMax = true,
+		Armour = true, Evasion = true, Defences = true, Ward = true, EnergyShield = true, Life = true, Mana = true,
+		BlockChance = true, SpellBlockChance = true, ProjectileBlockChance = true, BlockChanceMax = true,
+		DeflectionRating = true, DeflectChance = true, DeflectEffect = true,
+		StunThreshold = true, AilmentThreshold = true, FreezeThreshold = true, StunRecovery = true,
+		LifeRegen = true, LifeRegenPercent = true, LifeRecoveryRate = true,
+		EnergyShieldRecharge = true, EnergyShieldRechargeFaster = true, EnergyShieldRegen = true, EnergyShieldRegenPercent = true,
+		ManaRegen = true, ManaRegenPercent = true, ManaRecoveryRate = true,
+		FlaskChargesGained = true, FlaskChargesUsed = true, FlaskLifeRecovery = true, FlaskManaRecovery = true,
+		FlaskDuration = true, CharmChargesGained = true, CharmChargesUsed = true,
+		MovementSpeed = true, PresenceRadius = true, LightRadius = true,
+		ItemQuantity = true, ItemRarity = true, GoldFound = true, ExperienceGain = true,
+		PhysicalDamageReduction = true, DamageTakenGainedAsLife = true, DamageTakenGainedAsMana = true,
+		MinionLife = true, MinionResist = true, TotemLife = true, TotemResist = true,
+		Str = true, Dex = true, Int = true, AllAttributes = true,
+	}
+
+	local function buildIncompatibleFlagMask(skillFlags)
+		if not ModFlag or type(skillFlags) ~= "number" then return 0 end
+		local strictFlags = {
+			ModFlag.Attack, ModFlag.Spell, ModFlag.Melee,
+			ModFlag.Weapon, ModFlag.Weapon1H, ModFlag.Weapon2H, ModFlag.WeaponMelee, ModFlag.WeaponRanged,
+			ModFlag.Bow, ModFlag.Crossbow, ModFlag.Mace, ModFlag.Axe, ModFlag.Sword,
+			ModFlag.Claw, ModFlag.Dagger, ModFlag.Staff, ModFlag.Wand, ModFlag.Unarmed,
+			ModFlag.Projectile, ModFlag.Area,
+		}
+		local mask = 0
+		for _, flagBit in ipairs(strictFlags) do
+			if type(flagBit) == "number" and flagBit ~= 0 then
+				if AND64(skillFlags, flagBit) == 0 then
+					mask = OR64(mask, flagBit)
+				end
+			end
+		end
+		return mask
+	end
+
+	local function nodeCanAffectDirectOffence(node, incompatMask)
+		local ml = node and node.modList
+		if type(ml) ~= "table" or #ml == 0 then return false end
+		for i = 1, #ml do
+			local m = ml[i]
+			if m then
+				local mn = m.name
+				if mn == "EnemyModifier" then
+					return true
+				end
+				if not PURE_NON_OFFENCE_MODS[mn] then
+					local mf = tonumber(m.flags) or 0
+					if mf == 0 or incompatMask == 0 or AND64(mf, incompatMask) == 0 then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function initFastCalcSession(build, opts)
+		opts = opts or {}
+		local calcs = build.calcsTab.calcs
+		local origOffence = calcs.offence
+		local nodeHook = (opts.cacheNodes ~= false) and installIncrementalNodeModCache(calcs) or nil
+
+		local mainOut = build.calcsTab and build.calcsTab.mainOutput
+		local mainEnv = build.calcsTab and build.calcsTab.mainEnv
+		local mainHasFullDps = mainOut ~= nil and safeNum(mainOut.FullDPS, 0) > 0
+		local wantFullDps = (opts.useFullDPS == true) and mainHasFullDps
+
+		local baseOut, baseEnv, miscCalcFunc
+		local preOffOut = nil
+		local preEjf = collectExtraJewelFuncs(mainEnv)
+
+		if mainOut ~= nil and not wantFullDps and not opts.needDirectOffence then
+			baseOut = mainOut
+			baseEnv = mainEnv
+		elseif not wantFullDps and opts.needDirectOffence then
+			calcs.offence = function(env, actor, sk)
+				if preOffOut == nil and actor == env.player and sk == actor.mainSkill then
+					preOffOut = shallowCopyTable(actor.output)
+				end
+				return origOffence(env, actor, sk)
+			end
+			local okInit, envOrErr = pcall(function()
+				local e = calcs.initEnv(build, "CALCULATOR", { extraJewelFuncs = preEjf })
+				calcs.perform(e, opts.skipEHP == true)
+				return e
+			end)
+			calcs.offence = origOffence
+			if not okInit then
+				if nodeHook then nodeHook.restore() end
+				error(envOrErr, 0)
+			end
+			baseEnv = envOrErr
+			baseOut = (mainOut ~= nil) and mainOut or baseEnv.player.output
+		else
+			calcs.offence = function(env, actor, sk)
+				if baseEnv == nil and actor == env.player then
+					baseEnv = env
+				end
+				if preOffOut == nil and actor == env.player and sk == actor.mainSkill then
+					preOffOut = shallowCopyTable(actor.output)
+				end
+				return origOffence(env, actor, sk)
+			end
+			local okBase, cf, bo = pcall(calcs.getMiscCalculator, build)
+			calcs.offence = origOffence
+			if not okBase then
+				if nodeHook then nodeHook.restore() end
+				error(cf, 0)
+			end
+			miscCalcFunc = cf
+			baseOut = bo
+		end
+
+		local baseStats = ctx.extractStatsTable(baseOut)
+		local useFull = (opts.useFullDPS == true) and (safeNum(baseStats.FullDPS, 0) > 0)
+		local extraJewelFuncs = collectExtraJewelFuncs(baseEnv or mainEnv)
+		local optOverride = {
+			extraJewelFuncs = extraJewelFuncs,
+		}
+
+		local function evalExact(ovr, skipEhp, wantFull)
+			local runFull = (wantFull == true) and useFull
+			local e, cPlayerDB, cEnemyDB, cMinionDB = calcs.initEnv(build, "CALCULATOR", ovr)
+			e.override = ovr
+			calcs.perform(e, skipEhp == true)
+			if runFull then
+				local fullDPS = calcs.calcFullDPS(build, "CALCULATOR", ovr, {
+					cachedPlayerDB = cPlayerDB,
+					cachedEnemyDB = cEnemyDB,
+					cachedMinionDB = cMinionDB,
+					env = nil,
+				})
+				e.player.output.SkillDPS = fullDPS.skills
+				e.player.output.FullDPS = fullDPS.combinedDPS
+				e.player.output.FullDotDPS = fullDPS.TotalDotDPS
+			end
+			return e.player.output
+		end
+
+		local directOffenceCtx = nil
+		if opts.needDirectOffence and baseEnv and preOffOut and baseEnv.player and baseEnv.player.mainSkill then
+			local ms = baseEnv.player.mainSkill
+			if ms.activeEffect and ms.baseSkillModList and not ms.minion then
+				local origPMDB = baseEnv.player.modDB
+				local origEMDB = baseEnv.enemy.modDB
+				local origBaseParent = ms.baseSkillModList.parent
+				local origSkillModList = ms.skillModList
+				local origPOut = baseEnv.player.output
+				local origEOut = baseEnv.enemy.output or {}
+				local origEOutCopy = shallowCopyTable(origEOut)
+
+				local function runDirectModList(modList, statKey)
+					local cDB = new("ModDB"):ModDB(origPMDB)
+					cDB.actor = baseEnv.player
+					cDB.conditions = shallowCopyTable(origPMDB.conditions)
+					cDB.multipliers = shallowCopyTable(origPMDB.multipliers)
+					local cEDB = origEMDB
+					if modList then
+						for i = 1, #modList do
+							local m = modList[i]
+							cDB:AddMod(m)
+							if m.name == "EnemyModifier" and type(m.value) == "table" and m.value.mod then
+								if cEDB == origEMDB then
+									cEDB = new("ModDB"):ModDB(origEMDB)
+									cEDB.actor = baseEnv.enemy
+									cEDB.conditions = shallowCopyTable(origEMDB.conditions)
+									cEDB.multipliers = shallowCopyTable(origEMDB.multipliers)
+								end
+								cEDB:AddMod(m.value.mod)
+							end
+						end
+					end
+					local tmpOut = shallowCopyTable(preOffOut)
+					baseEnv.player.modDB = cDB
+					baseEnv.modDB = cDB
+					baseEnv.enemy.modDB = cEDB
+					baseEnv.enemyDB = cEDB
+					baseEnv.player.output = tmpOut
+					baseEnv.enemy.output = (cEDB == origEMDB) and origEOut or shallowCopyTable(origEOutCopy)
+					ms.baseSkillModList.parent = cDB
+					ms.skillModList = new("ModList"):ModList(ms.baseSkillModList)
+					origOffence(baseEnv, baseEnv.player, ms)
+					return extractScalarStat(tmpOut, statKey)
+				end
+
+				local fastBaseCache = {}
+				local skillFlags = (ms.skillCfg and ms.skillCfg.flags) or 0
+				local incompatMask = buildIncompatibleFlagMask(skillFlags)
+				directOffenceCtx = {
+					evalNodeDelta = function(node, statKey)
+						if not nodeCanAffectDirectOffence(node, incompatMask) then
+							return 0
+						end
+						local fb = fastBaseCache[statKey]
+						if fb == nil then
+							fb = runDirectModList(nil, statKey)
+							fastBaseCache[statKey] = fb
+						end
+						local val = runDirectModList(node.modList, statKey)
+						return val - fb
+					end,
+					restore = function()
+						ms.baseSkillModList.parent = origBaseParent
+						ms.skillModList = origSkillModList
+						baseEnv.player.modDB = origPMDB
+						baseEnv.modDB = origPMDB
+						baseEnv.enemy.modDB = origEMDB
+						baseEnv.enemyDB = origEMDB
+						baseEnv.player.output = origPOut
+						baseEnv.enemy.output = origEOut
+					end,
+				}
+			end
+		end
+
+		return {
+			baseOut = baseOut,
+			baseEnv = baseEnv,
+			baseStats = baseStats,
+			useFull = useFull,
+			optOverride = optOverride,
+			evalExact = evalExact,
+			directOffence = directOffenceCtx,
+			setActiveAddNodes = nodeHook and nodeHook.setActiveAddNodes or function() end,
+			setNodeCacheEnabled = nodeHook and nodeHook.setEnabled or function() end,
+			cleanup = function()
+				if directOffenceCtx then directOffenceCtx.restore() end
+				if nodeHook then nodeHook.restore() end
+			end,
 		}
 	end
 
@@ -120,7 +655,12 @@ return function(ctx)
 		return result
 	end
 
-	local function evalSingleCandidateItem(entry, index)
+	local function itemMentionsAllocates(item)
+		local raw = item and item.raw
+		return type(raw) == "string" and raw:find("Allocates ", 1, true) ~= nil
+	end
+
+	local function evalSingleCandidateItem(entry, index, batchCtx)
 		local build = ctx.build
 		if type(entry) ~= "table" or type(entry.itemText) ~= "string" or entry.itemText == "" then
 			return {
@@ -156,18 +696,51 @@ return function(ctx)
 		local slotCtrl = build.itemsTab.slots[targetSlot]
 		local curItem = (slotCtrl and slotCtrl.selItemId and slotCtrl.selItemId ~= 0) and build.itemsTab.items[slotCtrl.selItemId] or nil
 
-		local calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
+		local calcFunc, baseOut, baseStats
+		if batchCtx then
+			baseOut = batchCtx.baseOut
+			baseStats = batchCtx.baseStats
+		else
+			calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
+			baseStats = ctx.extractStatsTable(baseOut)
+		end
 		local newOut
 		-- The tooltip treats unlisted weapon types as two-handed, including one-handed sceptres.
 		local weaponType = data.weaponTypeInfo[item.type]
 		local losesOffhand = targetSlot:match("^Weapon 1") and item.base.tags.onehand and not (weaponType and weaponType.oneHand)
 		if (slotCtrl.nodeId and curItem) or losesOffhand then
+			if batchCtx and batchCtx.setNodeCacheEnabled then
+				batchCtx.setNodeCacheEnabled(false)
+			end
 			newOut = measureEquippedReplacement(targetSlot, item)
+			if batchCtx then
+				batchCtx.invalidated = true
+			end
+		elseif batchCtx then
+			local affectsTree = (slotCtrl.nodeId ~= nil)
+				or itemMentionsAllocates(curItem)
+				or itemMentionsAllocates(item)
+			local ovr = { repSlotName = targetSlot, repItem = item }
+			if batchCtx.optOverride then
+				if batchCtx.optOverride.extraJewelFuncs then
+					ovr.extraJewelFuncs = batchCtx.optOverride.extraJewelFuncs
+				end
+				if batchCtx.optOverride.skipWeaponSetContexts then
+					ovr.skipWeaponSetContexts = true
+				end
+			end
+			if affectsTree then
+				batchCtx.setNodeCacheEnabled(false)
+				newOut = batchCtx.evalExact(ovr, false, true)
+				batchCtx.setNodeCacheEnabled(true)
+			else
+				newOut = batchCtx.evalExact(ovr, false, true)
+			end
 		else
 			newOut = calcFunc({ repSlotName = targetSlot, repItem = item }, true)
 		end
-		local comp = buildStatComparison(baseOut, newOut)
-		local warnings = collectSwapWarnings(baseOut, newOut, item)
+		local comp = buildStatComparisonFromBefore(baseOut, baseStats, newOut)
+		local warnings = (batchCtx and batchCtx.skipWarnings) and {} or collectSwapWarnings(baseOut, newOut, item)
 
 		return {
 			ok = true,
@@ -186,7 +759,7 @@ return function(ctx)
 				baseName = curItem.baseName or "",
 				rarity = curItem.rarity or "NORMAL",
 			} or dkjson.null,
-			before = comp.before,
+			before = (batchCtx and batchCtx.omitBefore) and nil or comp.before,
 			after = comp.after,
 			delta = comp.delta,
 			pctChange = comp.pctChange,
@@ -1047,27 +1620,62 @@ return function(ctx)
 		local results = {}
 		local validRanked = {}
 		local sortMetric = (params.sortBy and tostring(params.sortBy)) or "EffectiveDPS"
+		local itemsArr = params.items
 
-		for i, entry in ipairs(params.items) do
-			checkParentAlive()
-			local r = evalSingleCandidateItem(entry, i)
-			results[#results + 1] = r
-			if r.ok then
-				validRanked[#validRanked + 1] = {
-					id = r.id,
-					index = r.index,
-					label = r.label,
-					targetSlot = r.targetSlot,
-					score = safeNum(r.delta[sortMetric], safeNum(r.delta.EffectiveDPS, 0)),
-					effectiveDpsDelta = r.delta.EffectiveDPS,
-					effectiveDpsPct = r.pctChange.EffectiveDPS,
-					totalEhpDelta = r.delta.TotalEHP,
-					totalEhpPct = r.pctChange.TotalEHP,
-					warningCount = #r.warnings,
-				}
-			end
+		local session = nil
+		if #itemsArr > 0 then
+			session = initFastCalcSession(ctx.build, {
+				useFullDPS = true,
+				cacheNodes = true,
+				trySkipWeaponSet = (#itemsArr >= 4),
+				skipEHP = false,
+			})
+			session.omitBefore = (params.omitBefore == true)
+			session.skipWarnings = (params.skipWarnings == true)
 		end
-		collectgarbage("collect")
+
+		local okLoop, loopErr = pcall(function()
+			for i, entry in ipairs(itemsArr) do
+				checkParentAlive()
+				if session and session.invalidated then
+					session.cleanup()
+					session = initFastCalcSession(ctx.build, {
+						useFullDPS = true,
+						cacheNodes = true,
+						trySkipWeaponSet = (#itemsArr >= 4),
+						skipEHP = false,
+					})
+					session.omitBefore = (params.omitBefore == true)
+					session.skipWarnings = (params.skipWarnings == true)
+				end
+				local r = evalSingleCandidateItem(entry, i, session)
+				results[#results + 1] = r
+				if r.ok then
+					validRanked[#validRanked + 1] = {
+						id = r.id,
+						index = r.index,
+						label = r.label,
+						targetSlot = r.targetSlot,
+						score = safeNum(r.delta[sortMetric], safeNum(r.delta.EffectiveDPS, 0)),
+						effectiveDpsDelta = r.delta.EffectiveDPS,
+						effectiveDpsPct = r.pctChange.EffectiveDPS,
+						totalEhpDelta = r.delta.TotalEHP,
+						totalEhpPct = r.pctChange.TotalEHP,
+						warningCount = #r.warnings,
+					}
+				end
+			end
+		end)
+		if session then
+			session.cleanup()
+			session = nil
+		end
+		if #itemsArr > 20 then
+			collectgarbage("collect")
+		end
+		if not okLoop then
+			error(loopErr, 0)
+		end
 
 		table.sort(validRanked, function(a, b) return a.score > b.score end)
 		local elapsedMs = (os.clock() - t0) * 1000.0
@@ -1078,6 +1686,333 @@ return function(ctx)
 			elapsedMs = elapsedMs,
 			results = results,
 			ranking = validRanked,
+		}
+	end
+
+	methods.probe_spirit_impacts = function(params)
+		local slotName = ctx.normalizeSlotName(params, "slot")
+		ctx.ensureSlot(slotName, false)
+		local build = ctx.build
+		local t0 = os.clock()
+
+		local equippedGroups = (params and type(params.equippedGroups) == "table") and params.equippedGroups or {}
+		local candidateSkills = (params and type(params.candidateSkills) == "table") and params.candidateSkills or {}
+		local wantSources = (params and params.includeSpiritSources == true)
+
+		local spiritSources = nil
+		if wantSources and build.calcsTab and build.calcsTab.mainEnv then
+			spiritSources = extractSpiritSourcesFromEnv(build, build.calcsTab.mainEnv)
+		end
+
+		local impacts = {}
+		if #equippedGroups == 0 and #candidateSkills == 0 then
+			return {
+				slot = slotName,
+				impacts = impacts,
+				spiritSources = spiritSources,
+				elapsedMs = (os.clock() - t0) * 1000.0,
+			}
+		end
+
+		local function pctDelta(beforeVal, afterVal)
+			if beforeVal > 0 then
+				return math.floor((((afterVal - beforeVal) / beforeVal) * 100.0) * 100 + 0.5) / 100
+			end
+			return afterVal > 0 and 100.0 or 0.0
+		end
+
+		local session = initFastCalcSession(build, {
+			useFullDPS = true,
+			cacheNodes = true,
+			trySkipWeaponSet = true,
+			skipEHP = false,
+		})
+
+		local okRun, runErr = pcall(function()
+			if wantSources and spiritSources == nil and session.baseEnv then
+				spiritSources = extractSpiritSourcesFromEnv(build, session.baseEnv)
+			end
+			local baseOut = session.baseOut
+			local baseDps = extractScalarStat(baseOut, "EffectiveDPS")
+			local baseEhp = safeNum(baseOut.TotalEHP, 0)
+			local baseManaRegen = safeNum(baseOut.ManaRegenRecovery, 0)
+			local baseLifeRegen = safeNum(baseOut.LifeRegenRecovery, 0)
+			local evalExact = session.evalExact
+			local optOverride = session.optOverride
+
+			local sgList = build.skillsTab.socketGroupList or {}
+			for _, eq in ipairs(equippedGroups) do
+				checkParentAlive()
+				local skName = type(eq) == "table" and tostring(eq.skillName or "") or ""
+				local gIdx = type(eq) == "table" and tonumber(eq.groupIndex) or nil
+				local key = skName:lower():match("^%s*(.-)%s*$")
+				local grp = gIdx and sgList[math.floor(gIdx)] or nil
+				if key and key ~= "" and grp and grp.enabled ~= false then
+					local wasEnabled = grp.enabled
+					local savedDisplay = grp.displayGemList
+					local okEval, offOut = pcall(function()
+						grp.enabled = false
+						return evalExact(optOverride, false, true)
+					end)
+					grp.enabled = wasEnabled
+					grp.displayGemList = savedDisplay
+					if okEval and offOut then
+						local offDps = extractScalarStat(offOut, "EffectiveDPS")
+						local offEhp = safeNum(offOut.TotalEHP, 0)
+						local offMana = safeNum(offOut.ManaRegenRecovery, 0)
+						local offLife = safeNum(offOut.LifeRegenRecovery, 0)
+						impacts[key] = {
+							dpsPct = pctDelta(offDps, baseDps),
+							ehpPct = pctDelta(offEhp, baseEhp),
+							manaRegenPct = pctDelta(offMana, baseManaRegen),
+							lifeRegenPct = pctDelta(offLife, baseLifeRegen),
+						}
+					end
+				end
+			end
+
+			if #candidateSkills > 0 then
+				local gemByLower = {}
+				for _, gd in pairs(build.data.gems or {}) do
+					if gd and gd.name and gd.grantedEffect and not gd.grantedEffect.support then
+						local low = tostring(gd.name):lower()
+						if not gemByLower[low] then
+							gemByLower[low] = gd
+						end
+					end
+				end
+				local appendIdx = #sgList + 1
+				for _, cand in ipairs(candidateSkills) do
+					checkParentAlive()
+					local cName = type(cand) == "table" and tostring(cand.skillName or "") or tostring(cand or "")
+					local key = cName:lower():match("^%s*(.-)%s*$")
+					local gd = key and gemByLower[key] or nil
+					if key and key ~= "" and not impacts[key] and gd then
+						local lvl = math.min(20, tonumber(gd.naturalMaxLevel) or 20)
+						local fakeGroup = {
+							label = gd.name,
+							enabled = true,
+							includeInFullDPS = false,
+							groupCount = 1,
+							set1 = true,
+							set2 = true,
+							mainActiveSkill = 1,
+							mainActiveSkillCalcs = 1,
+							gemList = {
+								{
+									level = lvl,
+									quality = 0,
+									count = 1,
+									enabled = true,
+									enableGlobal1 = true,
+									enableGlobal2 = true,
+									gemId = gd.id,
+									nameSpec = gd.name,
+									skillId = gd.grantedEffectId,
+									gemData = gd,
+								},
+							},
+						}
+						local okCand, onOut = pcall(function()
+							sgList[appendIdx] = fakeGroup
+							return evalExact(optOverride, false, true)
+						end)
+						sgList[appendIdx] = nil
+						if okCand and onOut then
+							local onDps = extractScalarStat(onOut, "EffectiveDPS")
+							local onEhp = safeNum(onOut.TotalEHP, 0)
+							local onMana = safeNum(onOut.ManaRegenRecovery, 0)
+							local onLife = safeNum(onOut.LifeRegenRecovery, 0)
+							impacts[key] = {
+								dpsPct = pctDelta(baseDps, onDps),
+								ehpPct = pctDelta(baseEhp, onEhp),
+								manaRegenPct = pctDelta(baseManaRegen, onMana),
+								lifeRegenPct = pctDelta(baseLifeRegen, onLife),
+							}
+						end
+					end
+				end
+			end
+		end)
+		session.cleanup()
+		session = nil
+		if not okRun then
+			error(runErr, 0)
+		end
+
+		return {
+			slot = slotName,
+			impacts = impacts,
+			spiritSources = spiritSources,
+			elapsedMs = (os.clock() - t0) * 1000.0,
+		}
+	end
+
+	methods.rank_anoint_candidates = function(params)
+		local slotName = ctx.normalizeSlotName(params, "slot")
+		ctx.ensureSlot(slotName, false)
+		local build = ctx.build
+		local t0 = os.clock()
+
+		local statName = (params and params.stat) or "FullDPS"
+		local rawIds = (params and type(params.nodeIds) == "table") and params.nodeIds or {}
+		local topN = math.max(1, math.min(45, tonumber(params and params.topN) or 15))
+		if #rawIds == 0 then
+			return { slot = slotName, stat = statName, baseValue = 0, results = {}, elapsedMs = 0 }
+		end
+
+		local isOffenceOnly = (
+			statName == "FullDPS"
+			or statName == "EffectiveDPS"
+			or statName == "CombinedDPS"
+			or statName == "TotalDPS"
+		)
+		local skipEhp = isOffenceOnly or (statName ~= "TotalEHP")
+
+		local session = initFastCalcSession(build, {
+			useFullDPS = (statName == "FullDPS" or statName == "EffectiveDPS"),
+			skipEHP = skipEhp,
+			cacheNodes = true,
+			trySkipWeaponSet = true,
+			needDirectOffence = isOffenceOnly,
+		})
+
+		local outResults = {}
+		local resolvedStat = statName
+		local baseVal = 0
+
+		local okRun, runErr = pcall(function()
+			local baseOut = session.baseOut
+			if (resolvedStat == "FullDPS" or resolvedStat == "EffectiveDPS") then
+				if safeNum(baseOut.FullDPS, 0) > 0 then
+					resolvedStat = "FullDPS"
+				else
+					resolvedStat = "EffectiveDPS"
+				end
+			end
+			baseVal = extractScalarStat(baseOut, resolvedStat)
+			local evalExact = session.evalExact
+			local optOverride = session.optOverride
+			local directOff = session.directOffence
+			local useFull = (resolvedStat == "FullDPS") and (safeNum(baseOut.FullDPS, 0) > 0)
+			local prepassStat = (useFull and safeNum(baseOut.CombinedDPS, 0) > 0) and "CombinedDPS" or resolvedStat
+			local nodesTbl = build.spec.nodes or {}
+
+			local function evalNodeExact(node)
+				local addSet = { [node] = true }
+				local ovr = { addNodes = addSet }
+				if optOverride.extraJewelFuncs then ovr.extraJewelFuncs = optOverride.extraJewelFuncs end
+				if optOverride.skipWeaponSetContexts then ovr.skipWeaponSetContexts = true end
+				session.setActiveAddNodes(addSet)
+				local okC, newOut = pcall(evalExact, ovr, skipEhp, useFull)
+				session.setActiveAddNodes(nil)
+				if okC and newOut then
+					local afterVal = extractScalarStat(newOut, resolvedStat)
+					local delta = afterVal - baseVal
+					local pct = baseVal > 0 and (delta / baseVal * 100.0) or (afterVal > 0 and 100.0 or 0.0)
+					return true, afterVal, delta, pct
+				end
+				return false, baseVal, 0, 0
+			end
+
+			if directOff and isOffenceOnly and #rawIds > 10 then
+				-- Phase 1: Fast directOffence screening (~2ms/node) on pure-offence notables.
+				local fastPool = {}
+				local exactIndices = {}
+				local exactSeen = {}
+				for idx, rawId in ipairs(rawIds) do
+					if idx % 16 == 0 then checkParentAlive() end
+					local nid = tonumber(rawId)
+					local node = nid and nodesTbl[nid] or nil
+					outResults[idx] = { nodeId = nid or rawId, ok = false }
+					if node then
+						if nodeNeedsExactPerform(node, false) then
+							exactSeen[idx] = true
+							exactIndices[#exactIndices + 1] = idx
+						else
+							local okF, fDelta = pcall(directOff.evalNodeDelta, node, prepassStat)
+							if okF and type(fDelta) == "number" then
+								local fPct = baseVal > 0 and (fDelta / baseVal * 100.0) or (fDelta > 0 and 100.0 or 0.0)
+								outResults[idx] = {
+									nodeId = nid,
+									ok = true,
+									after = baseVal + fDelta,
+									delta = fDelta,
+									pct = fPct,
+								}
+								fastPool[#fastPool + 1] = { idx = idx, delta = fDelta }
+							else
+								exactSeen[idx] = true
+								exactIndices[#exactIndices + 1] = idx
+							end
+						end
+					end
+				end
+
+				-- Phase 2: Exact PoB2 verification on top candidates so returned top-N values are 100% exact.
+				table.sort(fastPool, function(a, b) return a.delta > b.delta end)
+				local refineLimit = math.min(#fastPool, math.max(topN + 2, 10))
+				for i = 1, refineLimit do
+					local idx = fastPool[i].idx
+					if not exactSeen[idx] then
+						exactSeen[idx] = true
+						exactIndices[#exactIndices + 1] = idx
+					end
+				end
+				for _, idx in ipairs(exactIndices) do
+					checkParentAlive()
+					local nid = tonumber(rawIds[idx])
+					local node = nid and nodesTbl[nid] or nil
+					if node then
+						local okE, afterVal, delta, pct = evalNodeExact(node)
+						if okE then
+							outResults[idx] = {
+								nodeId = nid,
+								ok = true,
+								after = afterVal,
+								delta = delta,
+								pct = pct,
+							}
+						end
+					end
+				end
+			else
+				for idx, rawId in ipairs(rawIds) do
+					if idx % 16 == 0 then checkParentAlive() end
+					local nid = tonumber(rawId)
+					local node = nid and nodesTbl[nid] or nil
+					if node then
+						local okE, afterVal, delta, pct = evalNodeExact(node)
+						if okE then
+							outResults[idx] = {
+								nodeId = nid,
+								ok = true,
+								after = afterVal,
+								delta = delta,
+								pct = pct,
+							}
+						else
+							outResults[idx] = { nodeId = nid, ok = false }
+						end
+					else
+						outResults[idx] = { nodeId = nid or rawId, ok = false }
+					end
+				end
+			end
+		end)
+		session.setActiveAddNodes(nil)
+		session.cleanup()
+		session = nil
+		if not okRun then
+			error(runErr, 0)
+		end
+
+		return {
+			slot = slotName,
+			stat = resolvedStat,
+			baseValue = baseVal,
+			elapsedMs = (os.clock() - t0) * 1000.0,
+			results = outResults,
 		}
 	end
 
@@ -1391,14 +2326,18 @@ return function(ctx)
 		local slotName = ctx.normalizeSlotName(params, "slot")
 		ctx.ensureSlot(slotName, false)
 		local build = ctx.build
-		build.spec:BuildAllDependsAndPaths()
+		if not (params and params.skipPaths == true) then
+			build.spec:BuildAllDependsAndPaths()
+		end
 		local q = tostring((params and params.query) or ""):lower()
 		local onlyType = params and params.nodeType -- "Notable" | "Keystone" | "Normal"
+		local anointableOnly = (params and params.anointableOnly == true)
 		local limit = tonumber(params and params.limit) or 25
 		local matches = {}
 		for nodeId, node in pairs(build.spec.nodes or {}) do
 			if type(nodeId) == "number" and node.dn and node.dn ~= "" then
-				if not onlyType or node.type == onlyType then
+				if (not onlyType or node.type == onlyType)
+					and (not anointableOnly or (not node.alloc and not node.ascendancyName and type(node.recipe) == "table" and #node.recipe > 0)) then
 					local hit = (q == "") or (node.dn:lower():find(q, 1, true) ~= nil)
 					if not hit and node.sd then
 						for _, line in ipairs(node.sd) do
@@ -1424,13 +2363,15 @@ return function(ctx)
 				end
 			end
 		end
-		table.sort(matches, function(a, b)
-			if a.allocated ~= b.allocated then return a.allocated end
-			local da = type(a.pathDist) == "number" and a.pathDist or 9999
-			local db = type(b.pathDist) == "number" and b.pathDist or 9999
-			if da ~= db then return da < db end
-			return a.id < b.id
-		end)
+		if not anointableOnly then
+			table.sort(matches, function(a, b)
+				if a.allocated ~= b.allocated then return a.allocated end
+				local da = type(a.pathDist) == "number" and a.pathDist or 9999
+				local db = type(b.pathDist) == "number" and b.pathDist or 9999
+				if da ~= db then return da < db end
+				return a.id < b.id
+			end)
+		end
 		local out = {}
 		for i = 1, math.min(limit, #matches) do out[i] = matches[i] end
 		return { slot = slotName, total = #matches, nodes = out }
@@ -1692,100 +2633,212 @@ return function(ctx)
 			end
 		end
 
-		local calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
-		local baseStats = ctx.extractStatsTable(baseOut)
+		local isOffenceOnly = (statName == "FullDPS" or statName == "EffectiveDPS" or statName == "CombinedDPS" or statName == "TotalDPS")
+		local isCM = (not isAgainstDarkness and not isTimeless)
+		local session = initFastCalcSession(build, {
+			useFullDPS = (statName == "FullDPS" or statName == "EffectiveDPS"),
+			skipEHP = isOffenceOnly,
+			cacheNodes = isCM,
+			trySkipWeaponSet = true,
+			needDirectOffence = (isCM and isOffenceOnly),
+		})
+
+		local baseStats = session.baseStats
+		local evalExact = session.evalExact
+		local directOff = session.directOffence
 		if (statName == "FullDPS" or statName == "EffectiveDPS") and safeNum(baseStats.FullDPS, 0) <= 0 and safeNum(baseStats.EffectiveDPS, 0) > 0 then
 			statName = "EffectiveDPS"
 		end
-		if type(baseStats[statName]) ~= "number" then error("Unknown PoB2 stat: " .. statName, 0) end
+		if type(baseStats[statName]) ~= "number" then
+			session.cleanup()
+			error("Unknown PoB2 stat: " .. statName, 0)
+		end
 		local baseVal = baseStats[statName]
 		local useFullDPS = (statName == "FullDPS") and (safeNum(baseStats.FullDPS, 0) > 0)
 		local prepassStat = (useFullDPS and safeNum(baseStats.CombinedDPS, 0) > 0) and "CombinedDPS" or statName
 		local basePrepassVal = safeNum(baseStats[prepassStat], baseVal)
-		local isOffenceOnly = (statName == "FullDPS" or statName == "EffectiveDPS" or statName == "CombinedDPS" or statName == "TotalDPS")
-		local fastOpts = {
-			requirementsItems = true,
-			requirementsGems = true,
-			skills = true,
-			skipEHP = isOffenceOnly,
-		}
+		local optOverride = session.optOverride
 
-		local singleCache = {}
+		local singleDeltaCache = {}
 		local candidates = {}
 
-		for nodeId, sockNode in pairs(build.spec.nodes or {}) do
+		local okScan, scanErr = pcall(function()
+		local specNodes = build.spec.nodes or {}
+		local qualifyingSockets = {}
+		for nodeId, sockNode in pairs(specNodes) do
 			local isSocket = (sockNode.type == "Socket" or sockNode.isJewelSocket == true) and not sockNode.ascendancyName
 			if isSocket and type(sockNode.nodesInRadius) == "table" then
 				local sockAlloc = sockNode.alloc == true
 				local sockDist = sockAlloc and 0 or (tonumber(sockNode.pathDist) or 1000)
 				if sockDist <= maxSocketDist then
-					checkParentAlive()
-					if isAgainstDarkness then
-						local inRadius = sockNode.nodesInRadius[sampleJewel.jewelRadiusIndex] or {}
-						local pathNodeIds = {}
-						if not sockAlloc and sockNode.path then
-							for _, pNode in ipairs(sockNode.path) do
-								if pNode.id then pathNodeIds[pNode.id] = true end
+					qualifyingSockets[#qualifyingSockets + 1] = {
+						nodeId = nodeId,
+						sockNode = sockNode,
+						sockAlloc = sockAlloc,
+						sockDist = sockDist,
+					}
+				end
+			end
+		end
+
+		local function makeNodeOverride(addSet, repSlotName, repItem)
+			local ovr = { addNodes = addSet }
+			if repSlotName then ovr.repSlotName = repSlotName end
+			if repItem then ovr.repItem = repItem end
+			if optOverride.extraJewelFuncs then ovr.extraJewelFuncs = optOverride.extraJewelFuncs end
+			if optOverride.skipWeaponSetContexts then ovr.skipWeaponSetContexts = true end
+			return ovr
+		end
+
+		for _, sockInfo in ipairs(qualifyingSockets) do
+			local nodeId = sockInfo.nodeId
+			local sockNode = sockInfo.sockNode
+			local sockAlloc = sockInfo.sockAlloc
+			local sockDist = sockInfo.sockDist
+			checkParentAlive()
+			if isAgainstDarkness then
+				local inRadius = sockNode.nodesInRadius[sampleJewel.jewelRadiusIndex] or {}
+				local pathNodeIds = {}
+				if not sockAlloc and sockNode.path then
+					for _, pNode in ipairs(sockNode.path) do
+						if pNode.id then pathNodeIds[pNode.id] = true end
+					end
+				end
+				local allocNotables = {}
+				local pathNotables = {}
+				local allocSmalls = 0
+				local nearUnallocNotables = {}
+				for rId, rawNode in pairs(inRadius) do
+					local rNode = specNodes[rId] or rawNode
+					if not rNode.ascendancyName then
+						if rNode.alloc then
+							if rNode.type == "Notable" then
+								allocNotables[#allocNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
+							elseif rNode.type == "Normal" then
+								allocSmalls = allocSmalls + 1
+							end
+						elseif pathNodeIds[rNode.id] then
+							if rNode.type == "Notable" then
+								pathNotables[#pathNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
+							elseif rNode.type == "Normal" then
+								allocSmalls = allocSmalls + 1
+							end
+						elseif rNode.type == "Notable" then
+							nearUnallocNotables[#nearUnallocNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
+						end
+					end
+				end
+				table.sort(allocNotables)
+				table.sort(pathNotables)
+				table.sort(nearUnallocNotables)
+				local effectiveNotables = #allocNotables + #pathNotables
+				if effectiveNotables > 0 or allocSmalls > 0 then
+					local addSet = {}
+					if not sockAlloc and sockNode.path then
+						for _, pNode in ipairs(sockNode.path) do
+							if not pNode.alloc then addSet[pNode] = true end
+						end
+					end
+					local calcArgs = makeNodeOverride(addSet, "Jewel " .. tostring(nodeId), sampleJewel)
+					local simOut = evalExact(calcArgs, isOffenceOnly, useFullDPS)
+					local newVal = extractScalarStat(simOut, statName)
+					local delta = newVal - baseVal
+					local pct = baseVal > 0 and (delta / baseVal * 100.0) or 0.0
+					local totalSpent = sockDist
+					local pts = math.max(1, totalSpent)
+					local activeRingNotables = {}
+					for _, nm in ipairs(allocNotables) do activeRingNotables[#activeRingNotables + 1] = nm end
+					for _, nm in ipairs(pathNotables) do activeRingNotables[#activeRingNotables + 1] = nm end
+					candidates[#candidates + 1] = {
+						jewelName = "Against the Darkness",
+						socketNodeId = nodeId,
+						socketName = stripPobColorCodes(sockNode.dn or ("Jewel Socket #" .. tostring(nodeId))),
+						socketAllocated = sockAlloc,
+						socketPathDist = sockDist,
+						ringIndex = sampleJewel.jewelRadiusIndex,
+						ringLabel = "Small Radius",
+						allocatedNotablesInRadius = #allocNotables + #pathNotables,
+						allocatedSmallsInRadius = allocSmalls,
+						ringNotables = activeRingNotables,
+						nearbyUnallocatedNotables = nearUnallocNotables,
+						totalPointsSpent = totalSpent,
+						normalPointsSaved = 0,
+						stat = statName,
+						before = baseVal,
+						after = newVal,
+						delta = delta,
+						pct = pct,
+						perPointDelta = delta / pts,
+						perPointPct = pct / pts,
+					}
+				end
+			elseif isTimeless and timelessVariants then
+				local rIndex = timelessVariants[1].item.jewelRadiusIndex or 4
+				local inRadius = sockNode.nodesInRadius[rIndex] or {}
+				local keystonesInRad = {}
+				local allocNotables = {}
+				local allocSmalls = 0
+				for rId, rawNode in pairs(inRadius) do
+					local rNode = specNodes[rId] or rawNode
+					if not rNode.ascendancyName then
+						if rNode.type == "Keystone" then
+							keystonesInRad[#keystonesInRad + 1] = rNode
+						elseif rNode.alloc then
+							if rNode.type == "Notable" then
+								allocNotables[#allocNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
+							elseif rNode.type == "Normal" then
+								allocSmalls = allocSmalls + 1
 							end
 						end
-						local allocNotables = {}
-						local pathNotables = {}
-						local allocSmalls = 0
-						local nearUnallocNotables = {}
-						for rId, rawNode in pairs(inRadius) do
-							local rNode = (build.spec.nodes and build.spec.nodes[rId]) or rawNode
-							if not rNode.ascendancyName then
-								if rNode.alloc then
-									if rNode.type == "Notable" then
-										allocNotables[#allocNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
-									elseif rNode.type == "Normal" then
-										allocSmalls = allocSmalls + 1
-									end
-								elseif pathNodeIds[rNode.id] then
-									if rNode.type == "Notable" then
-										pathNotables[#pathNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
-									elseif rNode.type == "Normal" then
-										allocSmalls = allocSmalls + 1
-									end
-								elseif rNode.type == "Notable" then
-									nearUnallocNotables[#nearUnallocNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
-								end
-							end
+					end
+				end
+				if #keystonesInRad > 0 or #allocNotables > 0 or allocSmalls > 0 then
+					local baseAddSet = {}
+					if not sockAlloc and sockNode.path then
+						for _, pNode in ipairs(sockNode.path) do
+							if not pNode.alloc then baseAddSet[pNode] = true end
 						end
-						table.sort(allocNotables)
-						table.sort(pathNotables)
-						table.sort(nearUnallocNotables)
-						local effectiveNotables = #allocNotables + #pathNotables
-						if effectiveNotables > 0 or allocSmalls > 0 then
+					end
+					local ksTargets = { { ks = nil, extraPts = 0 } }
+					for _, ksNode in ipairs(keystonesInRad) do
+						if not ksNode.alloc and ksNode.path and (tonumber(ksNode.pathDist) or 100) <= 6 then
+							ksTargets[#ksTargets + 1] = { ks = ksNode, extraPts = tonumber(ksNode.pathDist) or 1 }
+						end
+					end
+					for _, vInfo in ipairs(timelessVariants) do
+						for _, kt in ipairs(ksTargets) do
 							local addSet = {}
-							if not sockAlloc and sockNode.path then
-								for _, pNode in ipairs(sockNode.path) do
-									if not pNode.alloc then addSet[pNode] = true end
+							for nRef, _ in pairs(baseAddSet) do addSet[nRef] = true end
+							local extraCnt = 0
+							if kt.ks and kt.ks.path then
+								for _, pNode in ipairs(kt.ks.path) do
+									if not pNode.alloc and not addSet[pNode] then
+										addSet[pNode] = true
+										extraCnt = extraCnt + 1
+									end
 								end
 							end
-							local calcArgs = { addNodes = addSet, repSlotName = "Jewel " .. tostring(nodeId), repItem = sampleJewel }
-							local simStats = ctx.extractStatsTable(calcFunc(calcArgs, useFullDPS))
-							local newVal = safeNum(simStats[statName], simStats.EffectiveDPS)
+							local calcArgs = makeNodeOverride(addSet, "Jewel " .. tostring(nodeId), vInfo.item)
+							local simOut = evalExact(calcArgs, isOffenceOnly, useFullDPS)
+							local newVal = extractScalarStat(simOut, statName)
 							local delta = newVal - baseVal
 							local pct = baseVal > 0 and (delta / baseVal * 100.0) or 0.0
-							local totalSpent = sockDist
-							local pts = math.max(1, totalSpent)
-							local activeRingNotables = {}
-							for _, nm in ipairs(allocNotables) do activeRingNotables[#activeRingNotables + 1] = nm end
-							for _, nm in ipairs(pathNotables) do activeRingNotables[#activeRingNotables + 1] = nm end
+							local spent = sockDist + extraCnt
+							local pts = math.max(1, spent)
+							local ksSuffix = kt.ks and (" + Keystone: " .. stripPobColorCodes(kt.ks.dn or "")) or ""
 							candidates[#candidates + 1] = {
-								jewelName = "Against the Darkness",
+								jewelName = isHeroicTragedy and "Heroic Tragedy" or "Undying Hate",
 								socketNodeId = nodeId,
 								socketName = stripPobColorCodes(sockNode.dn or ("Jewel Socket #" .. tostring(nodeId))),
 								socketAllocated = sockAlloc,
 								socketPathDist = sockDist,
-								ringIndex = sampleJewel.jewelRadiusIndex,
-								ringLabel = "Small Radius",
-								allocatedNotablesInRadius = #allocNotables + #pathNotables,
+								ringIndex = vInfo.index,
+								ringLabel = "Tribute: " .. vInfo.leader .. ksSuffix,
+								allocatedNotablesInRadius = #allocNotables,
 								allocatedSmallsInRadius = allocSmalls,
-								ringNotables = activeRingNotables,
-								nearbyUnallocatedNotables = nearUnallocNotables,
-								totalPointsSpent = totalSpent,
+								ringNotables = allocNotables,
+								nearbyUnallocatedNotables = {},
+								totalPointsSpent = spent,
 								normalPointsSaved = 0,
 								stat = statName,
 								before = baseVal,
@@ -1796,149 +2849,127 @@ return function(ctx)
 								perPointPct = pct / pts,
 							}
 						end
-					elseif isTimeless and timelessVariants then
-						local rIndex = timelessVariants[1].item.jewelRadiusIndex or 4
-						local inRadius = sockNode.nodesInRadius[rIndex] or {}
-						local keystonesInRad = {}
-						local allocNotables = {}
-						local allocSmalls = 0
-						for rId, rawNode in pairs(inRadius) do
-							local rNode = (build.spec.nodes and build.spec.nodes[rId]) or rawNode
-							if not rNode.ascendancyName then
-								if rNode.type == "Keystone" then
-									keystonesInRad[#keystonesInRad + 1] = rNode
-								elseif rNode.alloc then
-									if rNode.type == "Notable" then
-										allocNotables[#allocNotables + 1] = stripPobColorCodes(rNode.dn or tostring(rNode.id))
-									elseif rNode.type == "Normal" then
-										allocSmalls = allocSmalls + 1
+					end
+				end
+			else
+				local nodeEvalCount = 0
+				for _, ringInfo in ipairs(CONTROLLED_METAMORPHOSIS_RINGS) do
+					local inRing = sockNode.nodesInRadius[ringInfo.radiusIndex]
+					if inRing then
+						local posNodes = {}
+						local notableNames = {}
+						local sumSingleDelta = 0
+						local savedTravelPts = 0
+						for rId, rawNode in pairs(inRing) do
+							local rNode = specNodes[rId] or rawNode
+							if rNode.type == "Notable" and not rNode.ascendancyName and not rNode.alloc and rNode.modKey and rNode.modKey ~= "" then
+								local sDelta = singleDeltaCache[rNode.modKey]
+								if sDelta == nil then
+									nodeEvalCount = nodeEvalCount + 1
+									if nodeEvalCount % 32 == 0 then checkParentAlive() end
+									if directOff and not nodeNeedsExactPerform(rNode, false) then
+										local okF, fDelta = pcall(directOff.evalNodeDelta, rNode, prepassStat)
+										if okF and type(fDelta) == "number" then
+											sDelta = fDelta
+										end
+									end
+									if sDelta == nil then
+										local addSet = { [rNode] = true }
+										session.setActiveAddNodes(addSet)
+										local sOut = evalExact(makeNodeOverride(addSet), isOffenceOnly, false)
+										session.setActiveAddNodes(nil)
+										sDelta = extractScalarStat(sOut, prepassStat) - basePrepassVal
+									end
+									singleDeltaCache[rNode.modKey] = sDelta
+								end
+								if sDelta > 0 then
+									posNodes[#posNodes + 1] = { node = rNode, delta = sDelta }
+									sumSingleDelta = sumSingleDelta + sDelta
+									local normalDist = tonumber(rNode.pathDist) or 4
+									if normalDist < 500 and normalDist > 1 then
+										savedTravelPts = savedTravelPts + (normalDist - 1)
 									end
 								end
 							end
 						end
-						if #keystonesInRad > 0 or #allocNotables > 0 or allocSmalls > 0 then
-							local baseAddSet = {}
-							if not sockAlloc and sockNode.path then
-								for _, pNode in ipairs(sockNode.path) do
-									if not pNode.alloc then baseAddSet[pNode] = true end
-								end
+						if #posNodes > 0 then
+							table.sort(posNodes, function(a, b) return a.delta > b.delta end)
+							for _, pn in ipairs(posNodes) do
+								notableNames[#notableNames + 1] = stripPobColorCodes(pn.node.dn or tostring(pn.node.id))
 							end
-							local ksTargets = { { ks = nil, extraPts = 0 } }
-							for _, ksNode in ipairs(keystonesInRad) do
-								if not ksNode.alloc and ksNode.path and (tonumber(ksNode.pathDist) or 100) <= 6 then
-									ksTargets[#ksTargets + 1] = { ks = ksNode, extraPts = tonumber(ksNode.pathDist) or 1 }
-								end
-							end
-							for _, vInfo in ipairs(timelessVariants) do
-								for _, kt in ipairs(ksTargets) do
-									local addSet = {}
-									for nRef, _ in pairs(baseAddSet) do addSet[nRef] = true end
-									local extraCnt = 0
-									if kt.ks and kt.ks.path then
-										for _, pNode in ipairs(kt.ks.path) do
-											if not pNode.alloc and not addSet[pNode] then
-												addSet[pNode] = true
-												extraCnt = extraCnt + 1
-											end
-										end
-									end
-									local calcArgs = {
-										addNodes = addSet,
-										repSlotName = "Jewel " .. tostring(nodeId),
-										repItem = vInfo.item,
-									}
-									local simStats = ctx.extractStatsTable(calcFunc(calcArgs, useFullDPS))
-									local newVal = safeNum(simStats[statName], simStats.EffectiveDPS)
-									local delta = newVal - baseVal
-									local pct = baseVal > 0 and (delta / baseVal * 100.0) or 0.0
-									local spent = sockDist + extraCnt
-									local pts = math.max(1, spent)
-									local ksSuffix = kt.ks and (" + Keystone: " .. stripPobColorCodes(kt.ks.dn or "")) or ""
-									candidates[#candidates + 1] = {
-										jewelName = isHeroicTragedy and "Heroic Tragedy" or "Undying Hate",
-										socketNodeId = nodeId,
-										socketName = stripPobColorCodes(sockNode.dn or ("Jewel Socket #" .. tostring(nodeId))),
-										socketAllocated = sockAlloc,
-										socketPathDist = sockDist,
-										ringIndex = vInfo.index,
-										ringLabel = "Tribute: " .. vInfo.leader .. ksSuffix,
-										allocatedNotablesInRadius = #allocNotables,
-										allocatedSmallsInRadius = allocSmalls,
-										ringNotables = allocNotables,
-										nearbyUnallocatedNotables = {},
-										totalPointsSpent = spent,
-										normalPointsSaved = 0,
-										stat = statName,
-										before = baseVal,
-										after = newVal,
-										delta = delta,
-										pct = pct,
-										perPointDelta = delta / pts,
-										perPointPct = pct / pts,
-									}
-								end
-							end
-						end
-					else
-						for _, ringInfo in ipairs(CONTROLLED_METAMORPHOSIS_RINGS) do
-							local inRing = sockNode.nodesInRadius[ringInfo.radiusIndex] or {}
-							local posNodes = {}
-							local notableNames = {}
-							local sumSingleDelta = 0
-							local savedTravelPts = 0
-							for rId, rawNode in pairs(inRing) do
-								local rNode = (build.spec.nodes and build.spec.nodes[rId]) or rawNode
-								if rNode.type == "Notable" and not rNode.ascendancyName and not rNode.alloc and rNode.modKey and rNode.modKey ~= "" then
-									if not singleCache[rNode.modKey] then
-										singleCache[rNode.modKey] = ctx.extractStatsTable(calcFunc({ addNodes = { [rNode] = true } }, false, fastOpts))
-									end
-									local sStats = singleCache[rNode.modKey]
-									local sDelta = safeNum(sStats[prepassStat], sStats.EffectiveDPS) - basePrepassVal
-									if sDelta > 0 then
-										posNodes[#posNodes + 1] = { node = rNode, delta = sDelta }
-										sumSingleDelta = sumSingleDelta + sDelta
-										local normalDist = tonumber(rNode.pathDist) or 4
-										if normalDist < 500 and normalDist > 1 then
-											savedTravelPts = savedTravelPts + (normalDist - 1)
-										end
-									end
-								end
-							end
-							if #posNodes > 0 then
-								table.sort(posNodes, function(a, b) return a.delta > b.delta end)
-								for _, pn in ipairs(posNodes) do
-									notableNames[#notableNames + 1] = stripPobColorCodes(pn.node.dn or tostring(pn.node.id))
-								end
-								local totalPts = sockDist + #posNodes
-								candidates[#candidates + 1] = {
-									_posNodes = posNodes,
-									_sockNode = sockNode,
-									jewelName = "Controlled Metamorphosis",
-									socketNodeId = nodeId,
-									socketName = stripPobColorCodes(sockNode.dn or ("Jewel Socket #" .. tostring(nodeId))),
-									socketAllocated = sockAlloc,
-									socketPathDist = sockDist,
-									ringIndex = ringInfo.ringIndex,
-									ringLabel = ringInfo.label,
-									allocatedNotablesInRadius = 0,
-									allocatedSmallsInRadius = 0,
-									ringNotables = notableNames,
-									nearbyUnallocatedNotables = notableNames,
-									totalPointsSpent = totalPts,
-									normalPointsSaved = math.max(0, savedTravelPts - sockDist),
-									stat = statName,
-									before = baseVal,
-									after = baseVal + sumSingleDelta,
-									delta = sumSingleDelta,
-									pct = baseVal > 0 and (sumSingleDelta / baseVal * 100.0) or 0.0,
-									perPointDelta = sumSingleDelta / math.max(1, totalPts),
-									perPointPct = (baseVal > 0 and (sumSingleDelta / baseVal * 100.0) or 0.0) / math.max(1, totalPts),
-								}
-							end
+							local totalPts = sockDist + #posNodes
+							candidates[#candidates + 1] = {
+								_posNodes = posNodes,
+								_sockNode = sockNode,
+								jewelName = "Controlled Metamorphosis",
+								socketNodeId = nodeId,
+								socketName = stripPobColorCodes(sockNode.dn or ("Jewel Socket #" .. tostring(nodeId))),
+								socketAllocated = sockAlloc,
+								socketPathDist = sockDist,
+								ringIndex = ringInfo.ringIndex,
+								ringLabel = ringInfo.label,
+								allocatedNotablesInRadius = 0,
+								allocatedSmallsInRadius = 0,
+								ringNotables = notableNames,
+								nearbyUnallocatedNotables = notableNames,
+								totalPointsSpent = totalPts,
+								normalPointsSaved = math.max(0, savedTravelPts - sockDist),
+								stat = statName,
+								before = baseVal,
+								after = baseVal + sumSingleDelta,
+								delta = sumSingleDelta,
+								pct = baseVal > 0 and (sumSingleDelta / baseVal * 100.0) or 0.0,
+								perPointDelta = sumSingleDelta / math.max(1, totalPts),
+								perPointPct = (baseVal > 0 and (sumSingleDelta / baseVal * 100.0) or 0.0) / math.max(1, totalPts),
+							}
 						end
 					end
 				end
 			end
+		end
+
+		table.sort(candidates, function(a, b)
+			if math.abs(a.perPointDelta - b.perPointDelta) > 1e-4 then
+				return a.perPointDelta > b.perPointDelta
+			end
+			return a.delta > b.delta
+		end)
+
+		local refineCount = math.min(#candidates, topN)
+		for i = 1, refineCount do
+			local c = candidates[i]
+			if c._posNodes then
+				local addSet = {}
+				if not c.socketAllocated and c._sockNode.path then
+					for _, pNode in ipairs(c._sockNode.path) do
+						if not pNode.alloc then addSet[pNode] = true end
+					end
+				end
+				for _, pn in ipairs(c._posNodes) do
+					addSet[pn.node] = true
+				end
+				session.setActiveAddNodes(addSet)
+				local exactOut = evalExact(makeNodeOverride(addSet), isOffenceOnly, useFullDPS)
+				session.setActiveAddNodes(nil)
+				local exactAfter = extractScalarStat(exactOut, statName)
+				local exactDelta = exactAfter - baseVal
+				local exactPct = baseVal > 0 and (exactDelta / baseVal * 100.0) or 0.0
+				local pts = math.max(1, c.totalPointsSpent)
+				c.after = exactAfter
+				c.delta = exactDelta
+				c.pct = exactPct
+				c.perPointDelta = exactDelta / pts
+				c.perPointPct = exactPct / pts
+				c._posNodes = nil
+				c._sockNode = nil
+			end
+		end
+		end)
+		session.setActiveAddNodes(nil)
+		session.cleanup()
+		session = nil
+		if not okScan then
+			error(scanErr, 0)
 		end
 
 		if isAgainstDarkness then
@@ -1954,40 +2985,19 @@ return function(ctx)
 					c.perPointDelta, c.perPointPct = c.delta, c.pct
 				end
 			end
+			table.sort(candidates, function(a, b)
+				if math.abs(a.perPointDelta - b.perPointDelta) > 1e-4 then
+					return a.perPointDelta > b.perPointDelta
+				end
+				return a.delta > b.delta
+			end)
 		end
-		table.sort(candidates, function(a, b)
-			if math.abs(a.perPointDelta - b.perPointDelta) > 1e-4 then
-				return a.perPointDelta > b.perPointDelta
-			end
-			return a.delta > b.delta
-		end)
 
 		local trimmed = {}
 		for i = 1, math.min(#candidates, topN) do
 			local c = candidates[i]
-			if c._posNodes then
-				local addSet = {}
-				if not c.socketAllocated and c._sockNode.path then
-					for _, pNode in ipairs(c._sockNode.path) do
-						if not pNode.alloc then addSet[pNode] = true end
-					end
-				end
-				for _, pn in ipairs(c._posNodes) do
-					addSet[pn.node] = true
-				end
-				local exactStats = ctx.extractStatsTable(calcFunc({ addNodes = addSet }, useFullDPS))
-				local exactAfter = safeNum(exactStats[statName], exactStats.EffectiveDPS)
-				local exactDelta = exactAfter - baseVal
-				local exactPct = baseVal > 0 and (exactDelta / baseVal * 100.0) or 0.0
-				local pts = math.max(1, c.totalPointsSpent)
-				c.after = exactAfter
-				c.delta = exactDelta
-				c.pct = exactPct
-				c.perPointDelta = exactDelta / pts
-				c.perPointPct = exactPct / pts
-				c._posNodes = nil
-				c._sockNode = nil
-			end
+			c._posNodes = nil
+			c._sockNode = nil
 			trimmed[i] = c
 		end
 
@@ -1998,7 +3008,6 @@ return function(ctx)
 			return a.delta > b.delta
 		end)
 
-		calcFunc, baseOut = nil, nil
 		collectgarbage("collect")
 
 		local canonicalJewelName = "Controlled Metamorphosis"

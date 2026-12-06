@@ -13,7 +13,7 @@ from rich.console import Console
 
 from poe2brain.config import GameRealm, get_game_realm, get_preferred_language
 from poe2brain.i18n.resolver import BuildLanguage, _normalize_locale, is_zh_language
-from poe2brain.output_guard import get_output_controls, serialize_json_payload
+from poe2brain.output_guard import classify_error_code, get_output_controls, serialize_json_payload
 
 console = Console()
 err_console = Console(stderr=True)
@@ -175,6 +175,20 @@ def _close_loaded_pob_services() -> None:
     mcp_common = sys.modules.get("poe2brain.mcp.common")
     if mcp_common is not None:
         mcp_common.close_pob_services()
+        return
+    pob_cmds = sys.modules.get("poe2brain.cli.pob_cmds")
+    if pob_cmds is not None:
+        reset_fn = getattr(pob_cmds, "_close_cli_pob_service", None)
+        if callable(reset_fn):
+            reset_fn()
+    bridge_mod = sys.modules.get("poe2brain.pob.bridge")
+    if bridge_mod is not None:
+        close_fn = getattr(bridge_mod, "close_default_pob2_bridge", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                pass
 
 
 def _run_cli(
@@ -227,6 +241,14 @@ def _run_cli(
 
             err_payload = format_domain_error(
                 exc, lang=eff_lang, open_browser=True if _CLI_OPEN_BROWSER else None
+            )
+            err_payload.setdefault(
+                "error_code",
+                classify_error_code(
+                    exc,
+                    error_type=str(err_payload.get("error_type") or ""),
+                    message=str(err_payload.get("error") or ""),
+                ),
             )
             if json_output:
                 _emit_json(err_payload)
@@ -392,48 +414,6 @@ def _render_build_stats(
         if data.get("empty_slots_summary"):
             typer.echo(f"装备槽位　{data['empty_slots_summary']}")
         return
-    cls_str = f"{data.get('class_name') or 'Unknown'}/{data.get('ascendancy_name') or 'None'}"
-    console.print(
-        f"[bold cyan]{title}[/bold cyan] [{data.get('slot', 'main')}] — "
-        f"Lv{data.get('level')} {cls_str}"
-    )
-    console.print(_display_pob_selection(data), markup=False)
-    console.print(
-        f"  [bold green]{_display_effective_dps(data)}[/bold green] | "
-        f"Player TotalDPS: {data['total_dps']:,.1f} | "
-        f"TotalEHP: [bold]{data['total_ehp']:,.1f}[/bold]"
-    )
-    spirit = (
-        f"{data['spirit_reserved']}/{data['spirit_total']} reserved "
-        f"({data['spirit_unreserved']:+d} free)"
-        if data["spirit_calculated"]
-        else "unavailable"
-    )
-    console.print(
-        f"  Pools  : Life {data['life']:,.0f} | ES {data['energy_shield']:,.0f} | "
-        f"Mana {data['mana']:,.0f} | Spirit {spirit}"
-    )
-    chaos_lbl = "Immune (CI)" if data.get("chaos_immune") else f"{data['chaos_resist']:.0f}%"
-    console.print(
-        f"  Resists: Fire {data['fire_resist']:.0f}% | Cold {data['cold_resist']:.0f}% | "
-        f"Light {data['lightning_resist']:.0f}% | Chaos {chaos_lbl}"
-    )
-    console.print(
-        f"  Mitig. : Block {data['block_chance']:.1f}% | "
-        f"Deflect {data['deflection_chance']:.1f}% | "
-        f"Evasion {data['evasion']:,.0f} | Armour {data['armour']:,.0f}"
-    )
-    ms_mod = data.get("movement_speed_mod")
-    ms_skill = data.get("movement_speed_while_using_skill")
-    atk_spd = data.get("attack_cast_speed")
-    if ms_mod or atk_spd:
-        parts = []
-        if ms_mod:
-            parts.append(f"Move {ms_mod:.2f}x")
-        if ms_skill:
-            parts.append(f"WhileSkill {ms_skill:.2f}x")
-        if atk_spd:
-            parts.append(f"Speed {atk_spd:.2f}/s")
-        console.print(f"  Tempo  : {' | '.join(parts)}")
-    if data.get("empty_slots_summary"):
-        console.print(f"  Slots  : {data['empty_slots_summary']}", markup=False)
+    from poe2brain.pob.slim import format_build_stats_compact
+
+    typer.echo(format_build_stats_compact(data, title=title))

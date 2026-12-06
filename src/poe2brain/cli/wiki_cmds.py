@@ -68,23 +68,97 @@ def execute_inspect_companion(**kwargs: Any) -> dict[str, Any]:
 
 
 def execute_inspect_ascendancy(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _mcp().execute_inspect_ascendancy(*args, **kwargs)
+    import sys
+
+    if "poe2brain.mcp_server" in sys.modules:
+        return dict(_mcp().execute_inspect_ascendancy(*args, **kwargs))
+    name_or_class = kwargs.get("name_or_class")
+    class_filter = kwargs.get("class_filter")
+    blind = bool(kwargs.get("blind", False))
+    diff_from = kwargs.get("diff_from")
+    if name_or_class and not blind and not diff_from:
+        return dict(
+            get_knowledge_service().inspect_ascendancy(name_or_class).model_dump(mode="json")
+        )
+    if not name_or_class and not blind and not diff_from:
+        svc = get_knowledge_service()
+        classes = svc.list_classes()
+        ascendancies = svc.list_ascendancies(class_name=class_filter)
+        from poe2brain.config import POE2_PATCH
+
+        return {
+            "patch": POE2_PATCH,
+            "class_filter": class_filter,
+            "class_count": len(classes),
+            "ascendancy_count": len(ascendancies),
+            "classes": [c.model_dump(mode="json") for c in classes],
+            "ascendancies": [a.model_dump(mode="json") for a in ascendancies],
+        }
+    return dict(_mcp().execute_inspect_ascendancy(*args, **kwargs))
 
 
 def execute_meta_ladder(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _mcp().execute_meta_ladder(*args, **kwargs)
+    return dict(_mcp().execute_meta_ladder(*args, **kwargs))
 
 
 def execute_regex(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _mcp().execute_regex(*args, **kwargs)
+    import sys
+
+    if "poe2brain.mcp_server" in sys.modules or kwargs.get("slot"):
+        return dict(_mcp().execute_regex(*args, **kwargs))
+    from poe2brain.knowledge.regex.builder import build_poe2_regex
+    from poe2brain.models.common import coerce_str_list
+
+    kw = dict(kwargs)
+    for csv_key in (
+        "must_match",
+        "any_match",
+        "exclude",
+        "item_class",
+        "base_name",
+        "rarity",
+        "archetypes",
+    ):
+        if csv_key in kw:
+            kw[csv_key] = (
+                coerce_str_list(kw[csv_key], split_delimiters=True, dedupe=True) or None
+            )
+    test_items = kw.pop("test_items", None)
+    if isinstance(test_items, str):
+        kw["test_items"] = [test_items.strip()] if test_items.strip() else None
+    elif test_items:
+        kw["test_items"] = [str(x).strip() for x in test_items if str(x).strip()] or None
+    kw.pop("slot", None)
+    kw["db"] = get_knowledge_service().db
+    return dict(build_poe2_regex(**kw).model_dump(mode="json", exclude_none=True))
 
 
 def execute_relic_plan(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _mcp().execute_relic_plan(*args, **kwargs)
+    import sys
+
+    if "poe2brain.mcp_server" in sys.modules:
+        return dict(_mcp().execute_relic_plan(*args, **kwargs))
+    from poe2brain.knowledge.relic import run_relic_tool
+
+    return dict(
+        run_relic_tool(**kwargs, db_path=get_knowledge_service().db.db_path).model_dump(
+            mode="json"
+        )
+    )
 
 
 def execute_tablet_plan(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _mcp().execute_tablet_plan(*args, **kwargs)
+    import sys
+
+    if "poe2brain.mcp_server" in sys.modules:
+        return dict(_mcp().execute_tablet_plan(*args, **kwargs))
+    from poe2brain.knowledge.tablet import run_tablet_tool
+
+    return dict(
+        run_tablet_tool(**kwargs, db_path=get_knowledge_service().db.db_path).model_dump(
+            mode="json"
+        )
+    )
 
 wiki_app = typer.Typer(
     help="Pillar 1: PoE2 0.5.5 game knowledge, mechanics, gems, bases, uniques, augments.",

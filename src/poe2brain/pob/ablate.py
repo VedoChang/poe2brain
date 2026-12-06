@@ -16,6 +16,7 @@ from poe2brain.knowledge.tree import PassiveTree, load_passive_tree
 from poe2brain.models.builds import BuildStats
 from poe2brain.models.common import Poe2Model
 from poe2brain.pob.bridge import Pob2BridgeError
+from poe2brain.pob.stats import _to_build_stats
 
 if TYPE_CHECKING:
     from poe2brain.pob.service import BuildService
@@ -234,6 +235,55 @@ def _restore_scratch(service: BuildService, source_slot: str, scratch_slot: str)
         service.undo(scratch_slot)
     except Exception:
         service.clone_slot(source_slot, scratch_slot, activate=False)
+
+
+def _try_ablate_slots_batch(
+    service: BuildService,
+    slot: str,
+    scenarios: list[dict[str, Any]],
+) -> dict[str, tuple[BuildStats | None, bool, str | None]] | None:
+    """Run batched read-only in-Lua CoW ablations in one RPC, or return None for fallback."""
+    if not scenarios:
+        return {}
+    try:
+        res = service.bridge.call("ablate_slots_batch", {"slot": slot, "scenarios": scenarios})
+    except Exception:
+        return None
+    if not isinstance(res, Mapping) or res.get("fastCoW") is not True:
+        return None
+    raw_results = res.get("results")
+    if not isinstance(raw_results, list):
+        return None
+
+    char_blk = res.get("character")
+    skills_blk = res.get("skills")
+    tree_blk = res.get("tree")
+    cfg_blk = res.get("config")
+    items_blk = res.get("items")
+
+    out: dict[str, tuple[BuildStats | None, bool, str | None]] = {}
+    for row in raw_results:
+        if not isinstance(row, Mapping):
+            continue
+        sc_id = str(row.get("id") or "")
+        if not sc_id:
+            continue
+        if row.get("fallbackRequired") is True:
+            out[sc_id] = (None, True, None)
+            continue
+        if row.get("ok") is True and isinstance(row.get("stats"), Mapping):
+            st = _to_build_stats(
+                row["stats"],
+                character=char_blk,
+                skills=skills_blk,
+                tree=tree_blk,
+                config=cfg_blk,
+                items=items_blk,
+            )
+            out[sc_id] = (st, False, None)
+        else:
+            out[sc_id] = (None, False, str(row.get("error") or "batch ablation failed"))
+    return out
 
 
 def _disable_gem_in_xml(
@@ -610,55 +660,79 @@ def _ablate_items(
     base_dps = base_stats.effective_dps
     base_ehp = base_stats.total_ehp
 
-    with service._scratch_slot(slot, prefix="ablate_item", restore_slot=slot) as tmp:
+    def _record_item_ablation(it: Mapping[str, Any], after: BuildStats) -> None:
+        eq_slot = str(it["slot"])
+        item_name = str(it.get("title") or it.get("name") or it.get("baseName") or eq_slot)
+        target_id = f"item:{eq_slot}"
+        dps_pct = _pct_delta(base_dps, after.effective_dps)
+        ehp_pct = _pct_delta(base_ehp, after.total_ehp)
+        total_sp_delta = float(after.spirit_total - base_stats.spirit_total)
+        unres_sp_delta = float(after.spirit_unreserved - base_stats.spirit_unreserved)
+        spirit_delta = round(
+            total_sp_delta if abs(total_sp_delta) > 1e-9 else unres_sp_delta, 2
+        )
+
+        item_notes: list[str] = []
+        if abs(total_sp_delta) > 1e-9:
+            item_notes.append(f"Supplies {int(round(-total_sp_delta)):+d} total Spirit.")
+        if base_stats.spirit_unreserved >= 0 and after.spirit_unreserved < 0:
+            item_notes.append("Removing this item causes Spirit overflow.")
+        if base_stats.attributes_met and not after.attributes_met:
+            item_notes.append("Removing this item breaks attribute requirements.")
+        if abs(dps_pct) < 0.05 and abs(ehp_pct) < 0.05 and abs(spirit_delta) < 0.05:
+            item_notes.append("Zero measured DPS/EHP/Spirit impact in PoB2.")
+
+        items.append(
+            AblationItem(
+                kind="item",
+                target_id=target_id,
+                label=f"{eq_slot}: {item_name}",
+                dps_before=round(base_dps, 2),
+                dps_after=round(after.effective_dps, 2),
+                dps_delta_pct=dps_pct,
+                ehp_before=round(base_ehp, 2),
+                ehp_after=round(after.total_ehp, 2),
+                ehp_delta_pct=ehp_pct,
+                spirit_delta=spirit_delta,
+                notes=item_notes,
+            )
+        )
+
+    batch_scenarios = [
+        {"id": f"item:{it['slot']}", "unequipSlots": [str(it["slot"])]} for it in selected
+    ]
+    batch_res = _try_ablate_slots_batch(service, slot, batch_scenarios)
+
+    fallback_selected: list[Mapping[str, Any]] = []
+    if batch_res is not None:
         for it in selected:
-            eq_slot = str(it["slot"])
-            item_name = str(it.get("title") or it.get("name") or it.get("baseName") or eq_slot)
-            target_id = f"item:{eq_slot}"
-            try:
-                after = service.unequip_item(eq_slot, slot=tmp)
-            except Exception as exc:
-                skipped.append(f"{target_id} ({exc})")
-                continue
-            finally:
+            target_id = f"item:{it['slot']}"
+            row = batch_res.get(target_id)
+            if row is None or row[1]:
+                fallback_selected.append(it)
+            elif row[0] is not None:
+                _record_item_ablation(it, row[0])
+            else:
+                skipped.append(f"{target_id} ({row[2] or 'batch ablation failed'})")
+    else:
+        fallback_selected = list(selected)
+
+    if fallback_selected:
+        with service._scratch_slot(slot, prefix="ablate_item", restore_slot=slot) as tmp:
+            for it in fallback_selected:
+                eq_slot = str(it["slot"])
+                target_id = f"item:{eq_slot}"
                 try:
-                    _restore_scratch(service, slot, tmp)
-                except Exception:
-                    pass
-
-            dps_pct = _pct_delta(base_dps, after.effective_dps)
-            ehp_pct = _pct_delta(base_ehp, after.total_ehp)
-            total_sp_delta = float(after.spirit_total - base_stats.spirit_total)
-            unres_sp_delta = float(after.spirit_unreserved - base_stats.spirit_unreserved)
-            spirit_delta = round(
-                total_sp_delta if abs(total_sp_delta) > 1e-9 else unres_sp_delta, 2
-            )
-
-            item_notes: list[str] = []
-            if abs(total_sp_delta) > 1e-9:
-                item_notes.append(f"Supplies {int(round(-total_sp_delta)):+d} total Spirit.")
-            if base_stats.spirit_unreserved >= 0 and after.spirit_unreserved < 0:
-                item_notes.append("Removing this item causes Spirit overflow.")
-            if base_stats.attributes_met and not after.attributes_met:
-                item_notes.append("Removing this item breaks attribute requirements.")
-            if abs(dps_pct) < 0.05 and abs(ehp_pct) < 0.05 and abs(spirit_delta) < 0.05:
-                item_notes.append("Zero measured DPS/EHP/Spirit impact in PoB2.")
-
-            items.append(
-                AblationItem(
-                    kind="item",
-                    target_id=target_id,
-                    label=f"{eq_slot}: {item_name}",
-                    dps_before=round(base_dps, 2),
-                    dps_after=round(after.effective_dps, 2),
-                    dps_delta_pct=dps_pct,
-                    ehp_before=round(base_ehp, 2),
-                    ehp_after=round(after.total_ehp, 2),
-                    ehp_delta_pct=ehp_pct,
-                    spirit_delta=spirit_delta,
-                    notes=item_notes,
-                )
-            )
+                    after = service.unequip_item(eq_slot, slot=tmp)
+                except Exception as exc:
+                    skipped.append(f"{target_id} ({exc})")
+                    continue
+                finally:
+                    try:
+                        _restore_scratch(service, slot, tmp)
+                    except Exception:
+                        pass
+                _record_item_ablation(it, after)
 
     return items, total, skipped, notes_out
 
@@ -901,59 +975,89 @@ def _ablate_configs(
     base_dps = base_stats.effective_dps
     base_ehp = base_stats.total_ehp
 
-    with service._scratch_slot(slot, prefix="ablate_cfg", restore_slot=slot) as tmp:
-        for _prio, _sub, key, val, is_custom in selected:
-            target_id = f"config:{key}"
-            try:
-                if is_custom:
-                    after = service.set_config(custom_mods="", slot=tmp)
-                elif isinstance(val, bool):
-                    after = service.set_config(values={key: False}, slot=tmp)
-                else:
-                    after = service.set_config(values={key: 0}, reset_keys=[key], slot=tmp)
-            except Exception as exc:
-                skipped.append(f"{target_id} ({exc})")
-                continue
-            finally:
-                try:
-                    _restore_scratch(service, slot, tmp)
-                except Exception:
-                    pass
+    def _record_cfg_ablation(key: str, val: Any, is_custom: bool, after: BuildStats) -> None:
+        target_id = f"config:{key}"
+        dps_pct = _pct_delta(base_dps, after.effective_dps)
+        ehp_pct = _pct_delta(base_ehp, after.total_ehp)
+        sp_diff = float(after.spirit_unreserved - base_stats.spirit_unreserved)
+        spirit_delta = round(sp_diff, 2) if abs(sp_diff) > 1e-9 else None
 
-            dps_pct = _pct_delta(base_dps, after.effective_dps)
-            ehp_pct = _pct_delta(base_ehp, after.total_ehp)
-            sp_diff = float(after.spirit_unreserved - base_stats.spirit_unreserved)
-            spirit_delta = round(sp_diff, 2) if abs(sp_diff) > 1e-9 else None
+        if is_custom:
+            preview = val.replace("\n", "; ")
+            if len(preview) > 64:
+                preview = preview[:61] + "..."
+            label = f"customMods ({preview})"
+        else:
+            label = f"{key} = {val}"
 
-            if is_custom:
-                preview = val.replace("\n", "; ")
-                if len(preview) > 64:
-                    preview = preview[:61] + "..."
-                label = f"customMods ({preview})"
-            else:
-                label = f"{key} = {val}"
-
-            item_notes = [f"Original config value: {val!r}."]
-            if dps_pct <= -10.0 or ehp_pct <= -10.0:
-                item_notes.append(
-                    "High config leverage — verify sustainable uptime in real fights."
-                )
-
-            items.append(
-                AblationItem(
-                    kind="config",
-                    target_id=target_id,
-                    label=label,
-                    dps_before=round(base_dps, 2),
-                    dps_after=round(after.effective_dps, 2),
-                    dps_delta_pct=dps_pct,
-                    ehp_before=round(base_ehp, 2),
-                    ehp_after=round(after.total_ehp, 2),
-                    ehp_delta_pct=ehp_pct,
-                    spirit_delta=spirit_delta,
-                    notes=item_notes,
-                )
+        item_notes = [f"Original config value: {val!r}."]
+        if dps_pct <= -10.0 or ehp_pct <= -10.0:
+            item_notes.append(
+                "High config leverage — verify sustainable uptime in real fights."
             )
+
+        items.append(
+            AblationItem(
+                kind="config",
+                target_id=target_id,
+                label=label,
+                dps_before=round(base_dps, 2),
+                dps_after=round(after.effective_dps, 2),
+                dps_delta_pct=dps_pct,
+                ehp_before=round(base_ehp, 2),
+                ehp_after=round(after.total_ehp, 2),
+                ehp_delta_pct=ehp_pct,
+                spirit_delta=spirit_delta,
+                notes=item_notes,
+            )
+        )
+
+    batch_scenarios: list[dict[str, Any]] = []
+    for _prio, _sub, key, val, is_custom in selected:
+        if is_custom:
+            dc: dict[str, Any] = {"key": "customMods", "isCustomMods": True}
+        elif isinstance(val, bool):
+            dc = {"key": key, "value": False, "resetKey": False}
+        else:
+            dc = {"key": key, "value": 0, "resetKey": True}
+        batch_scenarios.append({"id": f"config:{key}", "disableConfigs": [dc]})
+
+    batch_res = _try_ablate_slots_batch(service, slot, batch_scenarios)
+    fallback_selected: list[tuple[int, int, str, Any, bool]] = []
+    if batch_res is not None:
+        for row_spec in selected:
+            _prio, _sub, key, val, is_custom = row_spec
+            target_id = f"config:{key}"
+            row = batch_res.get(target_id)
+            if row is None or row[1]:
+                fallback_selected.append(row_spec)
+            elif row[0] is not None:
+                _record_cfg_ablation(key, val, is_custom, row[0])
+            else:
+                skipped.append(f"{target_id} ({row[2] or 'batch ablation failed'})")
+    else:
+        fallback_selected = list(selected)
+
+    if fallback_selected:
+        with service._scratch_slot(slot, prefix="ablate_cfg", restore_slot=slot) as tmp:
+            for _prio, _sub, key, val, is_custom in fallback_selected:
+                target_id = f"config:{key}"
+                try:
+                    if is_custom:
+                        after = service.set_config(custom_mods="", slot=tmp)
+                    elif isinstance(val, bool):
+                        after = service.set_config(values={key: False}, slot=tmp)
+                    else:
+                        after = service.set_config(values={key: 0}, reset_keys=[key], slot=tmp)
+                except Exception as exc:
+                    skipped.append(f"{target_id} ({exc})")
+                    continue
+                finally:
+                    try:
+                        _restore_scratch(service, slot, tmp)
+                    except Exception:
+                        pass
+                _record_cfg_ablation(key, val, is_custom, after)
 
     return items, total, skipped, notes_out
 
@@ -1503,105 +1607,171 @@ def _evaluate_pairwise_ablations(
         )
         return out, notes_out
 
-    with service._scratch_slot(slot, prefix="ablate_pair", restore_slot=slot) as tmp:
-        for pair_pos, (i, j) in enumerate(pair_indices):
+    # Fast batched in-Lua CoW path when pairs contain no gem removals (items / configs / nodes)
+    fallback_pair_indices: list[tuple[int, int]] = list(pair_indices)
+    if not needs_gems:
+        pair_scenarios: list[dict[str, Any]] = []
+        for i, j in pair_indices:
             e1, e2 = top_entries[i], top_entries[j]
-            pair_entries = (e1, e2)
-            gem_entries = [e for e in pair_entries if e.kind == "gem"]
-            non_gem_entries = [e for e in pair_entries if e.kind != "gem"]
-
-            try:
-                if gem_entries:
-                    if base_xml is None:
-                        raise RuntimeError("Base XML unavailable for gem ablation.")
-                    xml_cur = base_xml
-                    target_group_idx: int | None = None
-                    for ge in gem_entries:
-                        meta = gem_lookup.get(ge.target_id)
-                        if meta is None:
-                            parts = ge.target_id.split(":", 3)
-                            if len(parts) != 4:
-                                raise RuntimeError(f"Unparseable gem target {ge.target_id!r}")
-                            meta = (int(parts[1]), int(parts[2]), parts[3], None, None)
-                        g_grp_idx, g_idx, gname, gem_id, skill_id = meta
-                        target_group_idx = g_grp_idx
-                        toggled = _disable_gem_in_xml(
-                            xml_cur,
-                            group_index=g_grp_idx,
-                            gem_index=g_idx,
-                            gem_name=gname,
-                            gem_id=gem_id,
-                            skill_id=skill_id,
+            unequip_slots: list[str] = []
+            disable_configs: list[dict[str, Any]] = []
+            rem_nodes: set[int] = set()
+            for entry in (e1, e2):
+                if entry.kind == "item":
+                    unequip_slots.append(entry.target_id.removeprefix("item:"))
+                elif entry.kind == "config":
+                    cfg_key = entry.target_id.removeprefix("config:")
+                    if cfg_key == "customMods":
+                        disable_configs.append({"key": "customMods", "isCustomMods": True})
+                    elif isinstance(cfg_input.get(cfg_key), bool):
+                        disable_configs.append(
+                            {"key": cfg_key, "value": False, "resetKey": False}
                         )
-                        if toggled is None:
-                            raise RuntimeError(f"Could not disable {ge.target_id} in XML")
-                        xml_cur = toggled
-                    try:
-                        load_params: dict[str, Any] = {"slot": tmp, "xml": xml_cur}
-                        if target_group_idx is not None:
-                            load_params["skillGroup"] = target_group_idx
-                        service.bridge.call("load_build_xml", load_params)
-                    except Exception:
-                        service.bridge.call("load_build_xml", {"slot": tmp, "xml": xml_cur})
-                elif pair_pos > 0:
-                    service.clone_slot(slot, tmp, activate=False)
+                    else:
+                        disable_configs.append({"key": cfg_key, "value": 0, "resetKey": True})
+                elif entry.kind == "node":
+                    rem_nodes.add(int(entry.target_id.removeprefix("node:")))
+            if rem_nodes and use_tree_graph and tree_graph is not None:
+                rem_nodes |= _compute_orphaned_nodes_for_subset(
+                    tree_graph,
+                    alloc_set,
+                    rem_nodes,
+                    class_name=base_stats.class_name,
+                )
+            sc_obj: dict[str, Any] = {"id": f"pair:{i}:{j}"}
+            if unequip_slots:
+                sc_obj["unequipSlots"] = unequip_slots
+            if disable_configs:
+                sc_obj["disableConfigs"] = disable_configs
+            if rem_nodes:
+                sc_obj["removeNodeIds"] = sorted(rem_nodes)
+            pair_scenarios.append(sc_obj)
 
-                node_ids_to_remove: set[int] = set()
-                for entry in non_gem_entries:
-                    if entry.kind == "item":
-                        eq_s = entry.target_id.removeprefix("item:")
-                        service.bridge.call("unequip_item", {"slot": tmp, "targetSlot": eq_s})
-                    elif entry.kind == "config":
-                        cfg_key = entry.target_id.removeprefix("config:")
-                        if cfg_key == "customMods":
-                            service.bridge.call("set_config", {"slot": tmp, "customMods": ""})
-                        else:
-                            orig_val = cfg_input.get(cfg_key)
-                            if isinstance(orig_val, bool):
-                                service.bridge.call(
-                                    "set_config", {"slot": tmp, "values": {cfg_key: False}}
-                                )
-                            else:
-                                service.bridge.call(
-                                    "set_config",
-                                    {
-                                        "slot": tmp,
-                                        "values": {cfg_key: 0},
-                                        "resetKeys": [cfg_key],
-                                    },
-                                )
-                    elif entry.kind == "node":
-                        node_ids_to_remove.add(int(entry.target_id.removeprefix("node:")))
-
-                if node_ids_to_remove:
-                    if use_tree_graph and tree_graph is not None:
-                        orphans = _compute_orphaned_nodes_for_subset(
-                            tree_graph,
-                            alloc_set,
-                            node_ids_to_remove,
-                            class_name=base_stats.class_name,
+        batch_pairs = _try_ablate_slots_batch(service, slot, pair_scenarios)
+        if batch_pairs is not None:
+            fallback_pair_indices = []
+            for i, j in pair_indices:
+                e1, e2 = top_entries[i], top_entries[j]
+                row = batch_pairs.get(f"pair:{i}:{j}")
+                if row is None or row[1]:
+                    fallback_pair_indices.append((i, j))
+                elif row[0] is not None:
+                    out.append(
+                        _make_pairwise_item(
+                            e1,
+                            e2,
+                            base_dps=base_dps,
+                            after_dps=row[0].effective_dps,
+                            base_ehp=base_ehp,
+                            after_ehp=row[0].total_ehp,
                         )
-                        node_ids_to_remove |= orphans
-                    service.bridge.call(
-                        "dealloc_nodes",
-                        {"slot": tmp, "nodeIds": sorted(node_ids_to_remove)},
+                    )
+                else:
+                    notes_out.append(
+                        f"Skipped pair ({e1.target_id}, {e2.target_id}): "
+                        f"{row[2] or 'batch ablation failed'}"
                     )
 
-                after = service.get_stats(slot=tmp)
-            except Exception as exc:
-                notes_out.append(f"Skipped pair ({e1.target_id}, {e2.target_id}): {exc}")
-                continue
+    if fallback_pair_indices:
+        with service._scratch_slot(slot, prefix="ablate_pair", restore_slot=slot) as tmp:
+            for pair_pos, (i, j) in enumerate(fallback_pair_indices):
+                e1, e2 = top_entries[i], top_entries[j]
+                pair_entries = (e1, e2)
+                gem_entries = [e for e in pair_entries if e.kind == "gem"]
+                non_gem_entries = [e for e in pair_entries if e.kind != "gem"]
 
-            out.append(
-                _make_pairwise_item(
-                    e1,
-                    e2,
-                    base_dps=base_dps,
-                    after_dps=after.effective_dps,
-                    base_ehp=base_ehp,
-                    after_ehp=after.total_ehp,
+                try:
+                    if gem_entries:
+                        if base_xml is None:
+                            raise RuntimeError("Base XML unavailable for gem ablation.")
+                        xml_cur = base_xml
+                        target_group_idx: int | None = None
+                        for ge in gem_entries:
+                            meta = gem_lookup.get(ge.target_id)
+                            if meta is None:
+                                parts = ge.target_id.split(":", 3)
+                                if len(parts) != 4:
+                                    raise RuntimeError(f"Unparseable gem target {ge.target_id!r}")
+                                meta = (int(parts[1]), int(parts[2]), parts[3], None, None)
+                            g_grp_idx, g_idx, gname, gem_id, skill_id = meta
+                            target_group_idx = g_grp_idx
+                            toggled = _disable_gem_in_xml(
+                                xml_cur,
+                                group_index=g_grp_idx,
+                                gem_index=g_idx,
+                                gem_name=gname,
+                                gem_id=gem_id,
+                                skill_id=skill_id,
+                            )
+                            if toggled is None:
+                                raise RuntimeError(f"Could not disable {ge.target_id} in XML")
+                            xml_cur = toggled
+                        try:
+                            load_params: dict[str, Any] = {"slot": tmp, "xml": xml_cur}
+                            if target_group_idx is not None:
+                                load_params["skillGroup"] = target_group_idx
+                            service.bridge.call("load_build_xml", load_params)
+                        except Exception:
+                            service.bridge.call("load_build_xml", {"slot": tmp, "xml": xml_cur})
+                    elif pair_pos > 0:
+                        service.clone_slot(slot, tmp, activate=False)
+
+                    node_ids_to_remove: set[int] = set()
+                    for entry in non_gem_entries:
+                        if entry.kind == "item":
+                            eq_s = entry.target_id.removeprefix("item:")
+                            service.bridge.call("unequip_item", {"slot": tmp, "targetSlot": eq_s})
+                        elif entry.kind == "config":
+                            cfg_key = entry.target_id.removeprefix("config:")
+                            if cfg_key == "customMods":
+                                service.bridge.call("set_config", {"slot": tmp, "customMods": ""})
+                            else:
+                                orig_val = cfg_input.get(cfg_key)
+                                if isinstance(orig_val, bool):
+                                    service.bridge.call(
+                                        "set_config", {"slot": tmp, "values": {cfg_key: False}}
+                                    )
+                                else:
+                                    service.bridge.call(
+                                        "set_config",
+                                        {
+                                            "slot": tmp,
+                                            "values": {cfg_key: 0},
+                                            "resetKeys": [cfg_key],
+                                        },
+                                    )
+                        elif entry.kind == "node":
+                            node_ids_to_remove.add(int(entry.target_id.removeprefix("node:")))
+
+                    if node_ids_to_remove:
+                        if use_tree_graph and tree_graph is not None:
+                            orphans = _compute_orphaned_nodes_for_subset(
+                                tree_graph,
+                                alloc_set,
+                                node_ids_to_remove,
+                                class_name=base_stats.class_name,
+                            )
+                            node_ids_to_remove |= orphans
+                        service.bridge.call(
+                            "dealloc_nodes",
+                            {"slot": tmp, "nodeIds": sorted(node_ids_to_remove)},
+                        )
+
+                    after = service.get_stats(slot=tmp)
+                except Exception as exc:
+                    notes_out.append(f"Skipped pair ({e1.target_id}, {e2.target_id}): {exc}")
+                    continue
+
+                out.append(
+                    _make_pairwise_item(
+                        e1,
+                        e2,
+                        base_dps=base_dps,
+                        after_dps=after.effective_dps,
+                        base_ehp=base_ehp,
+                        after_ehp=after.total_ehp,
+                    )
                 )
-            )
 
     out.sort(
         key=lambda p: (

@@ -4,9 +4,7 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
 from typing import Any
 
 __all__ = [
@@ -14,6 +12,7 @@ __all__ = [
     "DEFAULT_LARGE_PAYLOAD_THRESHOLD_BYTES",
     "EmptySlotsInfo",
     "compute_empty_slots_summary",
+    "format_build_stats_compact",
     "large_payload_stderr_hint",
     "project_ninja_character",
     "project_pob_audit",
@@ -110,7 +109,7 @@ _TWO_HAND_MACE_BASE_HINTS: tuple[str, ...] = ("greathammer", "greatclub", "maul"
 _TWO_HAND_SWORD_BASE_HINTS: tuple[str, ...] = ("greatsword", "greatblade", "longsword", "claymore")
 _TWO_HAND_AXE_BASE_HINTS: tuple[str, ...] = ("greataxe", "halberd", "glaive")
 
-_NON_ALNUM_SPACE_RE = re.compile(r"[^a-z0-9]+")
+_NON_ALNUM_SPACE_RE: Any = None
 
 _BUILD_STATS_LOW_FREQ_KEYS: frozenset[str] = frozenset(
     {
@@ -232,15 +231,48 @@ _NINJA_RAW_BLOB_KEYS: frozenset[str] = frozenset(
 )
 
 
-@dataclass(frozen=True, slots=True)
 class EmptySlotsInfo:
-    empty_slots: list[str]
-    occupied_by_2h: bool
-    weapon1_class: str | None
-    summary: str
+    __slots__ = ("empty_slots", "occupied_by_2h", "summary", "weapon1_class")
+
+    def __init__(
+        self,
+        empty_slots: list[str],
+        occupied_by_2h: bool,
+        weapon1_class: str | None,
+        summary: str,
+    ) -> None:
+        object.__setattr__(self, "empty_slots", empty_slots)
+        object.__setattr__(self, "occupied_by_2h", occupied_by_2h)
+        object.__setattr__(self, "weapon1_class", weapon1_class)
+        object.__setattr__(self, "summary", summary)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError(f"{type(self).__name__!r} object is immutable")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, EmptySlotsInfo):
+            return NotImplemented
+        return (
+            self.empty_slots == other.empty_slots
+            and self.occupied_by_2h == other.occupied_by_2h
+            and self.weapon1_class == other.weapon1_class
+            and self.summary == other.summary
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"EmptySlotsInfo(empty_slots={self.empty_slots!r}, "
+            f"occupied_by_2h={self.occupied_by_2h!r}, "
+            f"weapon1_class={self.weapon1_class!r}, summary={self.summary!r})"
+        )
 
 
 def _norm_token(text: str) -> str:
+    global _NON_ALNUM_SPACE_RE
+    if _NON_ALNUM_SPACE_RE is None:
+        import re
+
+        _NON_ALNUM_SPACE_RE = re.compile(r"[^a-z0-9]+")
     cleaned = text.strip().lower().replace("'", "").replace("\u2019", "")
     return _NON_ALNUM_SPACE_RE.sub(" ", cleaned).strip()
 
@@ -980,6 +1012,98 @@ def project_ninja_character(payload: dict[str, Any], *, full: bool = False) -> d
             "or use poe2_pob_import_character / --load-pob to load into a PoB2 slot."
         )
     return out
+
+
+def format_build_stats_compact(data: Mapping[str, Any], *, title: str | None = None) -> str:
+    """Format a crisp, scannable <=340B human/Markdown build stats summary (pure stdlib)."""
+    lvl = data.get("level")
+    cls = data.get("class_name") or "Unknown"
+    asc = data.get("ascendancy_name") or "None"
+    slot = data.get("slot", "main")
+    skill = data.get("main_skill") or "unknown"
+    sg = data.get("calculated_skill_group")
+    ws = data.get("weapon_set")
+    src_sg = data.get("source_skill_group")
+    ctx_parts: list[str] = []
+    if sg is not None:
+        ctx_parts.append(f"SG#{sg}")
+    if ws is not None:
+        ctx_parts.append(f"WS{ws}")
+    if src_sg is not None and src_sg != sg:
+        ctx_parts.append(f"saved SG#{src_sg}")
+    ctx_str = f" ({', '.join(ctx_parts)})" if ctx_parts else ""
+    prefix = f"{title}: " if title and title != "PoB2 Build Stats" else ""
+
+    eff_dps = float(data.get("effective_dps") or 0.0)
+    ehp = float(data.get("total_ehp") or 0.0)
+    life = float(data.get("life") or 0.0)
+    es = float(data.get("energy_shield") or 0.0)
+    mana = float(data.get("mana") or 0.0)
+
+    if data.get("spirit_calculated"):
+        sp_res = int(data.get("spirit_reserved") or 0)
+        sp_tot = int(data.get("spirit_total") or 0)
+        sp_free = int(data.get("spirit_unreserved") or 0)
+        spirit_str = f"{sp_res}/{sp_tot} ({sp_free:+d})"
+    else:
+        spirit_str = "n/a"
+
+    fr = float(data.get("fire_resist") or 0.0)
+    cr = float(data.get("cold_resist") or 0.0)
+    lr = float(data.get("lightning_resist") or 0.0)
+    chaos_val = float(data.get("chaos_resist") or 0.0)
+    chaos_str = "CI" if data.get("chaos_immune") else f"{chaos_val:.0f}%"
+
+    lines: list[str] = [
+        f"{prefix}Lv{lvl} {cls}/{asc} [{slot}] · {skill}{ctx_str}",
+        f"DPS {eff_dps:,.0f} | EHP {ehp:,.0f} | Life {life:,.0f} / ES {es:,.0f} / Mana {mana:,.0f}",
+        f"Spirit {spirit_str} | Res {fr:.0f}/{cr:.0f}/{lr:.0f}/{chaos_str}",
+    ]
+
+    phys_hit = float(data.get("phys_max_hit") or 0.0)
+    ele_hits = [
+        float(data.get(k) or 0.0)
+        for k in ("fire_max_hit", "cold_max_hit", "lightning_max_hit")
+        if float(data.get(k) or 0.0) > 0.0
+    ]
+    chaos_hit = float(data.get("chaos_max_hit") or 0.0)
+    hit_parts: list[str] = []
+    if phys_hit > 0:
+        hit_parts.append(f"Phys {phys_hit:,.0f}")
+    if ele_hits:
+        hit_parts.append(f"Ele {min(ele_hits):,.0f}")
+    if chaos_hit > 0:
+        hit_parts.append(f"Chaos {chaos_hit:,.0f}")
+    if hit_parts:
+        lines.append("MaxHit " + " / ".join(hit_parts))
+
+    def_parts: list[str] = []
+    ev = float(data.get("evasion") or 0.0)
+    arm = float(data.get("armour") or 0.0)
+    blk = float(data.get("block_chance") or 0.0)
+    defl = float(data.get("deflection_chance") or 0.0)
+    if ev > 0:
+        def_parts.append(f"Ev {ev:,.0f}")
+    if arm > 0:
+        def_parts.append(f"Arm {arm:,.0f}")
+    if blk > 0:
+        def_parts.append(f"Blk {blk:.0f}%")
+    if defl > 0:
+        def_parts.append(f"Defl {defl:.0f}%")
+    ms_mod = float(data.get("movement_speed_mod") or 0.0)
+    atk_spd = float(data.get("attack_cast_speed") or 0.0)
+    if ms_mod > 0:
+        def_parts.append(f"Move {ms_mod:.2f}x")
+    if atk_spd > 0:
+        def_parts.append(f"Spd {atk_spd:.2f}/s")
+    if def_parts:
+        lines.append(" | ".join(def_parts))
+
+    empty_summary = str(data.get("empty_slots_summary") or "").strip()
+    if empty_summary.startswith("Empty slots:"):
+        lines.append(empty_summary)
+
+    return "\n".join(lines)
 
 
 def large_payload_stderr_hint(

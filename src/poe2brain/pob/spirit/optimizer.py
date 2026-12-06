@@ -4,15 +4,15 @@
 
 from __future__ import annotations
 
+import json
 import math
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal
 
 from poe2brain.knowledge.db import GamedataDB
-from poe2brain.knowledge.service import KnowledgeService
 from poe2brain.models.builds import BuildStats, QuestRewardStatus
-from poe2brain.pob.optimizer import explain_calc
 from poe2brain.pob.spirit.knapsack import solve_spirit_knapsack
 from poe2brain.pob.spirit.models import (
     SpiritBreakdownEntry,
@@ -29,12 +29,50 @@ from poe2brain.pob.spirit.scoring import (
     _detect_archetype,
     _lookup_skill_mechanics,
     _score_spirit_skill,
-    measure_spirit_skills_in_pob,
+    probe_spirit_impacts_in_pob,
 )
 from poe2brain.pob.stats import _to_build_stats
 
 if TYPE_CHECKING:
+    from poe2brain.knowledge.service import KnowledgeService
     from poe2brain.pob.service import BuildService
+
+
+class _SpiritKnowledgeView:
+    """Lightweight SQLite view for Spirit optimizer without importing KnowledgeService/httpx."""
+
+    __slots__ = ("db",)
+
+    def __init__(self, db: GamedataDB) -> None:
+        self.db = db
+
+    def inspect_augment(self, query: str, limit: int = 4) -> list[Any]:
+        q_norm = query.strip().replace("\u2019", "'")
+        if not q_norm or limit <= 0:
+            return []
+        rows = self.db.query_all(
+            """
+            SELECT name, slot_effects_json, is_socket_bound
+            FROM augments
+            WHERE is_live_poe2 = 1
+              AND name NOT LIKE '[DNT%'
+              AND lower(name) = lower(?)
+            LIMIT ?
+            """,
+            (q_norm, limit),
+        )
+        hits: list[Any] = []
+        for r in rows:
+            bound = bool(r["is_socket_bound"])
+            hits.append(
+                SimpleNamespace(
+                    name=str(r["name"]),
+                    slot_effects=json.loads(r["slot_effects_json"] or "{}"),
+                    is_socket_bound=bound,
+                    can_overwrite_in_socket=not bound,
+                )
+            )
+        return hits
 
 
 def _matches_weapon_set(ws_label: str, target_ws: Literal[1, 2]) -> bool:
@@ -352,29 +390,37 @@ def optimize_spirit_reservations(
         if isinstance(sg, Mapping) and sg.get("index") is not None
     }
 
-    spirit_sources: list[SpiritSourceRow] = []
-    try:
-        calc_report = explain_calc(service, "Spirit", slot=slot)
-        for mod in calc_report.modifiers:
-            if mod.stat_name != "Spirit":
-                continue
-            if isinstance(mod.value, (int, float)) and float(mod.value) != 0.0:
-                spirit_sources.append(
-                    SpiritSourceRow(
-                        source_type=mod.source_type,
-                        source_label=mod.source_label,
-                        amount=round(float(mod.value), 2),
-                        mod_type=mod.mod_type,
-                    )
-                )
-    except Exception as exc:
-        notes.append(f"Spirit provenance breakdown unavailable: {exc}")
-
     archetype = _detect_archetype(stats, skills_block, items)
     all_reservations: list[SpiritSkillReservation] = []
+    spirit_sources: list[SpiritSourceRow] = []
 
     with GamedataDB() as db:
-        ks = KnowledgeService(db=db)
+        ks: Any = _SpiritKnowledgeView(db)
+
+        # Pre-detect item-granted Spirit skills so duplicate manual groups skip redundant probing
+        # (their score is always 0.5 regardless of PoB2 measurement).
+        granted_skill_ws: dict[str, list[str]] = {}
+        for sr in raw_reservations:
+            if not isinstance(sr, Mapping) or not sr.get("skillName"):
+                continue
+            if not bool(sr.get("enabled", True)):
+                continue
+            sk_low = str(sr["skillName"]).strip().lower()
+            g_idx_sr = int(sr["groupIndex"]) if sr.get("groupIndex") is not None else None
+            bd_sr = (
+                bd_by_group_label.get((g_idx_sr, sk_low))
+                if g_idx_sr is not None
+                else None
+            )
+            is_grant = bool(
+                (bd_sr and (bd_sr.item_granted or bd_sr.no_reservation or bd_sr.source_item_name))
+                or sr.get("itemGranted")
+                or sr.get("noReservation")
+                or sr.get("sourceItemName")
+            )
+            if is_grant:
+                ws_g = _normalize_ws_label(sr.get("weaponSet"))
+                granted_skill_ws.setdefault(sk_low, []).append(ws_g)
 
         equipped_to_probe: list[tuple[str, int]] = []
         probed_groups: set[int] = set()
@@ -386,9 +432,26 @@ def optimize_spirit_reservations(
                 if g_probe in probed_groups:
                     continue
                 ws_lbl_probe = _normalize_ws_label(sr.get("weaponSet"))
-                if _matches_weapon_set(ws_lbl_probe, target_ws):
-                    probed_groups.add(g_probe)
-                    equipped_to_probe.append((str(sr["skillName"]), g_probe))
+                if not _matches_weapon_set(ws_lbl_probe, target_ws):
+                    continue
+                sk_low = str(sr["skillName"]).strip().lower()
+                bd_sr = bd_by_group_label.get((g_probe, sk_low))
+                is_grant = bool(
+                    (
+                        bd_sr
+                        and (bd_sr.item_granted or bd_sr.no_reservation or bd_sr.source_item_name)
+                    )
+                    or sr.get("itemGranted")
+                    or sr.get("noReservation")
+                    or sr.get("sourceItemName")
+                )
+                if (not is_grant) and any(
+                    _weapon_sets_overlap(ws_lbl_probe, gws)
+                    for gws in granted_skill_ws.get(sk_low, ())
+                ):
+                    continue
+                probed_groups.add(g_probe)
+                equipped_to_probe.append((str(sr["skillName"]), g_probe))
 
         candidates_to_probe: list[tuple[str, list[str]]] = []
         for raw_cand in candidate_skills or []:
@@ -399,13 +462,46 @@ def optimize_spirit_reservations(
             if sql_c is not None and sql_c > 0:
                 candidates_to_probe.append((res_c, stypes_c))
 
-        measured_impacts = measure_spirit_skills_in_pob(
+        measured_impacts, raw_spirit_sources = probe_spirit_impacts_in_pob(
             service,
             slot,
             stats,
             equipped_groups=equipped_to_probe,
             candidate_skills=candidates_to_probe,
+            include_spirit_sources=True,
         )
+
+        if raw_spirit_sources is not None:
+            for row in raw_spirit_sources:
+                amt = row.get("amount")
+                if isinstance(amt, (int, float)) and float(amt) != 0.0:
+                    spirit_sources.append(
+                        SpiritSourceRow(
+                            source_type=str(row.get("sourceType") or "Other"),
+                            source_label=str(row.get("sourceLabel") or ""),
+                            amount=round(float(amt), 2),
+                            mod_type=str(row.get("modType") or "BASE"),
+                        )
+                    )
+        else:
+            try:
+                from poe2brain.pob.optimizer import explain_calc
+
+                calc_report = explain_calc(service, "Spirit", slot=slot)
+                for mod in calc_report.modifiers:
+                    if mod.stat_name != "Spirit":
+                        continue
+                    if isinstance(mod.value, (int, float)) and float(mod.value) != 0.0:
+                        spirit_sources.append(
+                            SpiritSourceRow(
+                                source_type=mod.source_type,
+                                source_label=mod.source_label,
+                                amount=round(float(mod.value), 2),
+                                mod_type=mod.mod_type,
+                            )
+                        )
+            except Exception as exc:
+                notes.append(f"Spirit provenance breakdown unavailable: {exc}")
 
         raw_built: list[tuple[SpiritSkillReservation, list[str], int, bool]] = []
         for sr in raw_reservations:

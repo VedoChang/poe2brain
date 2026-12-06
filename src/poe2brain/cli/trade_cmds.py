@@ -6,22 +6,70 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from pydantic import TypeAdapter
-from rich.table import Table
 
 from poe2brain.cli.common import JsonOpt, _read_item_input, _run_cli, console
 from poe2brain.config import DEFAULT_LEAGUE
-from poe2brain.knowledge.zh_aliases import require_text_for_socket_query
-from poe2brain.mcp_server import (
-    execute_find_upgrades,
-    execute_plan_upgrades,
-    execute_scan_arbitrage,
-    execute_triage_dump,
-    get_economy_service,
-    get_trade_advisor,
-)
 from poe2brain.pob.budget import BudgetObjective, BudgetOffer
-from poe2brain.trade import parse_clipboard_item, parsed_item_to_pob2_text
+
+
+def Table(*args: Any, **kwargs: Any) -> Any:
+    from rich.table import Table as _RichTable
+
+    return _RichTable(*args, **kwargs)
+
+
+def TypeAdapter(*args: Any, **kwargs: Any) -> Any:
+    from pydantic import TypeAdapter as _PydanticTypeAdapter
+
+    return _PydanticTypeAdapter(*args, **kwargs)
+
+
+def require_text_for_socket_query(*args: Any, **kwargs: Any) -> Any:
+    from poe2brain.knowledge.zh_aliases import require_text_for_socket_query as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def parse_clipboard_item(*args: Any, **kwargs: Any) -> Any:
+    from poe2brain.trade.item_parser import parse_clipboard_item as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def parsed_item_to_pob2_text(*args: Any, **kwargs: Any) -> Any:
+    from poe2brain.trade.item_parser import parsed_item_to_pob2_text as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def _mcp() -> Any:
+    from poe2brain import mcp_server
+
+    return mcp_server
+
+
+def execute_find_upgrades(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return dict(_mcp().execute_find_upgrades(*args, **kwargs))
+
+
+def execute_plan_upgrades(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return dict(_mcp().execute_plan_upgrades(*args, **kwargs))
+
+
+def execute_scan_arbitrage(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return dict(_mcp().execute_scan_arbitrage(*args, **kwargs))
+
+
+def execute_triage_dump(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return dict(_mcp().execute_triage_dump(*args, **kwargs))
+
+
+def get_economy_service() -> Any:
+    return _mcp().get_economy_service()
+
+
+def get_trade_advisor() -> Any:
+    return _mcp().get_trade_advisor()
 
 econ_app = typer.Typer(
     help="Pillar 3a: Live PoE2 currency & unique economy (Exalted = 1.0).",

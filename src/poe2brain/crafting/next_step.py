@@ -4,24 +4,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-import httpx
 from pydantic import Field
 
 from poe2brain.config import DEFAULT_LEAGUE, GameRealm, get_game_realm
-from poe2brain.crafting.hypergraph import (
-    HypergraphSspSolver,
-    JackpotSpec,
-    _estimate_jackpot_resale_ex,
-    _guard_removed_lever_in_target,
-    parse_flex_expression,
-    parse_jackpot_expression,
-)
-from poe2brain.crafting.planner import (
-    CraftingPlanner,
-    PriceBook,
-)
 from poe2brain.crafting.pool import (
     CraftingMod,
     CraftingState,
@@ -31,11 +18,11 @@ from poe2brain.crafting.pool import (
     TargetSpec,
     exact_three_choice_unveil_prob,
 )
-from poe2brain.crafting.profit_pricing import build_sanitized_crafting_prices
 from poe2brain.models.common import AffixSide, Poe2Model
 from poe2brain.models.items import ItemRarity
-from poe2brain.trade.economy import EconomyService
-from poe2brain.trade.item_parser import parse_clipboard_item
+
+if TYPE_CHECKING:
+    from poe2brain.crafting.planner import CraftingPlanner
 
 __all__ = [
     "CraftNextOption",
@@ -149,16 +136,73 @@ class CraftSweetspotReport(Poe2Model):
     warnings: list[str] = Field(default_factory=list)
 
 
+_EMPTY_EE2_BUNDLE: Any = None
+
+
+def _parse_item_for_crafting(item_text: str, engine: ModPoolEngine) -> tuple[Any, CraftingState]:
+    """Parse clipboard text into `(ParsedItem, CraftingState)` without loading EE2 trade stats.
+
+    `ModPoolEngine.parse_state_from_item` matches mods directly against SQLite `mod_tiers`,
+    so loading the 100ms Trade2 EE2 stat bundle is only needed as a fallback when a Magic item's
+    affixed name cannot be resolved directly by `engine.resolve_base`.
+    """
+    global _EMPTY_EE2_BUNDLE
+    from pathlib import Path
+
+    from poe2brain.trade.ee2_bundle import EE2Bundle
+    from poe2brain.trade.item_parser import parse_clipboard_item
+
+    if _EMPTY_EE2_BUNDLE is None:
+        _EMPTY_EE2_BUNDLE = EE2Bundle(
+            data_dir=Path("."),
+            manifest={},
+            stats=[],
+            items=[],
+            remnants={},
+            item_drops=[],
+            stat_by_match_str={},
+            stat_by_ref={},
+            items_by_name={},
+            items_by_any_name={},
+            base_item_names_desc=[],
+            trade_tag_by_name={},
+            augment_by_trade_id={},
+            official_stats_by_domain={},
+            official_stats_flat=[],
+        )
+
+    parsed_item = parse_clipboard_item(item_text, bundle=_EMPTY_EE2_BUNDLE)
+    try:
+        state = engine.parse_state_from_item(parsed_item)
+        return parsed_item, state
+    except ValueError:
+        if parsed_item.rarity == ItemRarity.MAGIC:
+            parsed_full = parse_clipboard_item(item_text)
+            return parsed_full, engine.parse_state_from_item(parsed_full)
+        raise
+
+
 def _resolve_currency_prices(
     league: str,
     *,
     offline_prices: bool,
 ) -> tuple[dict[str, float], str, list[str]]:
     if offline_prices or get_game_realm() == GameRealm.CN:
-        prices, _, _, source, anomalies = build_sanitized_crafting_prices(None, league)
-        if get_game_realm() == GameRealm.CN and not offline_prices:
-            source = "offline_reference_0.5.5_not_tencent_prices"
-        return prices, source, anomalies
+        from poe2brain.crafting.planner import get_reference_crafting_prices
+
+        ref_prices = get_reference_crafting_prices()
+        prices: dict[str, float] = {k: float(v) for k, v in ref_prices.items() if v > 0}
+        source = (
+            "offline_reference_0.5.5_not_tencent_prices"
+            if (get_game_realm() == GameRealm.CN and not offline_prices)
+            else "fallback_reference_0.5.5"
+        )
+        return prices, source, []
+
+    import httpx
+
+    from poe2brain.crafting.profit_pricing import build_sanitized_crafting_prices
+    from poe2brain.trade.economy import EconomyService
 
     try:
         with EconomyService() as econ:
@@ -223,6 +267,17 @@ def _recommend_craft_next_v2(
     max_options: int,
 ) -> CraftNextReport:
     """Hypergraph SSP v2 next-step advisor with `--flex`, `--jackpot`, and stop-loss EV."""
+    from poe2brain.crafting.hypergraph import (
+        HypergraphPlanSolution,
+        HypergraphSspSolver,
+        JackpotSpec,
+        _estimate_jackpot_resale_ex,
+        _guard_removed_lever_in_target,
+        parse_flex_expression,
+        parse_jackpot_expression,
+    )
+    from poe2brain.crafting.planner import PriceBook
+
     wants = [t.strip() for t in target_mods if t and t.strip()]
     flexes = [f.strip() for f in flex_exprs if f and f.strip()]
     jps_raw = [j.strip() for j in jackpot_exprs if j and j.strip()]
@@ -234,8 +289,7 @@ def _recommend_craft_next_v2(
     for w in wants:
         _guard_removed_lever_in_target(engine, w)
 
-    parsed_item = parse_clipboard_item(item_text)
-    state = engine.parse_state_from_item(parsed_item)
+    parsed_item, state = _parse_item_for_crafting(item_text, engine)
     eff_base_cost = float(base_cost_ex) if base_cost_ex is not None else 0.0
     slug = state.base.poe2db_slug
 
@@ -445,13 +499,26 @@ def _recommend_craft_next_v2(
         extra_protected_mods=extra_prot_mods,
         extra_protected_penalty_ex=extra_prot_penalty,
     )
+    defer_frac = bool(not state.has_fractured and solver._actions_rare_frac)
     states, state_to_id, transitions, normal_id, init_id = solver.build_graph(
-        include_normal_anchor=True
+        include_normal_anchor=True,
+        allow_fracture=not defer_frac,
     )
     solver._normal_id_ref = normal_id
     base_pol = solver._build_proper_initial_policy(len(states), transitions, normal_id)
     opt_pol = solver._solve_policy_iteration(states, transitions, normal_id, base_pol)
     opt_met = solver.evaluate_policy_exact(states, transitions, normal_id, opt_pol)
+    if defer_frac and solver._may_fracture_improve(
+        states, opt_met.values_net, opt_met.restart_net_ex
+    ):
+        states, state_to_id, transitions, normal_id, init_id = solver.build_graph(
+            include_normal_anchor=True,
+            allow_fracture=True,
+        )
+        solver._normal_id_ref = normal_id
+        base_pol = solver._build_proper_initial_policy(len(states), transitions, normal_id)
+        opt_pol = solver._solve_policy_iteration(states, transitions, normal_id, base_pol)
+        opt_met = solver.evaluate_policy_exact(states, transitions, normal_id, opt_pol)
 
     restart_ev_ex = (
         round(opt_met.restart_net_ex, 2) if math.isfinite(opt_met.restart_net_ex) else 0.0
@@ -515,8 +582,6 @@ def _recommend_craft_next_v2(
             protect_existing=protect_existing,
             warnings=warnings,
         )
-
-    from poe2brain.crafting.hypergraph import HypergraphPlanSolution
 
     sol = HypergraphPlanSolution(
         states=states,
@@ -793,8 +858,9 @@ def recommend_craft_next(
         if "homogenis" in t_low or "homogeniz" in t_low or "recombinat" in t_low:
             engine.resolve_lever(t)
 
-    parsed_item = parse_clipboard_item(item_text)
-    state = engine.parse_state_from_item(parsed_item)
+    from poe2brain.crafting.planner import PriceBook
+
+    parsed_item, state = _parse_item_for_crafting(item_text, engine)
     eff_base_cost = float(base_cost_ex) if base_cost_ex is not None else 0.0
 
     specs = [engine.resolve_target(state.base.poe2db_slug, t, state.ilvl) for t in targets]

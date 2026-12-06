@@ -28,7 +28,6 @@ from poe2brain.crafting.planner import (
     MdpAction,
     PriceBook,
     _percentile,
-    _tarjan_sccs,
 )
 from poe2brain.crafting.pool import (
     AffixSide,
@@ -138,6 +137,8 @@ class _HyperTransition:
     outcomes: tuple[tuple[int, float], ...]
     extra_penalty_ex: float = 0.0
     collateral_brick_prob: float = 0.0
+    chaos_floor_idx: int = -1
+    chaos_rem_outcomes: tuple[tuple[int, float], ...] = ()
 
 
 @dataclass(slots=True)
@@ -191,6 +192,7 @@ class HypergraphPlanSolution:
                 continue
             act = self.actions[tr.action_idx]
             if act.lever.name == lever_name and tuple(o.name for o in act.omens) == key_om:
+                self.solver.materialize_transition_outcomes(tr)
                 return self._decompose_q(state_id, tr, met)
         return None
 
@@ -315,7 +317,98 @@ def _solve_multi_rhs_linear(
     rows: list[list[tuple[int, float]]],
     rhs_list: list[list[float]],
 ) -> list[list[float]]:
-    """Single-elimination sparse-row Gaussian solver for multiple RHS vectors simultaneously."""
+    """Single-elimination sparse linear solver for multiple RHS vectors simultaneously."""
+    if n == 2:
+        a00 = a01 = a10 = a11 = 0.0
+        for j, val in rows[0]:
+            if j == 0:
+                a00 += val
+            else:
+                a01 += val
+        for j, val in rows[1]:
+            if j == 0:
+                a10 += val
+            else:
+                a11 += val
+        det = a00 * a11 - a01 * a10
+        if abs(det) > 1e-15:
+            inv_det = 1.0 / det
+            return [
+                [
+                    (a11 * vec[0] - a01 * vec[1]) * inv_det,
+                    (-a10 * vec[0] + a00 * vec[1]) * inv_det,
+                ]
+                for vec in rhs_list
+            ]
+
+    # For larger sparse Markov M-matrices (n > 10), sparse-dict elimination avoids O(n^2) zero scans
+    if n > 10:
+        row_dicts: list[dict[int, float]] = []
+        col_rows: list[list[int]] = [[] for _ in range(n)]
+        for i, entries in enumerate(rows):
+            rd: dict[int, float] = {}
+            for j, val in entries:
+                rd[j] = rd.get(j, 0.0) + val
+            row_dicts.append(rd)
+            for j, val in rd.items():
+                if j < i and val != 0.0:
+                    col_rows[j].append(i)
+
+        rhs_sp = [vec[:] for vec in rhs_list]
+        n_rhs = len(rhs_sp)
+        sparse_ok = True
+        upper_rows: list[list[tuple[int, float]]] = [[] for _ in range(n)]
+        diags = [0.0] * n
+
+        for col in range(n):
+            rd_c = row_dicts[col]
+            diag = rd_c.get(col, 0.0)
+            if abs(diag) <= 1e-12:
+                sparse_ok = False
+                break
+            diags[col] = diag
+            inv_d = 1.0 / diag
+            nz_c = [(c, v) for c, v in rd_c.items() if c > col and v != 0.0]
+            upper_rows[col] = nz_c
+            rc_vals = [rhs_sp[k][col] for k in range(n_rhs)]
+
+            # Eliminate col from all lower rows that have a nonzero entry in col
+            seen_r: set[int] = set()
+            for r in col_rows[col]:
+                if r <= col or r in seen_r:
+                    continue
+                seen_r.add(r)
+                rd_r = row_dicts[r]
+                v_rc = rd_r.pop(col, 0.0)
+                if v_rc == 0.0:
+                    continue
+                factor = v_rc * inv_d
+                for c, vc in nz_c:
+                    prev = rd_r.get(c)
+                    nv = (prev if prev is not None else 0.0) - factor * vc
+                    if nv == 0.0:
+                        if prev is not None:
+                            del rd_r[c]
+                    else:
+                        rd_r[c] = nv
+                        if prev is None and c < r:
+                            col_rows[c].append(r)
+                for k in range(n_rhs):
+                    rhs_sp[k][r] -= factor * rc_vals[k]
+
+        if sparse_ok:
+            sols_sp = [[0.0] * n for _ in range(n_rhs)]
+            for r in range(n - 1, -1, -1):
+                inv_d = 1.0 / diags[r]
+                nz_tail = upper_rows[r]
+                for k in range(n_rhs):
+                    acc = rhs_sp[k][r]
+                    sk = sols_sp[k]
+                    for c, v in nz_tail:
+                        acc -= v * sk[c]
+                    sk[r] = acc * inv_d
+            return sols_sp
+
     mat: list[list[float]] = [[0.0] * n for _ in range(n)]
     for i, entries in enumerate(rows):
         row_i = mat[i]
@@ -369,6 +462,82 @@ def _solve_multi_rhs_linear(
                 acc -= v * sk[c]
             sk[r] = acc * inv_d
     return sols
+
+
+def _tarjan_sccs_active(
+    n_nodes: int,
+    active_nodes: list[int],
+    active_outs: list[tuple[tuple[int, float], ...] | None],
+    indices: list[int],
+) -> list[list[int]]:
+    """Iterative Tarjan SCC over ONLY `active_nodes` (sink nodes pre-marked `indices[s] == -2`).
+
+    Returns SCCs in reverse topological order (dependencies before dependents).
+    """
+    index_counter = 0
+    lowlink = [0] * n_nodes
+    on_stack = [False] * n_nodes
+    stack: list[int] = []
+    sccs: list[list[int]] = []
+
+    for start in active_nodes:
+        if indices[start] != -1:
+            continue
+        outs_start = active_outs[start]
+        indices[start] = lowlink[start] = index_counter
+        index_counter += 1
+        stack.append(start)
+        on_stack[start] = True
+        call_stack: list[tuple[int, int, tuple[tuple[int, float], ...]]] = [
+            (start, 0, outs_start if outs_start is not None else ())
+        ]
+
+        while call_stack:
+            v, edge_i, nbrs = call_stack[-1]
+            n_nbrs = len(nbrs)
+            advanced = False
+            while edge_i < n_nbrs:
+                w = nbrs[edge_i][0]
+                edge_i += 1
+                if w == 0:
+                    continue
+                iw = indices[w]
+                if iw == -2:
+                    continue
+                if iw == -1:
+                    call_stack[-1] = (v, edge_i, nbrs)
+                    indices[w] = lowlink[w] = index_counter
+                    index_counter += 1
+                    stack.append(w)
+                    on_stack[w] = True
+                    outs_w = active_outs[w]
+                    call_stack.append((w, 0, outs_w if outs_w is not None else ()))
+                    advanced = True
+                    break
+                if on_stack[w] and iw < lowlink[v]:
+                    lowlink[v] = iw
+            if not advanced:
+                call_stack.pop()
+                if lowlink[v] == indices[v]:
+                    w = stack.pop()
+                    on_stack[w] = False
+                    if w == v:
+                        sccs.append([v])
+                    else:
+                        comp = [w]
+                        while True:
+                            w = stack.pop()
+                            on_stack[w] = False
+                            comp.append(w)
+                            if w == v:
+                                break
+                        sccs.append(comp)
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    lv = lowlink[v]
+                    if lv < lowlink[parent]:
+                        lowlink[parent] = lv
+    return sccs
 
 
 class HypergraphSspSolver:
@@ -570,11 +739,95 @@ class HypergraphSspSolver:
         self._no_tags_cache: dict[int, tuple[str, ...]] = {}
         self._pool_cache: dict[tuple[Any, ...], _HyperPoolBucket] = {}
         self._single_draw_cache: dict[tuple[Any, ...], list[tuple[HyperState, float]]] = {}
+        self._single_draw_core_cache: dict[
+            tuple[Any, ...],
+            list[tuple[int, int, int, int, int, int, bool, int, bool, float]],
+        ] = {}
         self._alchemy_cache: dict[AffixSide | None, list[tuple[HyperState, float]]] = {}
         self._unveil_cache: dict[
             tuple[Any, ...],
             tuple[float, list[tuple[int, float]], list[tuple[int, float]], float, float],
         ] = {}
+
+        # Precomputed bitmask LUTs for O(1) inner-loop lookups
+        self._k2: int = 2 * self.k
+        self._use_lut: bool = self.k <= 12
+        if self._use_lut:
+            n_masks = 1 << self.k
+            is_goal_l: list[bool] = [False] * n_masks
+            active_l: list[int] = [0] * n_masks
+            need_p_l: list[bool] = [False] * n_masks
+            need_s_l: list[bool] = [False] * n_masks
+            prog_l: list[int] = [0] * n_masks
+            mp_l: list[int] = [0] * n_masks
+            ms_l: list[int] = [0] * n_masks
+            mp_idxs_l: list[tuple[int, ...]] = [()] * n_masks
+            ms_idxs_l: list[tuple[int, ...]] = [()] * n_masks
+            min_lvl_l: list[int] = [999] * n_masks
+            has_imp = self.imp_prot_p + self.imp_prot_s > 0
+            imp_lvl = self.imp_min_lvl
+            for m in range(n_masks):
+                # Side counts, index tuples & min level
+                pi_list: list[int] = []
+                si_list: list[int] = []
+                ml = imp_lvl if has_imp else 999
+                for i in range(self.k):
+                    if m & (1 << i):
+                        if self.spec_is_prefix[i]:
+                            pi_list.append(i)
+                        else:
+                            si_list.append(i)
+                        rl = self.spec_hit_req_lvls[i]
+                        if rl < ml:
+                            ml = rl
+                mp_l[m] = len(pi_list)
+                ms_l[m] = len(si_list)
+                mp_idxs_l[m] = tuple(pi_list)
+                ms_idxs_l[m] = tuple(si_list)
+                min_lvl_l[m] = ml
+
+                # Goal / progress / active target mask
+                ok = (m & self.want_mask) == self.want_mask
+                act_m = self.want_mask & ~m
+                score = (m & self.want_mask).bit_count()
+                for grp in self.flex_groups:
+                    cnt = (m & grp.atom_mask).bit_count()
+                    if cnt < grp.required_count:
+                        ok = False
+                        act_m |= grp.atom_mask & ~m
+                        score += cnt
+                    else:
+                        score += grp.required_count
+                is_goal_l[m] = ok
+                active_l[m] = act_m
+                prog_l[m] = score
+                need_p_l[m] = any(
+                    (act_m & (1 << i)) and self.spec_is_prefix[i] for i in range(self.k)
+                )
+                need_s_l[m] = any(
+                    (act_m & (1 << i)) and not self.spec_is_prefix[i] for i in range(self.k)
+                )
+            self._is_goal_lut: tuple[bool, ...] = tuple(is_goal_l)
+            self._active_mask_lut: tuple[int, ...] = tuple(active_l)
+            self._need_p_lut: tuple[bool, ...] = tuple(need_p_l)
+            self._need_s_lut: tuple[bool, ...] = tuple(need_s_l)
+            self._goal_progress_lut: tuple[int, ...] = tuple(prog_l)
+            self._mask_p_cnt: tuple[int, ...] = tuple(mp_l)
+            self._mask_s_cnt: tuple[int, ...] = tuple(ms_l)
+            self._mask_p_idxs: tuple[tuple[int, ...], ...] = tuple(mp_idxs_l)
+            self._mask_s_idxs: tuple[tuple[int, ...], ...] = tuple(ms_idxs_l)
+            self._min_lvl_lut: tuple[int, ...] = tuple(min_lvl_l)
+        else:
+            self._is_goal_lut = ()
+            self._active_mask_lut = ()
+            self._need_p_lut = ()
+            self._need_s_lut = ()
+            self._goal_progress_lut = ()
+            self._mask_p_cnt = ()
+            self._mask_s_cnt = ()
+            self._mask_p_idxs = ()
+            self._mask_s_idxs = ()
+            self._min_lvl_lut = ()
 
         self.actions: list[MdpAction] = self._compile_actions()
         self._actions_normal = [
@@ -602,9 +855,17 @@ class HypergraphSspSolver:
         self._actions_rare_bone = [
             a for a in self.actions if a.kind == OperatorKind.DESECRATION_BONE
         ]
+        self._chaos_floors: tuple[int, ...] = tuple(
+            sorted({a.floor for a in self._actions_rare_chaos})
+        )
+        self._chaos_floor_to_idx: dict[int, int] = {
+            fl: idx for idx, fl in enumerate(self._chaos_floors)
+        }
+        self._chaos_add_outs: list[list[tuple[tuple[int, float], ...] | None]] = []
+        self._pi_layout_cache: dict[tuple[int, int, int | None], Any] = {}
         # Exact symmetry quotient classes across flex atoms with identical transition distributions
         self._sym_classes: tuple[tuple[int, ...], ...] = self._detect_symmetry_classes()
-        self._canon_cache: dict[tuple[int, int, int], tuple[int, int, int]] = {}
+        self._canon_cache: dict[int, tuple[int, int, int]] = {}
 
     def _detect_symmetry_classes(self) -> tuple[tuple[int, ...], ...]:
         """Group probabilistically isomorphic non-want flex atoms for lossless state compression."""
@@ -716,6 +977,8 @@ class HypergraphSspSolver:
             )
 
     def is_goal(self, hit_mask: int) -> bool:
+        if self._use_lut:
+            return self._is_goal_lut[hit_mask]
         if (hit_mask & self.want_mask) != self.want_mask:
             return False
         for grp in self.flex_groups:
@@ -724,6 +987,8 @@ class HypergraphSspSolver:
         return True
 
     def _goal_progress_score(self, hit_mask: int) -> int:
+        if self._use_lut:
+            return self._goal_progress_lut[hit_mask]
         score = (hit_mask & self.want_mask).bit_count()
         for grp in self.flex_groups:
             score += min(grp.required_count, (hit_mask & grp.atom_mask).bit_count())
@@ -734,6 +999,8 @@ class HypergraphSspSolver:
 
     def _active_target_mask(self, hit_mask: int) -> int:
         """Bitmask of atoms that still contribute to reaching the goal from `hit_mask`."""
+        if self._use_lut:
+            return self._active_mask_lut[hit_mask]
         active = self.want_mask & ~hit_mask
         for grp in self.flex_groups:
             if (hit_mask & grp.atom_mask).bit_count() < grp.required_count:
@@ -744,11 +1011,24 @@ class HypergraphSspSolver:
         self, hit_mask: int, blocked_mask: int, locked_hit_mask: int = 0
     ) -> tuple[int, int, int]:
         """Clear irrelevant blocked bits and apply exact symmetry quotient over flex classes."""
-        ckey = (hit_mask, blocked_mask, locked_hit_mask)
+        if not self._sym_classes:
+            active = (
+                self._active_mask_lut[hit_mask]
+                if self._use_lut
+                else self._active_target_mask(hit_mask)
+            )
+            return (
+                hit_mask,
+                blocked_mask & active & self.track_blocked_mask & ~hit_mask,
+                locked_hit_mask & hit_mask,
+            )
+        ckey = (hit_mask << self._k2) | (blocked_mask << self.k) | locked_hit_mask
         cached = self._canon_cache.get(ckey)
         if cached is not None:
             return cached
-        active = self._active_target_mask(hit_mask)
+        active = (
+            self._active_mask_lut[hit_mask] if self._use_lut else self._active_target_mask(hit_mask)
+        )
         clean_blk = blocked_mask & active & self.track_blocked_mask & ~hit_mask
         clean_lock = locked_hit_mask & hit_mask
         h_out = hit_mask
@@ -800,6 +1080,14 @@ class HypergraphSspSolver:
         return res
 
     def _mask_side_counts(self, hit_mask: int, blocked_mask: int) -> tuple[int, int, int, int]:
+        if self._use_lut:
+            blk_only = blocked_mask & ~hit_mask
+            return (
+                self._mask_p_cnt[hit_mask],
+                self._mask_s_cnt[hit_mask],
+                self._mask_p_cnt[blk_only],
+                self._mask_s_cnt[blk_only],
+            )
         hp = hs = bp = bs = 0
         for i in range(self.k):
             bit = 1 << i
@@ -816,6 +1104,8 @@ class HypergraphSspSolver:
         return hp, hs, bp, bs
 
     def _min_hit_req_lvl(self, hit_mask: int, locked_hit_mask: int) -> int:
+        if self._use_lut:
+            return self._min_lvl_lut[hit_mask & ~locked_hit_mask]
         lvls = [
             self.spec_hit_req_lvls[i]
             for i in range(self.k)
@@ -841,7 +1131,11 @@ class HypergraphSspSolver:
         unfrac_hits = (hit_mask & ~locked_hit_mask).bit_count() + self.imp_prot_p + self.imp_prot_s
         if unfrac_hits <= 0:
             return False
-        hit_p, hit_s, _, _ = self._mask_side_counts(hit_mask, blocked_mask)
+        if self._use_lut:
+            hit_p = self._mask_p_cnt[hit_mask]
+            hit_s = self._mask_s_cnt[hit_mask]
+        else:
+            hit_p, hit_s, _, _ = self._mask_side_counts(hit_mask, blocked_mask)
         rem_nonhits = (p_cnt - hit_p - self.imp_prot_p - self.fixed_frac_junk_p) + (
             s_cnt - hit_s - self.imp_prot_s - self.fixed_frac_junk_s
         )
@@ -1281,9 +1575,16 @@ class HypergraphSspSolver:
         self._pool_cache[key] = bucket
         return bucket
 
-    def _single_draw_dist(
+    def _single_draw_core(
         self,
-        state: HyperState,
+        hit_mask: int,
+        blocked_mask: int,
+        p_cnt: int,
+        s_cnt: int,
+        jp_idx: int,
+        has_frac: bool,
+        locked_mask: int,
+        can_w: bool,
         *,
         next_rarity_int: int,
         side_con: AffixSide | None,
@@ -1291,28 +1592,46 @@ class HypergraphSspSolver:
         use_catalyst: bool = False,
         junk_subtract_p: float = 0.0,
         junk_subtract_s: float = 0.0,
-    ) -> list[tuple[HyperState, float]]:
+    ) -> list[tuple[int, int, int, int, int, int, bool, int, bool, float]]:
+        """Desecration-independent single-draw outcome distribution.
+
+        Returns tuples `(next_rarity_int, nhit, nblk, np, ns, njp, has_frac, nlock, ncw, prob)`
+        so callers with different `desec` flags share the exact same cached probability table.
+        """
         use_cache = junk_subtract_p == 0.0 and junk_subtract_s == 0.0
         if use_cache:
-            ckey = (state, next_rarity_int, side_con, floor, use_catalyst)
-            cached = self._single_draw_cache.get(ckey)
+            ckey = (
+                hit_mask,
+                blocked_mask,
+                p_cnt,
+                s_cnt,
+                jp_idx,
+                has_frac,
+                locked_mask,
+                can_w,
+                next_rarity_int,
+                side_con,
+                floor,
+                use_catalyst,
+            )
+            cached = self._single_draw_core_cache.get(ckey)
             if cached is not None:
                 return cached
 
-        _, hit_mask, blocked_mask, p_cnt, s_cnt, desec, jp_idx, has_frac, locked_mask, can_w = state
         max_p = 1 if next_rarity_int == 1 else self.max_p
         max_s = 1 if next_rarity_int == 1 else self.max_s
         open_p = p_cnt < max_p and side_con != AffixSide.SUFFIX
         open_s = s_cnt < max_s and side_con != AffixSide.PREFIX
         if not open_p and not open_s:
             if use_cache:
-                self._single_draw_cache[ckey] = []
+                self._single_draw_core_cache[ckey] = []
             return []
 
         no_tags = self._no_tags_for_hit_mask(hit_mask)
+        occ_mask = hit_mask | blocked_mask
         bucket = self._get_pool_bucket(
             no_tags,
-            hit_mask | blocked_mask,
+            occ_mask,
             jp_idx,
             source_pool="normal",
             floor=floor,
@@ -1324,34 +1643,36 @@ class HypergraphSspSolver:
         ws = (bucket.w_s - bucket.junk_s + eff_js) if open_s else 0.0
         w_tot = wp + ws
         if w_tot <= 0.0:
+            if use_cache:
+                self._single_draw_core_cache[ckey] = []
             return []
 
         inv_w = 1.0 / w_tot
-        dist: dict[HyperState, float] = {}
-
-        def _add_prob(st: HyperState, pr: float) -> None:
-            if pr > 0.0:
-                dist[st] = dist.get(st, 0.0) + pr
+        dist: dict[tuple[int, int, int, int, int, int, bool, int, bool], float] = {}
 
         active_mask = self._active_target_mask(hit_mask)
         min_hit_lvl = self._min_hit_req_lvl(hit_mask, locked_mask)
         extra_junk_p = 0.0
         extra_junk_s = 0.0
+        hit_w = bucket.hit_w
+        blk_w = bucket.blk_w
+        spec_is_prefix = self.spec_is_prefix
+        track_blk = self.track_blocked_mask
 
         for i in range(self.k):
             bit = 1 << i
-            if (hit_mask | blocked_mask) & bit:
+            if occ_mask & bit:
                 continue
-            is_p = self.spec_is_prefix[i]
-            if is_p and not open_p:
-                continue
-            if not is_p and not open_s:
+            is_p = spec_is_prefix[i]
+            if is_p:
+                if not open_p:
+                    continue
+            elif not open_s:
                 continue
 
-            hw = bucket.hit_w[i]
-            bw = bucket.blk_w[i]
+            hw = hit_w[i]
+            bw = blk_w[i]
 
-            # If atom belongs to an already-satisfied flex group, treat draws as regular junk
             if not (active_mask & bit):
                 if is_p:
                     extra_junk_p += hw + bw
@@ -1359,8 +1680,8 @@ class HypergraphSspSolver:
                     extra_junk_s += hw + bw
                 continue
 
-            np = p_cnt + (1 if is_p else 0)
-            ns = s_cnt + (0 if is_p else 1)
+            np = p_cnt + 1 if is_p else p_cnt
+            ns = s_cnt if is_p else s_cnt + 1
 
             if hw > 0:
                 nhit, nblk, nlock = self._canonicalize_masks(
@@ -1369,13 +1690,11 @@ class HypergraphSspSolver:
                 ncw = self._canonicalize_whittle(
                     next_rarity_int, nhit, nblk, np, ns, has_frac, nlock, can_w
                 )
-                _add_prob(
-                    (next_rarity_int, nhit, nblk, np, ns, desec, jp_idx, has_frac, nlock, ncw),
-                    hw * inv_w,
-                )
+                st_k = (next_rarity_int, nhit, nblk, np, ns, jp_idx, has_frac, nlock, ncw)
+                dist[st_k] = dist.get(st_k, 0.0) + hw * inv_w
 
             if bw > 0:
-                if self.track_blocked_mask & bit:
+                if track_blk & bit:
                     nhit2, nblk2, nlock2 = self._canonicalize_masks(
                         hit_mask, blocked_mask | bit, locked_mask
                     )
@@ -1387,128 +1706,142 @@ class HypergraphSspSolver:
                     ncw2 = self._canonicalize_whittle(
                         next_rarity_int, nhit2, nblk2, np, ns, has_frac, nlock2, cw_cand
                     )
-                    _add_prob(
-                        (
-                            next_rarity_int,
-                            nhit2,
-                            nblk2,
-                            np,
-                            ns,
-                            desec,
-                            jp_idx,
-                            has_frac,
-                            nlock2,
-                            ncw2,
-                        ),
-                        bw * inv_w,
-                    )
+                    st_k2 = (next_rarity_int, nhit2, nblk2, np, ns, jp_idx, has_frac, nlock2, ncw2)
+                    dist[st_k2] = dist.get(st_k2, 0.0) + bw * inv_w
+                elif is_p:
+                    extra_junk_p += bw
                 else:
-                    if is_p:
-                        extra_junk_p += bw
-                    else:
-                        extra_junk_s += bw
+                    extra_junk_s += bw
 
         # Jackpot mod draws
-        for j in range(self.n_jackpots):
-            jw_j = bucket.jackpot_w[j]
-            if jw_j <= 0:
-                continue
-            is_p = self.jackpot_is_prefix[j]
-            if is_p and not open_p:
-                continue
-            if not is_p and not open_s:
-                continue
-            np = p_cnt + (1 if is_p else 0)
-            ns = s_cnt + (0 if is_p else 1)
-            # Keep the higher-value jackpot (smaller index since sorted desc by resale_ex)
-            njp = j if (jp_idx < 0 or j < jp_idx) else jp_idx
-            ncw = self._canonicalize_whittle(
-                next_rarity_int, hit_mask, blocked_mask, np, ns, has_frac, locked_mask, can_w
-            )
-            _add_prob(
-                (
+        if self.n_jackpots:
+            jp_w = bucket.jackpot_w
+            jp_is_p = self.jackpot_is_prefix
+            for j in range(self.n_jackpots):
+                jw_j = jp_w[j]
+                if jw_j <= 0:
+                    continue
+                is_p = jp_is_p[j]
+                if is_p:
+                    if not open_p:
+                        continue
+                    np = p_cnt + 1
+                    ns = s_cnt
+                else:
+                    if not open_s:
+                        continue
+                    np = p_cnt
+                    ns = s_cnt + 1
+                njp = j if (jp_idx < 0 or j < jp_idx) else jp_idx
+                ncw = self._canonicalize_whittle(
+                    next_rarity_int, hit_mask, blocked_mask, np, ns, has_frac, locked_mask, can_w
+                )
+                st_kj = (
                     next_rarity_int,
                     hit_mask,
                     blocked_mask,
                     np,
                     ns,
-                    desec,
                     njp,
                     has_frac,
                     locked_mask,
                     ncw,
-                ),
-                jw_j * inv_w,
-            )
+                )
+                dist[st_kj] = dist.get(st_kj, 0.0) + jw_j * inv_w
 
         # Regular junk draws
+        need_whittle_split = next_rarity_int == 2 and not can_w and min_hit_lvl < 999
         for is_p, jw in ((True, eff_jp + extra_junk_p), (False, eff_js + extra_junk_s)):
             if jw <= 0.0:
                 continue
-            np = p_cnt + (1 if is_p else 0)
-            ns = s_cnt + (0 if is_p else 1)
+            np = p_cnt + 1 if is_p else p_cnt
+            ns = s_cnt if is_p else s_cnt + 1
             pr = jw * inv_w
-            if next_rarity_int == 2 and not can_w and min_hit_lvl < 999:
+            if need_whittle_split:
                 p_low = bucket.low_junk_frac(is_p, min_hit_lvl)
                 if p_low > 0.0:
                     cw_yes = self._canonicalize_whittle(
                         next_rarity_int, hit_mask, blocked_mask, np, ns, has_frac, locked_mask, True
                     )
-                    _add_prob(
-                        (
-                            next_rarity_int,
-                            hit_mask,
-                            blocked_mask,
-                            np,
-                            ns,
-                            desec,
-                            jp_idx,
-                            has_frac,
-                            locked_mask,
-                            cw_yes,
-                        ),
-                        pr * p_low,
-                    )
-                if p_low < 1.0:
-                    _add_prob(
-                        (
-                            next_rarity_int,
-                            hit_mask,
-                            blocked_mask,
-                            np,
-                            ns,
-                            desec,
-                            jp_idx,
-                            has_frac,
-                            locked_mask,
-                            False,
-                        ),
-                        pr * (1.0 - p_low),
-                    )
-            else:
-                ncw = self._canonicalize_whittle(
-                    next_rarity_int, hit_mask, blocked_mask, np, ns, has_frac, locked_mask, can_w
-                )
-                _add_prob(
-                    (
+                    st_ky = (
                         next_rarity_int,
                         hit_mask,
                         blocked_mask,
                         np,
                         ns,
-                        desec,
                         jp_idx,
                         has_frac,
                         locked_mask,
-                        ncw,
-                    ),
-                    pr,
+                        cw_yes,
+                    )
+                    dist[st_ky] = dist.get(st_ky, 0.0) + pr * p_low
+                if p_low < 1.0:
+                    st_kn = (
+                        next_rarity_int,
+                        hit_mask,
+                        blocked_mask,
+                        np,
+                        ns,
+                        jp_idx,
+                        has_frac,
+                        locked_mask,
+                        False,
+                    )
+                    dist[st_kn] = dist.get(st_kn, 0.0) + pr * (1.0 - p_low)
+            else:
+                ncw = self._canonicalize_whittle(
+                    next_rarity_int, hit_mask, blocked_mask, np, ns, has_frac, locked_mask, can_w
                 )
+                st_k = (
+                    next_rarity_int,
+                    hit_mask,
+                    blocked_mask,
+                    np,
+                    ns,
+                    jp_idx,
+                    has_frac,
+                    locked_mask,
+                    ncw,
+                )
+                dist[st_k] = dist.get(st_k, 0.0) + pr
 
-        res_list = list(dist.items())
+        res_list = [(*k, p) for k, p in dist.items() if p > 0.0]
         if use_cache:
-            self._single_draw_cache[ckey] = res_list
+            self._single_draw_core_cache[ckey] = res_list
         return res_list
+
+    def _single_draw_dist(
+        self,
+        state: HyperState,
+        *,
+        next_rarity_int: int,
+        side_con: AffixSide | None,
+        floor: int,
+        use_catalyst: bool = False,
+        junk_subtract_p: float = 0.0,
+        junk_subtract_s: float = 0.0,
+    ) -> list[tuple[HyperState, float]]:
+        _, hit_mask, blocked_mask, p_cnt, s_cnt, desec, jp_idx, has_frac, locked_mask, can_w = state
+        core = self._single_draw_core(
+            hit_mask,
+            blocked_mask,
+            p_cnt,
+            s_cnt,
+            jp_idx,
+            has_frac,
+            locked_mask,
+            can_w,
+            next_rarity_int=next_rarity_int,
+            side_con=side_con,
+            floor=floor,
+            use_catalyst=use_catalyst,
+            junk_subtract_p=junk_subtract_p,
+            junk_subtract_s=junk_subtract_s,
+        )
+        return [
+            ((r, hm, bm, np, ns, desec, njp, hf, nl, ncw), pr)
+            for (r, hm, bm, np, ns, njp, hf, nl, ncw, pr) in core
+        ]
 
     def _alchemy_dist(self, side_con: AffixSide | None) -> list[tuple[HyperState, float]]:
         cached = self._alchemy_cache.get(side_con)
@@ -1668,20 +2001,31 @@ class HypergraphSspSolver:
 
         # Removable items on each side:
         # unfractured hits, blocked mods, active jackpot mod, implicit protected mods, regular junk
-        unfrac_hits_p = [
-            i
-            for i in range(self.k)
-            if (hit_mask & (1 << i)) and not (locked_mask & (1 << i)) and self.spec_is_prefix[i]
-        ]
-        unfrac_hits_s = [
-            i
-            for i in range(self.k)
-            if (hit_mask & (1 << i)) and not (locked_mask & (1 << i)) and not self.spec_is_prefix[i]
-        ]
-        blks_p = [i for i in range(self.k) if (blocked_mask & (1 << i)) and self.spec_is_prefix[i]]
-        blks_s = [
-            i for i in range(self.k) if (blocked_mask & (1 << i)) and not self.spec_is_prefix[i]
-        ]
+        if self._use_lut:
+            unfrac_m = hit_mask & ~locked_mask
+            unfrac_hits_p = self._mask_p_idxs[unfrac_m]
+            unfrac_hits_s = self._mask_s_idxs[unfrac_m]
+            blks_p = self._mask_p_idxs[blocked_mask]
+            blks_s = self._mask_s_idxs[blocked_mask]
+        else:
+            unfrac_hits_p = tuple(
+                i
+                for i in range(self.k)
+                if (hit_mask & (1 << i)) and not (locked_mask & (1 << i)) and self.spec_is_prefix[i]
+            )
+            unfrac_hits_s = tuple(
+                i
+                for i in range(self.k)
+                if (hit_mask & (1 << i))
+                and not (locked_mask & (1 << i))
+                and not self.spec_is_prefix[i]
+            )
+            blks_p = tuple(
+                i for i in range(self.k) if (blocked_mask & (1 << i)) and self.spec_is_prefix[i]
+            )
+            blks_s = tuple(
+                i for i in range(self.k) if (blocked_mask & (1 << i)) and not self.spec_is_prefix[i]
+            )
 
         jp_on_p = 1 if (jp_idx >= 0 and self.jackpot_is_prefix[jp_idx]) else 0
         jp_on_s = 1 if (jp_idx >= 0 and not self.jackpot_is_prefix[jp_idx]) else 0
@@ -2399,11 +2743,30 @@ class HypergraphSspSolver:
                 return True
         return False
 
+    def materialize_transition_outcomes(
+        self, tr: _HyperTransition
+    ) -> tuple[tuple[int, float], ...]:
+        """Materialize flat `(nid, prob)` outcomes for a factored Chaos transition on demand."""
+        if tr.outcomes or tr.chaos_floor_idx < 0:
+            return tr.outcomes
+        adds = self._chaos_add_outs[tr.chaos_floor_idx]
+        acc: dict[int, float] = {}
+        for rid, p_rem in tr.chaos_rem_outcomes:
+            sub = adds[rid]
+            if sub is None:
+                continue
+            for nid, p2 in sub:
+                acc[nid] = acc.get(nid, 0.0) + p_rem * p2
+        outs = tuple(acc.items())
+        tr.outcomes = outs
+        return outs
+
     def build_graph(
         self,
         *,
         include_normal_anchor: bool = False,
         max_states: int = 8000,
+        allow_fracture: bool = True,
     ) -> tuple[
         list[HyperState | None],
         dict[HyperState, int],
@@ -2416,9 +2779,17 @@ class HypergraphSspSolver:
         state_to_id: dict[HyperState, int] = {}
         transitions: list[list[_HyperTransition]] = [[]]
         queue: deque[int] = deque()
+        fracture_frontier: list[int] = []
+
+        use_lut = self._use_lut
+        is_goal_lut = self._is_goal_lut
+        can_restart = self.can_restart
+        brick_restart_id: int | None = None
+        init_abs = self.abstract_state(self.init_state)
 
         def _intern(st: HyperState) -> int:
-            if self.is_goal(st[1]):
+            hm = st[1]
+            if is_goal_lut[hm] if use_lut else self.is_goal(hm):
                 return _TERM_ID
             sid = state_to_id.get(st)
             if sid is not None:
@@ -2432,17 +2803,182 @@ class HypergraphSspSolver:
             queue.append(sid)
             return sid
 
+        def _intern_or_brick(st: HyperState) -> int:
+            nonlocal brick_restart_id
+            hm = st[1]
+            if is_goal_lut[hm] if use_lut else self.is_goal(hm):
+                return _TERM_ID
+            if can_restart and st[7] and st[8] == 0 and st != init_abs:
+                if brick_restart_id is None:
+                    if len(states) >= max_states:
+                        return -1
+                    brick_restart_id = len(states)
+                    states.append(st)
+                    state_to_id[st] = brick_restart_id
+                    transitions.append([])
+                return brick_restart_id
+            sid = state_to_id.get(st)
+            if sid is not None:
+                return sid
+            if len(states) >= max_states:
+                return -1
+            sid = len(states)
+            states.append(st)
+            state_to_id[st] = sid
+            transitions.append([])
+            queue.append(sid)
+            return sid
+
         normal_abs: HyperState = (0, 0, 0, 0, 0, 0, -1, False, 0, False)
-        init_abs = self.abstract_state(self.init_state)
 
         normal_id: int | None = None
-        if self.can_restart or include_normal_anchor or init_abs[0] == 0:
+        if can_restart or include_normal_anchor or init_abs[0] == 0:
             normal_id = _intern(normal_abs)
         init_id = _intern(init_abs)
 
         min_trans = min((a.cost_ex for a in self._actions_normal), default=1.0)
         min_fresh_rare_cost = self.base_cost_ex + min_trans + 3.0
-        brick_restart_id: int | None = None
+
+        # Factored Chaos tables: intermediate removal states -> per-floor single-draw outcomes
+        n_chaos_floors = len(self._chaos_floors)
+        chaos_floors = self._chaos_floors
+        chaos_floor_to_idx = self._chaos_floor_to_idx
+        rem_state_to_id: dict[HyperState, int] = {}
+        rem_states: list[HyperState] = []
+        # Sentinel: False = not yet computed, None = overflowed max_states, tuple = computed
+        chaos_add_raw: list[list[Any]] = [[] for _ in range(n_chaos_floors)]
+
+        def _get_rem_id(st_rem: HyperState) -> int:
+            rid = rem_state_to_id.get(st_rem)
+            if rid is None:
+                rid = len(rem_states)
+                rem_states.append(st_rem)
+                rem_state_to_id[st_rem] = rid
+                for f_list in chaos_add_raw:
+                    f_list.append(False)
+            return rid
+
+        def _ensure_chaos_add(f_idx: int, rid: int) -> tuple[tuple[int, float], ...] | None:
+            cached = chaos_add_raw[f_idx][rid]
+            if cached is not False:
+                return cached
+            st_rem = rem_states[rid]
+            desec_r = st_rem[5]
+            core = self._single_draw_core(
+                st_rem[1],
+                st_rem[2],
+                st_rem[3],
+                st_rem[4],
+                st_rem[6],
+                st_rem[7],
+                st_rem[8],
+                st_rem[9],
+                next_rarity_int=2,
+                side_con=None,
+                floor=chaos_floors[f_idx],
+                use_catalyst=False,
+            )
+            if not core:
+                nid = _intern_or_brick(st_rem)
+                res = None if nid < 0 else ((nid, 1.0),)
+            else:
+                acc_c: dict[int, float] = {}
+                overflow = False
+                for r, hm, bm, np, ns, njp, hf, nl, ncw, pr in core:
+                    if use_lut and is_goal_lut[hm]:
+                        acc_c[0] = acc_c.get(0, 0.0) + pr
+                        continue
+                    nid = _intern_or_brick((r, hm, bm, np, ns, desec_r, njp, hf, nl, ncw))
+                    if nid < 0:
+                        overflow = True
+                        break
+                    acc_c[nid] = acc_c.get(nid, 0.0) + pr
+                res = None if (overflow or not acc_c) else tuple(acc_c.items())
+            chaos_add_raw[f_idx][rid] = res
+            return res
+
+        need_p_lut = self._need_p_lut
+        need_s_lut = self._need_s_lut
+        active_mask_lut = self._active_mask_lut
+
+        def _add_direct_core(
+            st_cur: HyperState,
+            st_trs_out: list[_HyperTransition],
+            act: MdpAction,
+            next_rarity_int: int,
+            side_con: AffixSide | None,
+            use_cat: bool = False,
+        ) -> None:
+            core = self._single_draw_core(
+                st_cur[1],
+                st_cur[2],
+                st_cur[3],
+                st_cur[4],
+                st_cur[6],
+                st_cur[7],
+                st_cur[8],
+                st_cur[9],
+                next_rarity_int=next_rarity_int,
+                side_con=side_con,
+                floor=act.floor,
+                use_catalyst=use_cat,
+            )
+            if not core:
+                return
+            desec_c = st_cur[5]
+            acc_ids: dict[int, float] = {}
+            for r, hm, bm, np, ns, njp, hf, nl, ncw, pr in core:
+                if use_lut and is_goal_lut[hm]:
+                    acc_ids[0] = acc_ids.get(0, 0.0) + pr
+                    continue
+                nid = _intern_or_brick((r, hm, bm, np, ns, desec_c, njp, hf, nl, ncw))
+                if nid < 0:
+                    return
+                acc_ids[nid] = acc_ids.get(nid, 0.0) + pr
+            if acc_ids:
+                st_trs_out.append(
+                    _HyperTransition(
+                        action_idx=act.action_idx,
+                        cost_ex=act.cost_ex,
+                        outcomes=tuple(acc_ids.items()),
+                        extra_penalty_ex=0.0,
+                        collateral_brick_prob=0.0,
+                    )
+                )
+
+        def _add_general_action(
+            st_cur: HyperState,
+            st_trs_out: list[_HyperTransition],
+            rem_cache_cur: dict[
+                tuple[AffixSide | None, bool, bool],
+                tuple[list[tuple[HyperState, float]], float, float],
+            ],
+            act: MdpAction,
+        ) -> None:
+            expanded = self._expand_action(st_cur, act, rem_cache_cur)
+            if expanded is None:
+                return
+            raw_outcomes, extra_pen, collat = expanded
+            if not raw_outcomes:
+                return
+            acc_ids: dict[int, float] = {}
+            for nxt_st, prob in raw_outcomes:
+                if prob <= 0.0:
+                    continue
+                nid = _intern_or_brick(nxt_st)
+                if nid < 0:
+                    return
+                acc_ids[nid] = acc_ids.get(nid, 0.0) + prob
+            if acc_ids:
+                st_trs_out.append(
+                    _HyperTransition(
+                        action_idx=act.action_idx,
+                        cost_ex=act.cost_ex,
+                        outcomes=tuple(acc_ids.items()),
+                        extra_penalty_ex=extra_pen,
+                        collateral_brick_prob=collat,
+                    )
+                )
 
         while queue:
             sid = queue.popleft()
@@ -2466,11 +3002,8 @@ class HypergraphSspSolver:
             if not is_init_node and self._is_dead_on_zero_hits(st):
                 continue
 
-            # Exact jackpot decision-node compression: when a non-init state lands a jackpot,
-            # the crafter either stops & sells immediately (_SELL_JACKPOT_ACTION) OR chooses to
-            # keep crafting by forfeiting the standalone jackpot sale (0-cost edge to jp_idx=-1).
-            # This preserves exact Bellman optimality while eliminating the Jx state blowup!
-            if self.can_restart and jp_idx >= 0 and not is_init_node:
+            # Exact jackpot decision-node compression
+            if can_restart and jp_idx >= 0 and not is_init_node:
                 if hit_mask != 0:
                     cont_st: HyperState = (
                         rarity_int,
@@ -2497,122 +3030,389 @@ class HypergraphSspSolver:
                         ]
                 continue
 
-            active_mask = self._active_target_mask(hit_mask)
-            need_p = any((active_mask & (1 << i)) and self.spec_is_prefix[i] for i in range(self.k))
-            need_s = any(
-                (active_mask & (1 << i)) and not self.spec_is_prefix[i] for i in range(self.k)
-            )
-            zero_hit_restartable = self.can_restart and hit_mask == 0 and not is_init_node
-
-            cand_acts: list[MdpAction] = []
-            if rarity_int == 0:
-                cand_acts.extend(self._actions_normal)
-            elif rarity_int == 1:
-                for a in self._actions_magic:
-                    if a.kind == OperatorKind.ANNUL and not is_init_node and hit_mask == 0:
-                        continue
-                    if a.kind == OperatorKind.ALCHEMY and hit_mask != 0:
-                        continue
-                    if (
-                        a.kind == OperatorKind.REGAL
-                        and zero_hit_restartable
-                        and a.cost_ex > min_fresh_rare_cost
-                    ):
-                        continue
-                    cand_acts.append(a)
+            if use_lut:
+                active_mask = active_mask_lut[hit_mask]
+                need_p = need_p_lut[hit_mask]
+                need_s = need_s_lut[hit_mask]
             else:
-                # Rare state actions
-                for a in self._actions_rare_exalt:
-                    if not is_init_node:
-                        if a.side_con == AffixSide.PREFIX and not need_p:
-                            continue
-                        if a.side_con == AffixSide.SUFFIX and not need_s:
-                            continue
-                        if zero_hit_restartable and a.cost_ex > min_fresh_rare_cost:
-                            continue
-                    cand_acts.append(a)
-
-                # Chaos & Annul: skip on zero-hit restartable states (restarting dominates)
-                if is_init_node or not zero_hit_restartable:
-                    for a in self._actions_rare_chaos:
-                        if a.has_whittling and not can_w:
-                            continue
-                        if (
-                            not is_init_node
-                            and hit_mask == 0
-                            and a.cost_ex > min_fresh_rare_cost * 2
-                        ):
-                            continue
-                        cand_acts.append(a)
-                    for a in self._actions_rare_annul:
-                        if a.has_light and desec == 0:
-                            continue
-                        cand_acts.append(a)
-                    for a in self._actions_rare_perf:
-                        if a.forced_target_idx is not None and not (
-                            active_mask & (1 << a.forced_target_idx)
-                        ):
-                            continue
-                        cand_acts.append(a)
-                    if not has_frac and hit_mask != 0 and p_cnt + s_cnt >= 4:
-                        cand_acts.extend(self._actions_rare_frac)
-
-                if desec == 0 and not has_frac:
-                    for a in self._actions_rare_bone:
-                        if not is_init_node:
-                            if a.side_con == AffixSide.PREFIX and not need_p:
-                                continue
-                            if a.side_con == AffixSide.SUFFIX and not need_s:
-                                continue
-                            if zero_hit_restartable and a.cost_ex > min_fresh_rare_cost:
-                                continue
-                        cand_acts.append(a)
+                active_mask = self._active_target_mask(hit_mask)
+                need_p = any(
+                    (active_mask & (1 << i)) and self.spec_is_prefix[i] for i in range(self.k)
+                )
+                need_s = any(
+                    (active_mask & (1 << i)) and not self.spec_is_prefix[i] for i in range(self.k)
+                )
+            zero_hit_restartable = can_restart and hit_mask == 0 and not is_init_node
 
             rem_cache: dict[
                 tuple[AffixSide | None, bool, bool],
                 tuple[list[tuple[HyperState, float]], float, float],
             ] = {}
+            rem_id_cache: dict[
+                tuple[AffixSide | None, bool],
+                tuple[tuple[tuple[int, float], ...], float, float] | None,
+            ] = {}
             st_trs: list[_HyperTransition] = []
 
-            for act in cand_acts:
-                expanded = self._expand_action(st, act, rem_cache)
-                if expanded is None:
-                    continue
-                raw_outcomes, extra_pen, collat = expanded
-                if not raw_outcomes:
-                    continue
-                acc_ids: dict[int, float] = {}
-                overflowed = False
-                for nxt_st, prob in raw_outcomes:
-                    if prob <= 0.0:
-                        continue
-                    if self.can_restart and nxt_st[7] and nxt_st[8] == 0 and nxt_st != init_abs:
-                        if brick_restart_id is None:
-                            brick_restart_id = len(states)
-                            states.append(nxt_st)
-                            state_to_id[nxt_st] = brick_restart_id
-                            transitions.append([])
-                        nid = brick_restart_id
+            if rarity_int == 0:
+                for a in self._actions_normal:
+                    if a.kind == OperatorKind.TRANSMUTE:
+                        _add_direct_core(st, st_trs, a, 1, None)
                     else:
-                        nid = _intern(nxt_st)
-                    if nid < 0:
-                        overflowed = True
-                        break
-                    acc_ids[nid] = acc_ids.get(nid, 0.0) + prob
-                if overflowed or not acc_ids:
-                    continue
-                st_trs.append(
-                    _HyperTransition(
-                        action_idx=act.action_idx,
-                        cost_ex=act.cost_ex,
-                        outcomes=tuple(acc_ids.items()),
-                        extra_penalty_ex=extra_pen,
-                        collateral_brick_prob=collat,
-                    )
-                )
+                        _add_general_action(st, st_trs, rem_cache, a)
+            elif rarity_int == 1:
+                for a in self._actions_magic:
+                    kind = a.kind
+                    if kind == OperatorKind.ANNUL and not is_init_node and hit_mask == 0:
+                        continue
+                    if kind == OperatorKind.ALCHEMY and hit_mask != 0:
+                        continue
+                    if (
+                        kind == OperatorKind.REGAL
+                        and zero_hit_restartable
+                        and a.cost_ex > min_fresh_rare_cost
+                    ):
+                        continue
+                    if kind == OperatorKind.AUGMENT:
+                        if p_cnt + s_cnt == 1:
+                            _add_direct_core(st, st_trs, a, 1, None)
+                    elif kind == OperatorKind.REGAL:
+                        _add_direct_core(st, st_trs, a, 2, a.side_con)
+                    else:
+                        _add_general_action(st, st_trs, rem_cache, a)
+            else:
+                # Rare state actions: Exalt (skip when full; skip side-omen when 1 side full)
+                has_open_p = p_cnt < self.max_p
+                has_open_s = s_cnt < self.max_s
+                if has_open_p or has_open_s:
+                    both_open = has_open_p and has_open_s
+                    open_total = (self.max_p - p_cnt) + (self.max_s - s_cnt)
+                    for a in self._actions_rare_exalt:
+                        if not is_init_node:
+                            if a.side_con is not None:
+                                if not both_open:
+                                    continue
+                                if a.side_con == AffixSide.PREFIX and not need_p:
+                                    continue
+                                if a.side_con == AffixSide.SUFFIX and not need_s:
+                                    continue
+                            if a.has_greater_exalt and open_total <= 1:
+                                continue
+                            if zero_hit_restartable and a.cost_ex > min_fresh_rare_cost:
+                                continue
+                        if a.has_greater_exalt:
+                            _add_general_action(st, st_trs, rem_cache, a)
+                        else:
+                            _add_direct_core(st, st_trs, a, 2, a.side_con, a.has_catalysing)
+
+                # Chaos (factored!), Annul, Perfect Essence, Fracture
+                if is_init_node or not zero_hit_restartable:
+                    both_sides_present = p_cnt > 0 and s_cnt > 0
+                    for a in self._actions_rare_chaos:
+                        if a.has_whittling and not can_w:
+                            continue
+                        if not is_init_node:
+                            if a.side_con is not None and not both_sides_present:
+                                continue
+                            if hit_mask == 0 and a.cost_ex > min_fresh_rare_cost * 2:
+                                continue
+                        ckey_r = (a.side_con, a.has_whittling)
+                        cached_rem = rem_id_cache.get(ckey_r)
+                        if cached_rem is None and ckey_r not in rem_id_cache:
+                            rkey = (a.side_con, a.has_whittling, False)
+                            if rkey in rem_cache:
+                                rem_out, pen, col = rem_cache[rkey]
+                            else:
+                                rem_out, pen, col = self._removal_dist(
+                                    st,
+                                    side_con=a.side_con,
+                                    has_whittling=a.has_whittling,
+                                    has_light=False,
+                                )
+                                rem_cache[rkey] = (rem_out, pen, col)
+                            if not rem_out:
+                                rem_id_cache[ckey_r] = None
+                                cached_rem = None
+                            else:
+                                rids_tup = tuple(
+                                    (_get_rem_id(st_r), p_r) for st_r, p_r in rem_out if p_r > 0.0
+                                )
+                                cached_rem = (rids_tup, pen, col) if rids_tup else None
+                                rem_id_cache[ckey_r] = cached_rem
+                        if cached_rem is None:
+                            continue
+                        rids_tup, pen, col = cached_rem
+                        f_idx = chaos_floor_to_idx[a.floor]
+                        overflow_c = False
+                        for rid, _ in rids_tup:
+                            if _ensure_chaos_add(f_idx, rid) is None:
+                                overflow_c = True
+                                break
+                        if overflow_c:
+                            continue
+                        st_trs.append(
+                            _HyperTransition(
+                                action_idx=a.action_idx,
+                                cost_ex=a.cost_ex,
+                                outcomes=(),
+                                extra_penalty_ex=pen,
+                                collateral_brick_prob=col,
+                                chaos_floor_idx=f_idx,
+                                chaos_rem_outcomes=rids_tup,
+                            )
+                        )
+
+                    for a in self._actions_rare_annul:
+                        if a.has_light and desec not in (1, 2):
+                            continue
+                        if not is_init_node and a.side_con is not None and not both_sides_present:
+                            continue
+                        rkey = (a.side_con, False, a.has_light)
+                        if rkey in rem_cache:
+                            rem_out, pen, col = rem_cache[rkey]
+                        else:
+                            rem_out, pen, col = self._removal_dist(
+                                st,
+                                side_con=a.side_con,
+                                has_whittling=False,
+                                has_light=a.has_light,
+                            )
+                            rem_cache[rkey] = (rem_out, pen, col)
+                        if not rem_out:
+                            continue
+                        acc_ids: dict[int, float] = {}
+                        overflow_a = False
+                        for nxt_st, prob in rem_out:
+                            if prob <= 0.0:
+                                continue
+                            nid = _intern_or_brick(nxt_st)
+                            if nid < 0:
+                                overflow_a = True
+                                break
+                            acc_ids[nid] = acc_ids.get(nid, 0.0) + prob
+                        if not overflow_a and acc_ids:
+                            st_trs.append(
+                                _HyperTransition(
+                                    action_idx=a.action_idx,
+                                    cost_ex=a.cost_ex,
+                                    outcomes=tuple(acc_ids.items()),
+                                    extra_penalty_ex=pen,
+                                    collateral_brick_prob=col,
+                                )
+                            )
+                    for a in self._actions_rare_perf:
+                        if a.forced_target_idx is not None and not (
+                            active_mask & (1 << a.forced_target_idx)
+                        ):
+                            continue
+                        _add_general_action(st, st_trs, rem_cache, a)
+                    if not has_frac and hit_mask != 0 and p_cnt + s_cnt >= 4:
+                        if allow_fracture:
+                            for a in self._actions_rare_frac:
+                                _add_general_action(st, st_trs, rem_cache, a)
+                        elif self._actions_rare_frac:
+                            fracture_frontier.append(sid)
+
+                if desec == 0 and not has_frac and (has_open_p or has_open_s):
+                    both_open = has_open_p and has_open_s
+                    for a in self._actions_rare_bone:
+                        if not is_init_node:
+                            if a.side_con is not None:
+                                if not both_open:
+                                    continue
+                                if a.side_con == AffixSide.PREFIX and not need_p:
+                                    continue
+                                if a.side_con == AffixSide.SUFFIX and not need_s:
+                                    continue
+                            if zero_hit_restartable and a.cost_ex > min_fresh_rare_cost:
+                                continue
+                        _add_general_action(st, st_trs, rem_cache, a)
+
             transitions[sid] = st_trs
 
+        # Finalize factored Chaos add table (replacing any uncomputed False with None)
+        self._chaos_add_outs = [
+            [None if entry is False else entry for entry in f_list] for f_list in chaos_add_raw
+        ]
+        self._fracture_frontier = fracture_frontier
         return states, state_to_id, transitions, normal_id, init_id
+
+    def _may_fracture_improve(
+        self,
+        states: list[HyperState | None],
+        values_net: list[float],
+        r_val: float,
+    ) -> bool:
+        """Return True if Fracturing Orb could possibly improve ANY state over `values_net`.
+
+        Uses a rigorous optimistic lower bound V_god[hit_mask] <= V*(st_f) on a tiny 2^k DAG,
+        accounting for occupied-junk-family denominator shrinkage, jackpots, essences, bones,
+        and Greater Exaltation. If False, excluding `has_frac=True` is 100% mathematically lossless.
+        """
+        frontier = getattr(self, "_fracture_frontier", None)
+        if not frontier or not self._actions_rare_frac:
+            return False
+        if not self.can_restart or not math.isfinite(r_val):
+            return True
+
+        min_frac_cost = min(a.cost_ex for a in self._actions_rare_frac)
+        n_jp = self.n_jackpots
+        max_eff_credit = min(max(self.jackpot_resales), 0.95 * r_val) if n_jp else 0.0
+        min_sell_q = (r_val - max_eff_credit) if n_jp else r_val
+
+        # Fast rejection if even with V*(st_f) = 0 no state beats values_net[s]
+        cand_states: list[tuple[int, int, float, float]] = []
+        for s in frontier:
+            st = states[s]
+            assert st is not None
+            hm = st[1]
+            tot_m = st[3] + st[4]
+            n_hits = hm.bit_count()
+            p_miss = (tot_m - n_hits) / tot_m
+            if min_frac_cost + p_miss * r_val < values_net[s] - 1e-6:
+                cand_states.append((s, hm, p_miss, n_hits / tot_m))
+        if not cand_states:
+            return False
+
+        # Compute rigorous V_god[hit_mask] <= V*(st_f) bottom-up over reachable hit_masks
+        if self.k > 10:
+            return True
+
+        # Precompute top-(max_side-1) non-target family weights for denominator shrinkage
+        n_masks = 1 << self.k
+        v_god: list[float] = [0.0] * n_masks
+        masks_desc = sorted(range(n_masks), key=lambda m: -m.bit_count())
+
+        # Collect distinct rare add/swap action categories to upper-bound single-step leave prob
+        exalt_floors: dict[tuple[int, bool], float] = {}
+        greater_exalt_floors: dict[tuple[int, bool], float] = {}
+        for a in self._actions_rare_exalt:
+            key_f = (a.floor, a.has_catalysing)
+            d = greater_exalt_floors if a.has_greater_exalt else exalt_floors
+            if key_f not in d or a.cost_ex < d[key_f]:
+                d[key_f] = a.cost_ex
+        for a in self._actions_rare_chaos:
+            key_f = (a.floor, False)
+            if key_f not in exalt_floors or a.cost_ex < exalt_floors[key_f]:
+                exalt_floors[key_f] = a.cost_ex
+
+        bone_specs: dict[tuple[str | None, int, bool], float] = {}
+        for a in self._actions_rare_bone:
+            key_b = (a.boss_con, a.floor, a.has_echoes)
+            if key_b not in bone_specs or a.cost_ex < bone_specs[key_b]:
+                bone_specs[key_b] = a.cost_ex
+
+        perf_by_atom: dict[int, float] = {}
+        for a in self._actions_rare_perf:
+            ti = a.forced_target_idx
+            if ti is not None and (ti not in perf_by_atom or a.cost_ex < perf_by_atom[ti]):
+                perf_by_atom[ti] = a.cost_ex
+
+        def _shrink_denom(elig: tuple[tuple[ModEntry, int], ...], max_junk_slots: int) -> int:
+            if max_junk_slots <= 0:
+                return 0
+            fam_w: dict[str, int] = {}
+            for m, w in elig:
+                fam_w[m.family_id] = fam_w.get(m.family_id, 0) + w
+            if len(fam_w) <= max_junk_slots:
+                return sum(fam_w.values())
+            top = sorted(fam_w.values(), reverse=True)[:max_junk_slots]
+            return sum(top)
+
+        for hm in masks_desc:
+            if self.is_goal(hm):
+                v_god[hm] = 0.0
+                continue
+            active = self._active_target_mask(hm)
+            if active == 0:
+                v_god[hm] = 0.0
+                continue
+            min_next_hit = min(v_god[hm | (1 << i)] for i in range(self.k) if active & (1 << i))
+            v_after = min(min_next_hit, min_sell_q)
+            best = min_sell_q
+
+            # Perfect Essence / Alloy deterministic hits
+            for ti, c_perf in perf_by_atom.items():
+                if active & (1 << ti):
+                    cand = c_perf + v_god[hm | (1 << ti)]
+                    if cand < best:
+                        best = cand
+
+            no_tags = self._no_tags_for_hit_mask(hm)
+            for (fl, use_cat), c_ex in exalt_floors.items():
+                b = self._get_pool_bucket(
+                    no_tags, hm, -1, source_pool="normal", floor=fl, use_catalyst=use_cat
+                )
+                hp = sum(
+                    b.hit_w[i]
+                    for i in range(self.k)
+                    if (active & (1 << i)) and self.spec_is_prefix[i]
+                )
+                hs = sum(
+                    b.hit_w[i]
+                    for i in range(self.k)
+                    if (active & (1 << i)) and not self.spec_is_prefix[i]
+                )
+                jpp = (
+                    sum(b.jackpot_w[j] for j in range(n_jp) if self.jackpot_is_prefix[j])
+                    if n_jp
+                    else 0
+                )
+                jps = (
+                    sum(b.jackpot_w[j] for j in range(n_jp) if not self.jackpot_is_prefix[j])
+                    if n_jp
+                    else 0
+                )
+                sh_p = _shrink_denom(b.elig_p, self.max_p - 1)
+                sh_s = _shrink_denom(b.elig_s, self.max_s - 1)
+                wp_min = max(hp + jpp, b.w_p - sh_p)
+                ws_min = max(hs + jps, b.w_s - sh_s)
+                p_leave_p = (hp + jpp) / wp_min if wp_min > 0 else 0.0
+                p_leave_s = (hs + jps) / ws_min if ws_min > 0 else 0.0
+                p_leave = min(1.0, max(p_leave_p, p_leave_s))
+                if p_leave > 0.0:
+                    cand = c_ex / p_leave + v_after
+                    if cand < best:
+                        best = cand
+                c_ge = greater_exalt_floors.get((fl, use_cat))
+                if c_ge is not None and p_leave > 0.0:
+                    p_ge = min(1.0, 2.0 * p_leave)
+                    cand_ge = c_ge / p_ge + v_after
+                    if cand_ge < best:
+                        best = cand_ge
+
+            for (b_tag, fl, h_ech), c_bone in bone_specs.items():
+                p_max_b = 0.0
+                for op, os in ((True, False), (False, True)):
+                    p_any, _, jp_ps, _, _ = self._desecrate_unveil_probs(
+                        no_tags,
+                        hm,
+                        -1,
+                        open_p=op,
+                        open_s=os,
+                        boss_tag=b_tag,
+                        floor=fl,
+                        has_echoes=h_ech,
+                    )
+                    p_tot = p_any + sum(pj for _, pj in jp_ps)
+                    if p_tot > p_max_b:
+                        p_max_b = p_tot
+                p_bone_ub = min(1.0, 1.5 * p_max_b)
+                if p_bone_ub > 0.0:
+                    cand_b = c_bone / p_bone_ub + v_after
+                    if cand_b < best:
+                        best = cand_b
+
+            v_god[hm] = best
+
+        for s, hm, p_miss, p_hit in cand_states:
+            st = states[s]
+            assert st is not None
+            v_hit_lb = min(v_god[hm], min_sell_q) if st[6] >= 0 else v_god[hm]
+            q_lb = min_frac_cost + p_miss * r_val + p_hit * v_hit_lb
+            if q_lb < values_net[s] - 1e-6:
+                return True
+        return False
 
     def evaluate_policy_exact(
         self,
@@ -2620,27 +3420,49 @@ class HypergraphSspSolver:
         transitions: list[list[_HyperTransition]],
         normal_id: int | None,
         policy_local: list[int],
+        *,
+        roots: Sequence[int] | None = None,
     ) -> _PolicyEvalMetrics:
         """Exact Tarjan-SCC sparse linear evaluation of cost, jackpot credit, clicks & restarts."""
         n_states = len(states)
-        adj: list[list[int]] = [[] for _ in range(n_states)]
-        for s in range(1, n_states):
-            pl = policy_local[s]
-            if pl >= 0:
-                adj[s] = [nid for nid, _ in transitions[s][pl].outcomes if nid != 0]
-
-        sccs = _tarjan_sccs(n_states, adj)
+        n_jp = self.n_jackpots
         al_gross = [0.0] * n_states
         al_credit = [0.0] * n_states
         al_clicks = [0.0] * n_states
         be = [0.0] * n_states
-        gammas = [[0.0] * n_states for _ in range(self.n_jackpots)]
+        gammas = [[0.0] * n_states for _ in range(n_jp)]
 
-        for comp in sccs:
-            if len(comp) == 1:
-                s = comp[0]
+        indices = [-1] * n_states
+        indices[0] = -2
+        active_nodes: list[int] = []
+        active_outs: list[tuple[tuple[int, float], ...] | None] = [None] * n_states
+        active_trs: list[_HyperTransition | None] = [None] * n_states
+
+        if roots is not None:
+            # Traverse ONLY states reachable from `roots` under `policy_local`
+            indices = [-2] * n_states
+            seen = [False] * n_states
+            seen[0] = True
+            rq: deque[int] = deque()
+            for r in roots:
+                if r is not None and 0 < r < n_states and not seen[r]:
+                    seen[r] = True
+                    rq.append(r)
+            while rq:
+                s = rq.popleft()
                 pl = policy_local[s]
-                if pl == _RESTART_ACTION:
+                if pl >= 0:
+                    tr = transitions[s][pl]
+                    outs = self.materialize_transition_outcomes(tr)
+                    indices[s] = -1
+                    active_nodes.append(s)
+                    active_outs[s] = outs
+                    active_trs[s] = tr
+                    for nid, _ in outs:
+                        if not seen[nid]:
+                            seen[nid] = True
+                            rq.append(nid)
+                elif pl == _RESTART_ACTION:
                     be[s] = 1.0
                 elif pl == _SELL_JACKPOT_ACTION:
                     st = states[s]
@@ -2648,19 +3470,51 @@ class HypergraphSspSolver:
                     j_idx = st[6]
                     al_credit[s] = self.jackpot_resales[j_idx] if j_idx >= 0 else 0.0
                     be[s] = 1.0
-                    if 0 <= j_idx < self.n_jackpots:
+                    if 0 <= j_idx < n_jp:
                         gammas[j_idx][s] = 1.0
-                elif pl < 0:
-                    al_gross[s] = _INF
                 else:
+                    al_gross[s] = _INF
+        else:
+            for s in range(1, n_states):
+                pl = policy_local[s]
+                if pl >= 0:
                     tr = transitions[s][pl]
-                    p_self = 0.0
-                    sg = tr.cost_ex + tr.extra_penalty_ex
-                    sc = 0.0
-                    sk = 0.0 if tr.action_idx < 0 else 1.0
-                    sb = 0.0
-                    s_gam = [0.0] * self.n_jackpots
-                    for nid, pr in tr.outcomes:
+                    outs = self.materialize_transition_outcomes(tr)
+                    active_nodes.append(s)
+                    active_outs[s] = outs
+                    active_trs[s] = tr
+                else:
+                    indices[s] = -2
+                    if pl == _RESTART_ACTION:
+                        be[s] = 1.0
+                    elif pl == _SELL_JACKPOT_ACTION:
+                        st = states[s]
+                        assert st is not None
+                        j_idx = st[6]
+                        al_credit[s] = self.jackpot_resales[j_idx] if j_idx >= 0 else 0.0
+                        be[s] = 1.0
+                        if 0 <= j_idx < n_jp:
+                            gammas[j_idx][s] = 1.0
+                    else:
+                        al_gross[s] = _INF
+
+        sccs = _tarjan_sccs_active(n_states, active_nodes, active_outs, indices)
+
+        for comp in sccs:
+            if len(comp) == 1:
+                s = comp[0]
+                tr = active_trs[s]
+                assert tr is not None
+                outs = active_outs[s]
+                assert outs is not None
+                p_self = 0.0
+                sg = tr.cost_ex + tr.extra_penalty_ex
+                sc = 0.0
+                sk = 0.0 if tr.action_idx < 0 else 1.0
+                sb = 0.0
+                if n_jp:
+                    s_gam = [0.0] * n_jp
+                    for nid, pr in outs:
                         if nid == s:
                             p_self += pr
                         elif nid != 0:
@@ -2668,19 +3522,28 @@ class HypergraphSspSolver:
                             sc += pr * al_credit[nid]
                             sk += pr * al_clicks[nid]
                             sb += pr * be[nid]
-                            for j in range(self.n_jackpots):
+                            for j in range(n_jp):
                                 s_gam[j] += pr * gammas[j][nid]
-                    denom = 1.0 - p_self
-                    if denom <= 1e-15:
-                        al_gross[s] = _INF
-                        be[s] = 1.0 if self.can_restart else 0.0
-                    else:
-                        inv_d = 1.0 / denom
-                        al_gross[s] = sg * inv_d
-                        al_credit[s] = sc * inv_d
-                        al_clicks[s] = sk * inv_d
-                        be[s] = sb * inv_d
-                        for j in range(self.n_jackpots):
+                else:
+                    for nid, pr in outs:
+                        if nid == s:
+                            p_self += pr
+                        elif nid != 0:
+                            sg += pr * al_gross[nid]
+                            sk += pr * al_clicks[nid]
+                            sb += pr * be[nid]
+                denom = 1.0 - p_self
+                if denom <= 1e-15:
+                    al_gross[s] = _INF
+                    be[s] = 1.0 if self.can_restart else 0.0
+                else:
+                    inv_d = 1.0 / denom
+                    al_gross[s] = sg * inv_d
+                    al_credit[s] = sc * inv_d
+                    al_clicks[s] = sk * inv_d
+                    be[s] = sb * inv_d
+                    if n_jp:
+                        for j in range(n_jp):
                             gammas[j][s] = s_gam[j] * inv_d
             else:
                 m = len(comp)
@@ -2691,57 +3554,69 @@ class HypergraphSspSolver:
                     rhs_b = [0.0] * m
                     rhs_c = [0.0] * m
                     rhs_k = [0.0] * m
-                    rhs_gam = [[0.0] * m for _ in range(self.n_jackpots)]
+                    rhs_gam = [[0.0] * m for _ in range(n_jp)]
                     for idx, s in enumerate(comp):
                         row_e: list[tuple[int, float]] = [(idx, 1.0)]
-                        tr = transitions[s][policy_local[s]]
+                        tr = active_trs[s]
+                        assert tr is not None
+                        outs = active_outs[s]
+                        assert outs is not None
                         rg = tr.cost_ex + tr.extra_penalty_ex
                         rc = 0.0
                         rk = 0.0 if tr.action_idx < 0 else 1.0
                         rb = 0.0
-                        for nid, pr in tr.outcomes:
+                        for nid, pr in outs:
                             j_pos = pos.get(nid)
                             if j_pos is not None:
                                 row_e.append((j_pos, -pr))
                             elif nid != 0:
                                 rg += pr * al_gross[nid]
-                                rc += pr * al_credit[nid]
                                 rk += pr * al_clicks[nid]
                                 rb += pr * be[nid]
-                                for j in range(self.n_jackpots):
-                                    rhs_gam[j][idx] += pr * gammas[j][nid]
+                                if n_jp:
+                                    rc += pr * al_credit[nid]
+                                    for j in range(n_jp):
+                                        rhs_gam[j][idx] += pr * gammas[j][nid]
                         rows.append(row_e)
                         rhs_g[idx] = rg
                         rhs_b[idx] = rb
                         rhs_c[idx] = rc
                         rhs_k[idx] = rk
-                    rhs_all: list[list[float]] = [rhs_g, rhs_b, rhs_c, rhs_k]
+                    rhs_all: list[list[float]] = [rhs_g, rhs_b, rhs_k]
+                    if n_jp:
+                        rhs_all.append(rhs_c)
                     active_jp_rhs: list[int] = []
-                    for j in range(self.n_jackpots):
+                    for j in range(n_jp):
                         if any(v > 0.0 for v in rhs_gam[j]):
                             rhs_all.append(rhs_gam[j])
                             active_jp_rhs.append(j)
                     sols = _solve_multi_rhs_linear(m, rows, rhs_all)
-                    sol_g, sol_b, sol_c, sol_k = sols[0], sols[1], sols[2], sols[3]
+                    sol_g, sol_b, sol_k = sols[0], sols[1], sols[2]
                     for idx, s in enumerate(comp):
                         al_gross[s] = sol_g[idx]
                         be[s] = sol_b[idx]
-                        al_credit[s] = sol_c[idx]
                         al_clicks[s] = sol_k[idx]
-                    for offset, j in enumerate(active_jp_rhs):
-                        sol_gj = sols[4 + offset]
+                    if n_jp:
+                        sol_c = sols[3]
                         for idx, s in enumerate(comp):
-                            gammas[j][s] = sol_gj[idx]
+                            al_credit[s] = sol_c[idx]
+                        for offset, j in enumerate(active_jp_rhs):
+                            sol_gj = sols[4 + offset]
+                            for idx, s in enumerate(comp):
+                                gammas[j][s] = sol_gj[idx]
                 else:
                     for _ in range(600):
                         max_rel = 0.0
                         for s in comp:
-                            tr = transitions[s][policy_local[s]]
+                            tr = active_trs[s]
+                            assert tr is not None
+                            outs = active_outs[s]
+                            assert outs is not None
                             ng = tr.cost_ex + tr.extra_penalty_ex
                             nc = 0.0
-                            nk = 1.0
+                            nk = 0.0 if tr.action_idx < 0 else 1.0
                             nb = 0.0
-                            for nid, pr in tr.outcomes:
+                            for nid, pr in outs:
                                 if nid != 0:
                                     ng += pr * al_gross[nid]
                                     nc += pr * al_credit[nid]
@@ -2756,14 +3631,13 @@ class HypergraphSspSolver:
                             max_rel = max(max_rel, rg, rb)
                         if max_rel < 1e-10:
                             break
-                    for j in range(self.n_jackpots):
+                    for j in range(n_jp):
                         for _ in range(300):
                             max_d = 0.0
                             for s in comp:
-                                tr = transitions[s][policy_local[s]]
-                                ngj = sum(
-                                    pr * gammas[j][nid] for nid, pr in tr.outcomes if nid != 0
-                                )
+                                outs = active_outs[s]
+                                assert outs is not None
+                                ngj = sum(pr * gammas[j][nid] for nid, pr in outs if nid != 0)
                                 max_d = max(max_d, abs(ngj - gammas[j][s]))
                                 gammas[j][s] = ngj
                             if max_d < 1e-10:
@@ -2777,16 +3651,15 @@ class HypergraphSspSolver:
                 r_net = r_gross - r_credit
                 r_clicks = al_clicks[normal_id] / p_goal
                 r_restarts = be[normal_id] / p_goal
-                p_jp_by = tuple(gammas[j][normal_id] for j in range(self.n_jackpots))
+                p_jp_by = tuple(gammas[j][normal_id] for j in range(n_jp))
                 cred_by = tuple(
-                    (gammas[j][normal_id] * self.jackpot_resales[j]) / p_goal
-                    for j in range(self.n_jackpots)
+                    (gammas[j][normal_id] * self.jackpot_resales[j]) / p_goal for j in range(n_jp)
                 )
             else:
                 r_gross = r_net = r_clicks = r_restarts = _INF
                 r_credit = 0.0
-                p_jp_by = tuple(0.0 for _ in range(self.n_jackpots))
-                cred_by = tuple(0.0 for _ in range(self.n_jackpots))
+                p_jp_by = tuple(0.0 for _ in range(n_jp))
+                cred_by = tuple(0.0 for _ in range(n_jp))
 
             vals_net = [0.0] + [
                 (al_gross[s] - al_credit[s] + be[s] * r_net) if math.isfinite(al_gross[s]) else _INF
@@ -2796,8 +3669,8 @@ class HypergraphSspSolver:
             p_goal = 1.0
             r_gross = r_net = r_clicks = r_restarts = _INF
             r_credit = 0.0
-            p_jp_by = tuple(0.0 for _ in range(self.n_jackpots))
-            cred_by = tuple(0.0 for _ in range(self.n_jackpots))
+            p_jp_by = tuple(0.0 for _ in range(n_jp))
+            cred_by = tuple(0.0 for _ in range(n_jp))
             vals_net = [0.0] + [
                 (al_gross[s] - al_credit[s]) if math.isfinite(al_gross[s]) else _INF
                 for s in range(1, n_states)
@@ -2822,6 +3695,211 @@ class HypergraphSspSolver:
             credit_by_jackpot_idx=cred_by,
         )
 
+    def _get_pi_layout(
+        self,
+        states: list[HyperState | None],
+        transitions: list[list[_HyperTransition]],
+        normal_id: int | None,
+    ) -> dict[str, Any]:
+        """Precompute and cache transition layout & itemgetters once per built hypergraph."""
+        cache_key = (id(states), id(transitions), normal_id)
+        cached = self._pi_layout_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        n_states = len(states)
+        can_r = self.can_restart
+        chaos_add_outs = self._chaos_add_outs
+        n_chaos_floors = len(chaos_add_outs)
+
+        jp_sinks: list[int] = []
+        restart_sinks: list[int] = []
+        jp_decisions: list[tuple[int, int, int]] = []
+        # Each action state: (s, jp_idx, raw_direct, raw_chaos, raw_bcs)
+        # raw_direct entry: (tag, base_c, is_click, col_p, local_i, *payload)
+        #   tag=1: (n0, p0)
+        #   tag=2: (n0, p0, n1, p1)
+        #   tag=3: (n0, p0, n1, p1, n2, p2)
+        #   tag=0: (probs_tup, getter, outs)
+        # raw_chaos entry: (tag, base_c, is_click, col_p, local_i, f_i, *payload)
+        raw_action_states: list[tuple[int, int, list[tuple[Any, ...]], list[tuple[Any, ...]]]] = []
+        raw_state_costs: list[list[tuple[float, bool, float]]] = [[] for _ in range(n_states)]
+        active_rids_sets: list[set[int]] = [set() for _ in range(n_chaos_floors)]
+
+        for s in range(1, n_states):
+            trs = transitions[s]
+            st = states[s]
+            assert st is not None
+            jp_idx = st[6]
+
+            if not trs:
+                if can_r and s != normal_id:
+                    if jp_idx >= 0:
+                        jp_sinks.append(s)
+                    else:
+                        restart_sinks.append(s)
+                continue
+
+            if (
+                can_r
+                and s != normal_id
+                and jp_idx >= 0
+                and len(trs) == 1
+                and trs[0].action_idx < 0
+                and trs[0].cost_ex == 0.0
+                and trs[0].extra_penalty_ex == 0.0
+                and trs[0].collateral_brick_prob == 0.0
+                and len(trs[0].outcomes) == 1
+                and trs[0].outcomes[0][1] == 1.0
+            ):
+                raw_state_costs[s] = [(0.0, False, 0.0)]
+                jp_decisions.append((s, jp_idx, trs[0].outcomes[0][0]))
+                continue
+
+            scosts: list[tuple[float, bool, float]] = []
+            direct_raw: list[tuple[Any, ...]] = []
+            chaos_raw: list[tuple[Any, ...]] = []
+            for local_i, tr in enumerate(trs):
+                base_c = tr.cost_ex + tr.extra_penalty_ex
+                is_click = tr.action_idx >= 0
+                col_p = tr.collateral_brick_prob
+                scosts.append((base_c, is_click, col_p))
+                if tr.chaos_floor_idx >= 0:
+                    f_i = tr.chaos_floor_idx
+                    r_outs = tr.chaos_rem_outcomes
+                    r_set = active_rids_sets[f_i]
+                    for rid, _ in r_outs:
+                        r_set.add(rid)
+                    nr = len(r_outs)
+                    if nr == 1:
+                        chaos_raw.append(
+                            (1, base_c, is_click, col_p, local_i, f_i, r_outs[0][0], r_outs[0][1])
+                        )
+                    elif nr == 2:
+                        chaos_raw.append(
+                            (
+                                2,
+                                base_c,
+                                is_click,
+                                col_p,
+                                local_i,
+                                f_i,
+                                r_outs[0][0],
+                                r_outs[0][1],
+                                r_outs[1][0],
+                                r_outs[1][1],
+                            )
+                        )
+                    elif nr == 3:
+                        chaos_raw.append(
+                            (
+                                3,
+                                base_c,
+                                is_click,
+                                col_p,
+                                local_i,
+                                f_i,
+                                r_outs[0][0],
+                                r_outs[0][1],
+                                r_outs[1][0],
+                                r_outs[1][1],
+                                r_outs[2][0],
+                                r_outs[2][1],
+                            )
+                        )
+                    else:
+                        chaos_raw.append((0, base_c, is_click, col_p, local_i, f_i, r_outs))
+                else:
+                    outs = tr.outcomes
+                    no = len(outs)
+                    if no == 1:
+                        direct_raw.append(
+                            (1, base_c, is_click, col_p, local_i, outs[0][0], outs[0][1])
+                        )
+                    elif no == 2:
+                        direct_raw.append(
+                            (
+                                2,
+                                base_c,
+                                is_click,
+                                col_p,
+                                local_i,
+                                outs[0][0],
+                                outs[0][1],
+                                outs[1][0],
+                                outs[1][1],
+                            )
+                        )
+                    elif no == 3:
+                        direct_raw.append(
+                            (
+                                3,
+                                base_c,
+                                is_click,
+                                col_p,
+                                local_i,
+                                outs[0][0],
+                                outs[0][1],
+                                outs[1][0],
+                                outs[1][1],
+                                outs[2][0],
+                                outs[2][1],
+                            )
+                        )
+                    else:
+                        direct_raw.append((0, base_c, is_click, col_p, local_i, outs))
+            raw_state_costs[s] = scosts
+            if len(direct_raw) > 1:
+                direct_raw.sort(key=lambda x: x[1])
+            if len(chaos_raw) > 1:
+                chaos_raw.sort(key=lambda x: x[1])
+            raw_action_states.append((s, jp_idx, direct_raw, chaos_raw))
+
+        # Order action_states in reverse-progress Gauss-Seidel order:
+        # has_frac=True first (closed subgraph), then highest goal progress, then highest mod count
+        raw_action_states.sort(
+            key=lambda item: (
+                0 if states[item[0]][7] else 1,  # type: ignore[index]
+                -self._goal_progress_score(states[item[0]][1]),  # type: ignore[index]
+                -(states[item[0]][3] + states[item[0]][4]),  # type: ignore[index]
+                -states[item[0]][0],  # type: ignore[index]
+            )
+        )
+
+        # Precompile chaos_add_outs dot-product descriptors for fast e_add evaluation
+        compiled_add_by_floor: list[list[tuple[Any, ...]]] = []
+        for f_i in range(n_chaos_floors):
+            adds_f = chaos_add_outs[f_i]
+            comp_f: list[tuple[Any, ...]] = []
+            for rid in sorted(active_rids_sets[f_i]):
+                sub = adds_f[rid]
+                assert sub is not None
+                ns = len(sub)
+                if ns == 1:
+                    comp_f.append((1, rid, sub[0][0], sub[0][1]))
+                elif ns == 2:
+                    comp_f.append((2, rid, sub[0][0], sub[0][1], sub[1][0], sub[1][1]))
+                elif ns == 3:
+                    comp_f.append(
+                        (3, rid, sub[0][0], sub[0][1], sub[1][0], sub[1][1], sub[2][0], sub[2][1])
+                    )
+                else:
+                    comp_f.append((0, rid, sub))
+            compiled_add_by_floor.append(comp_f)
+
+        layout = {
+            "jp_sinks": jp_sinks,
+            "restart_sinks": restart_sinks,
+            "jp_decisions": jp_decisions,
+            "raw_action_states": raw_action_states,
+            "raw_state_costs": raw_state_costs,
+            "compiled_add_by_floor": compiled_add_by_floor,
+            "has_any_chaos": any(compiled_add_by_floor),
+            "n_rem_max": len(chaos_add_outs[0]) if n_chaos_floors > 0 else 0,
+        }
+        self._pi_layout_cache[cache_key] = layout
+        return layout
+
     def _solve_policy_iteration(
         self,
         states: list[HyperState | None],
@@ -2837,56 +3915,195 @@ class HypergraphSspSolver:
         n_states = len(states)
         policy_local = list(initial_policy)
         eff_base_cost = self.base_cost_ex + restart_penalty_ex
-
-        packed_trs: list[list[tuple[float, tuple[tuple[int, float], ...]]]] = [
-            [
-                (
-                    tr.cost_ex
-                    + tr.extra_penalty_ex
-                    + (0.0 if tr.action_idx < 0 else click_penalty_ex)
-                    + collateral_penalty_ex * tr.collateral_brick_prob,
-                    tr.outcomes,
-                )
-                for tr in trs
-            ]
-            for trs in transitions
-        ]
-
-        # Jackpot resales are capped during surrogate optimization so policies remain proper
         can_r = self.can_restart
+        n_jp = self.n_jackpots
+        jp_resales = self.jackpot_resales
         inf = _INF
 
-        def _eval_surrogate() -> tuple[list[float], float, float]:
-            adj: list[list[int]] = [[] for _ in range(n_states)]
-            for s in range(1, n_states):
-                pl = policy_local[s]
-                if pl >= 0:
-                    adj[s] = [nid for nid, _ in packed_trs[s][pl][1] if nid != 0]
-            sccs = _tarjan_sccs(n_states, adj)
-            al = [0.0] * n_states
-            al_gross_s = [0.0] * n_states
-            be = [0.0] * n_states
+        layout = self._get_pi_layout(states, transitions, normal_id)
+        jp_sinks: list[int] = layout["jp_sinks"]
+        restart_sinks: list[int] = layout["restart_sinks"]
+        jp_decisions: list[tuple[int, int, int]] = layout["jp_decisions"]
+        raw_action_states = layout["raw_action_states"]
+        raw_state_costs = layout["raw_state_costs"]
+        compiled_add_by_floor = layout["compiled_add_by_floor"]
+        has_any_chaos: bool = layout["has_any_chaos"]
+        n_chaos_floors = len(compiled_add_by_floor)
+        n_rem_max: int = layout["n_rem_max"]
+
+        # Reuse raw_action_states without copying tuples when collateral_penalty_ex == 0
+        no_col = collateral_penalty_ex == 0.0
+        add_click = click_penalty_ex if no_col else 0.0
+        has_add_click = add_click != 0.0
+        state_bc: list[list[float]] = [
+            [
+                base_c + (click_penalty_ex if is_c else 0.0) + collateral_penalty_ex * col_p
+                for base_c, is_c, col_p in scosts
+            ]
+            for scosts in raw_state_costs
+        ]
+
+        if no_col:
+            action_states = raw_action_states
+        else:
+            action_states = []
+            for s, jp_idx, d_raw, c_raw in raw_action_states:
+                if d_raw:
+                    d_sw = [
+                        (
+                            t[0],
+                            t[1]
+                            + (click_penalty_ex if t[2] else 0.0)
+                            + collateral_penalty_ex * t[3],
+                            *t[2:],
+                        )
+                        for t in d_raw
+                    ]
+                    if len(d_sw) > 1:
+                        d_sw.sort(key=lambda x: x[1])
+                else:
+                    d_sw = d_raw
+                if c_raw:
+                    c_sw = [
+                        (
+                            t[0],
+                            t[1]
+                            + (click_penalty_ex if t[2] else 0.0)
+                            + collateral_penalty_ex * t[3],
+                            *t[2:],
+                        )
+                        for t in c_raw
+                    ]
+                    if len(c_sw) > 1:
+                        c_sw.sort(key=lambda x: x[1])
+                else:
+                    c_sw = c_raw
+                action_states.append((s, jp_idx, d_sw, c_sw))
+
+        e_add: list[list[float]] = [[0.0] * n_rem_max for _ in range(n_chaos_floors)]
+        materialize = self.materialize_transition_outcomes
+
+        # Persistent evaluation vectors across PI iterations for incremental dirty-SCC updates
+        al = [0.0] * n_states
+        al_gross_s = [0.0] * n_states if n_jp else al
+        be = [0.0] * n_states
+        active_outs: list[tuple[tuple[int, float], ...] | None] = [None] * n_states
+        active_bc: list[float] = [0.0] * n_states
+
+        def _eval_surrogate(changed_states: list[int] | None) -> tuple[list[float], float, float]:
+            if changed_states is None:
+                # Full evaluation on iteration 0
+                indices = [-1] * n_states
+                indices[0] = -2
+                eval_nodes: list[int] = []
+                for s in range(1, n_states):
+                    pl = policy_local[s]
+                    if pl >= 0:
+                        tr = transitions[s][pl]
+                        outs = (
+                            tr.outcomes
+                            if (tr.outcomes or tr.chaos_floor_idx < 0)
+                            else materialize(tr)
+                        )
+                        eval_nodes.append(s)
+                        active_outs[s] = outs
+                        active_bc[s] = state_bc[s][pl]
+                    else:
+                        indices[s] = -2
+                        active_outs[s] = None
+                        if pl == _RESTART_ACTION:
+                            al[s] = 0.0
+                            if n_jp:
+                                al_gross_s[s] = 0.0
+                            be[s] = 1.0
+                        elif pl == _SELL_JACKPOT_ACTION:
+                            st = states[s]
+                            assert st is not None
+                            j_idx = st[6]
+                            al[s] = -jp_resales[j_idx] if j_idx >= 0 else 0.0
+                            if n_jp:
+                                al_gross_s[s] = 0.0
+                            be[s] = 1.0
+                        else:
+                            al[s] = inf
+                            if n_jp:
+                                al_gross_s[s] = inf
+                            be[s] = 0.0
+            else:
+                # Incremental update: re-solve only nodes reaching a changed state
+                for s in changed_states:
+                    pl = policy_local[s]
+                    if pl >= 0:
+                        tr = transitions[s][pl]
+                        outs = (
+                            tr.outcomes
+                            if (tr.outcomes or tr.chaos_floor_idx < 0)
+                            else materialize(tr)
+                        )
+                        active_outs[s] = outs
+                        active_bc[s] = state_bc[s][pl]
+                    else:
+                        active_outs[s] = None
+                        if pl == _RESTART_ACTION:
+                            al[s] = 0.0
+                            if n_jp:
+                                al_gross_s[s] = 0.0
+                            be[s] = 1.0
+                        elif pl == _SELL_JACKPOT_ACTION:
+                            st = states[s]
+                            assert st is not None
+                            j_idx = st[6]
+                            al[s] = -jp_resales[j_idx] if j_idx >= 0 else 0.0
+                            if n_jp:
+                                al_gross_s[s] = 0.0
+                            be[s] = 1.0
+                        else:
+                            al[s] = inf
+                            if n_jp:
+                                al_gross_s[s] = inf
+                            be[s] = 0.0
+
+                rev_pol: list[list[int]] = [[] for _ in range(n_states)]
+                for s in range(1, n_states):
+                    outs_s = active_outs[s]
+                    if outs_s is not None:
+                        for nid, _ in outs_s:
+                            if nid != 0 and nid != s:
+                                rev_pol[nid].append(s)
+
+                in_dirty = [False] * n_states
+                dq: deque[int] = deque()
+                for s in changed_states:
+                    if not in_dirty[s]:
+                        in_dirty[s] = True
+                        dq.append(s)
+                while dq:
+                    v = dq.popleft()
+                    for u in rev_pol[v]:
+                        if not in_dirty[u]:
+                            in_dirty[u] = True
+                            dq.append(u)
+
+                indices = [-2] * n_states
+                eval_nodes = []
+                for s in range(1, n_states):
+                    if in_dirty[s] and active_outs[s] is not None:
+                        indices[s] = -1
+                        eval_nodes.append(s)
+
+            sccs = _tarjan_sccs_active(n_states, eval_nodes, active_outs, indices)
+
             for comp in sccs:
                 if len(comp) == 1:
                     s = comp[0]
-                    pl = policy_local[s]
-                    if pl == _RESTART_ACTION:
-                        be[s] = 1.0
-                    elif pl == _SELL_JACKPOT_ACTION:
-                        st = states[s]
-                        assert st is not None
-                        j_idx = st[6]
-                        al[s] = -self.jackpot_resales[j_idx] if j_idx >= 0 else 0.0
-                        be[s] = 1.0
-                    elif pl < 0:
-                        al[s] = inf
-                        al_gross_s[s] = inf
-                    else:
-                        bc, outs = packed_trs[s][pl]
-                        p_self = 0.0
-                        sa = bc
+                    bc = active_bc[s]
+                    outs = active_outs[s]
+                    assert outs is not None
+                    p_self = 0.0
+                    sa = bc
+                    sb = 0.0
+                    if n_jp:
                         sg = bc
-                        sb = 0.0
                         for nid, pr in outs:
                             if nid == s:
                                 p_self += pr
@@ -2894,15 +4111,31 @@ class HypergraphSspSolver:
                                 sa += pr * al[nid]
                                 sg += pr * al_gross_s[nid]
                                 sb += pr * be[nid]
-                        denom = 1.0 - p_self
-                        if denom <= 1e-15:
-                            al[s] = inf
+                    elif can_r:
+                        for nid, pr in outs:
+                            if nid == s:
+                                p_self += pr
+                            elif nid != 0:
+                                sa += pr * al[nid]
+                                sb += pr * be[nid]
+                    else:
+                        for nid, pr in outs:
+                            if nid == s:
+                                p_self += pr
+                            elif nid != 0:
+                                sa += pr * al[nid]
+                    denom = 1.0 - p_self
+                    if denom <= 1e-15:
+                        al[s] = inf
+                        if n_jp:
                             al_gross_s[s] = inf
-                            be[s] = 1.0 if can_r else 0.0
-                        else:
-                            inv_d = 1.0 / denom
-                            al[s] = sa * inv_d
+                        be[s] = 1.0 if can_r else 0.0
+                    else:
+                        inv_d = 1.0 / denom
+                        al[s] = sa * inv_d
+                        if n_jp:
                             al_gross_s[s] = sg * inv_d
+                        if can_r:
                             be[s] = sb * inv_d
                 else:
                     m = len(comp)
@@ -2910,11 +4143,13 @@ class HypergraphSspSolver:
                     if m <= 320:
                         rows: list[list[tuple[int, float]]] = []
                         ra = [0.0] * m
-                        rg = [0.0] * m
+                        rg = [0.0] * m if n_jp else ra
                         rb = [0.0] * m
                         for idx, s in enumerate(comp):
                             re_l: list[tuple[int, float]] = [(idx, 1.0)]
-                            bc, outs = packed_trs[s][policy_local[s]]
+                            bc = active_bc[s]
+                            outs = active_outs[s]
+                            assert outs is not None
                             va = bc
                             vg = bc
                             vb = 0.0
@@ -2924,47 +4159,65 @@ class HypergraphSspSolver:
                                     re_l.append((j, -pr))
                                 elif nid != 0:
                                     va += pr * al[nid]
-                                    vg += pr * al_gross_s[nid]
+                                    if n_jp:
+                                        vg += pr * al_gross_s[nid]
                                     if can_r:
                                         vb += pr * be[nid]
                             rows.append(re_l)
                             ra[idx] = va
-                            rg[idx] = vg
-                            rb[idx] = vb
-                        rhs_vec = [ra, rg, rb] if can_r else [ra, rg]
+                            if n_jp:
+                                rg[idx] = vg
+                            if can_r:
+                                rb[idx] = vb
+                        if n_jp:
+                            rhs_vec = [ra, rg, rb] if can_r else [ra, rg]
+                        else:
+                            rhs_vec = [ra, rb] if can_r else [ra]
                         sols = _solve_multi_rhs_linear(m, rows, rhs_vec)
-                        sa_l, sg_l = sols[0], sols[1]
-                        sb_l = sols[2] if can_r else None
-                        for idx, s in enumerate(comp):
-                            al[s] = sa_l[idx]
-                            al_gross_s[s] = sg_l[idx]
-                            if sb_l is not None:
-                                be[s] = sb_l[idx]
+                        sa_l = sols[0]
+                        if n_jp:
+                            sg_l = sols[1]
+                            sb_l = sols[2] if can_r else None
+                            for idx, s in enumerate(comp):
+                                al[s] = sa_l[idx]
+                                al_gross_s[s] = sg_l[idx]
+                                if sb_l is not None:
+                                    be[s] = sb_l[idx]
+                        else:
+                            sb_l = sols[1] if can_r else None
+                            for idx, s in enumerate(comp):
+                                al[s] = sa_l[idx]
+                                if sb_l is not None:
+                                    be[s] = sb_l[idx]
                     else:
                         for _ in range(500):
                             md = 0.0
                             for s in comp:
-                                bc, outs = packed_trs[s][policy_local[s]]
+                                bc = active_bc[s]
+                                outs = active_outs[s]
+                                assert outs is not None
                                 na = bc
                                 ng = bc
                                 nb = 0.0
                                 for nid, pr in outs:
                                     if nid != 0:
                                         na += pr * al[nid]
-                                        ng += pr * al_gross_s[nid]
-                                        nb += pr * be[nid]
+                                        if n_jp:
+                                            ng += pr * al_gross_s[nid]
+                                        if can_r:
+                                            nb += pr * be[nid]
                                 md = max(md, abs(na - al[s]) / max(1.0, abs(na)), abs(nb - be[s]))
                                 al[s] = na
-                                al_gross_s[s] = ng
-                                be[s] = nb
+                                if n_jp:
+                                    al_gross_s[s] = ng
+                                if can_r:
+                                    be[s] = nb
                             if md < 1e-9:
                                 break
 
             if can_r and normal_id is not None:
                 p_succ = 1.0 - be[normal_id]
                 if p_succ > 1e-15 and math.isfinite(al[normal_id]):
-                    # Keep effective restart value >= 25% of gross craft cost during PI so
-                    # huge jackpots never make the policy abandon goal progress to farm jackpots!
                     gross_r = (eff_base_cost + al_gross_s[normal_id]) / p_succ
                     raw_r = (eff_base_cost + al[normal_id]) / p_succ
                     r_val = max(0.25 * gross_r, raw_r)
@@ -2980,58 +4233,364 @@ class HypergraphSspSolver:
                 vals = [0.0] + [al[s] for s in range(1, n_states)]
             return vals, r_val, p_succ
 
+        sinks_initialized = False
+        changed_states: list[int] | None = None
         for _ in range(25):
-            vals, r_val, p_succ = _eval_surrogate()
+            vals, r_val, p_succ = _eval_surrogate(changed_states)
             if can_r and p_succ <= 1e-15:
                 break
-            changed = False
-            for s in range(1, n_states):
+            next_changed: list[int] = []
+            r_finite = math.isfinite(r_val)
+
+            # Initialize zero-transition sink states once when r_val is finite
+            if not sinks_initialized and can_r and r_finite:
+                for s in restart_sinks:
+                    if policy_local[s] != _RESTART_ACTION:
+                        policy_local[s] = _RESTART_ACTION
+                        next_changed.append(s)
+                for s in jp_sinks:
+                    if policy_local[s] != _SELL_JACKPOT_ACTION:
+                        policy_local[s] = _SELL_JACKPOT_ACTION
+                        next_changed.append(s)
+                sinks_initialized = True
+
+            if can_r and n_jp:
+                sell_qs = (
+                    [r_val - min(resale, 0.95 * r_val) for resale in jp_resales]
+                    if r_finite
+                    else [inf] * n_jp
+                )
+            else:
+                sell_qs = []
+
+            # Fast 2-way update for all jackpot decision nodes (hit_mask != 0, jp_idx >= 0)
+            for s, jp_idx, cont_id in jp_decisions:
                 cur_pl = policy_local[s]
                 best_pl = cur_pl
                 best_q = vals[s]
                 tol = 1e-7 if best_q >= inf else max(1e-7, 1e-8 * abs(best_q))
-
-                st = states[s]
-                assert st is not None
-                jp_idx = st[6]
-
-                if can_r and s != normal_id:
-                    if jp_idx >= 0:
-                        # Cap optimization credit at 0.95 * r_val so we never loop-farm jackpots
-                        eff_credit = (
-                            min(self.jackpot_resales[jp_idx], 0.95 * r_val)
-                            if math.isfinite(r_val)
-                            else 0.0
-                        )
-                        sell_q = r_val - eff_credit
-                        if sell_q < best_q - tol:
-                            best_q = sell_q
-                            best_pl = _SELL_JACKPOT_ACTION
-                            tol = max(1e-7, 1e-8 * abs(best_q))
-                    elif r_val < best_q - tol:
-                        best_q = r_val
-                        best_pl = _RESTART_ACTION
-                        tol = max(1e-7, 1e-8 * abs(best_q))
-
-                for local_i, (bc, outs) in enumerate(packed_trs[s]):
-                    q = bc
-                    for nid, pr in outs:
-                        vn = vals[nid]
-                        if vn >= inf:
-                            q = inf
-                            break
-                        q += pr * vn
-                    if q < best_q - tol:
-                        best_q = q
-                        best_pl = local_i
-                        tol = max(1e-7, 1e-8 * abs(best_q))
-
+                sq = sell_qs[jp_idx]
+                if sq < best_q - tol:
+                    best_q = sq
+                    best_pl = _SELL_JACKPOT_ACTION
+                    tol = max(1e-7, 1e-8 * abs(best_q))
+                cq = vals[cont_id]
+                if cq < best_q - tol:
+                    best_q = cq
+                    best_pl = 0
                 if best_pl != cur_pl:
                     policy_local[s] = best_pl
-                    changed = True
+                    vals[s] = best_q
+                    next_changed.append(s)
 
-            if not changed:
+            has_inf = max(vals) >= inf
+            if not has_inf:
+                min_v = min(vals)
+            else:
+                min_v = min((v for v in vals if v < inf), default=0.0)
+            min_v_lb = (min_v * (1.0 - 1e-9) if min_v >= 0.0 else min_v * (1.0 + 1e-9)) - 1e-9
+
+            # Precompute E_add[f_idx][rid] once per iteration using unrolled dot products
+            if has_any_chaos:
+                if not has_inf:
+                    for f_i in range(n_chaos_floors):
+                        e_f = e_add[f_i]
+                        for item in compiled_add_by_floor[f_i]:
+                            tag = item[0]
+                            if tag == 0:
+                                acc = 0.0
+                                for nid, pr in item[2]:
+                                    acc += pr * vals[nid]
+                                e_f[item[1]] = acc
+                            elif tag == 2:
+                                e_f[item[1]] = item[3] * vals[item[2]] + item[5] * vals[item[4]]
+                            elif tag == 3:
+                                e_f[item[1]] = (
+                                    item[3] * vals[item[2]]
+                                    + item[5] * vals[item[4]]
+                                    + item[7] * vals[item[6]]
+                                )
+                            else:
+                                e_f[item[1]] = item[3] * vals[item[2]]
+                else:
+                    for f_i in range(n_chaos_floors):
+                        e_f = e_add[f_i]
+                        for item in compiled_add_by_floor[f_i]:
+                            tag = item[0]
+                            if tag == 0:
+                                acc = 0.0
+                                for nid, pr in item[2]:
+                                    vn = vals[nid]
+                                    if vn >= inf:
+                                        acc = inf
+                                        break
+                                    acc += pr * vn
+                                e_f[item[1]] = acc
+                            elif tag == 1:
+                                v0 = vals[item[2]]
+                                e_f[item[1]] = inf if v0 >= inf else item[3] * v0
+                            elif tag == 2:
+                                v0 = vals[item[2]]
+                                v1 = vals[item[4]]
+                                e_f[item[1]] = (
+                                    inf if (v0 >= inf or v1 >= inf) else item[3] * v0 + item[5] * v1
+                                )
+                            else:
+                                v0 = vals[item[2]]
+                                v1 = vals[item[4]]
+                                v2 = vals[item[6]]
+                                e_f[item[1]] = (
+                                    inf
+                                    if (v0 >= inf or v1 >= inf or v2 >= inf)
+                                    else item[3] * v0 + item[5] * v1 + item[7] * v2
+                                )
+
+            # Bellman improvement over active action states with unrolled dot products + bc pruning
+            if not has_inf:
+                for s, jp_idx, direct_l, chaos_l in action_states:
+                    cur_pl = policy_local[s]
+                    best_pl = cur_pl
+                    best_q = vals[s]
+                    tol = max(1e-7, 1e-8 * abs(best_q))
+
+                    if can_r and s != normal_id:
+                        if jp_idx >= 0:
+                            sq = sell_qs[jp_idx]
+                            if sq < best_q - tol:
+                                best_q = sq
+                                best_pl = _SELL_JACKPOT_ACTION
+                                tol = max(1e-7, 1e-8 * abs(best_q))
+                        elif r_val < best_q - tol:
+                            best_q = r_val
+                            best_pl = _RESTART_ACTION
+                            tol = max(1e-7, 1e-8 * abs(best_q))
+
+                    cutoff = best_q - tol - min_v_lb - add_click
+                    if has_add_click:
+                        for dt in direct_l:
+                            bc = dt[1]
+                            if bc >= cutoff:
+                                break
+                            bc_eff = bc + add_click if dt[2] else bc
+                            tag = dt[0]
+                            if tag == 0:
+                                q = bc_eff
+                                for nid, pr in dt[5]:
+                                    q += pr * vals[nid]
+                            elif tag == 1:
+                                q = bc_eff + dt[6] * vals[dt[5]]
+                            elif tag == 2:
+                                q = bc_eff + dt[6] * vals[dt[5]] + dt[8] * vals[dt[7]]
+                            else:
+                                q = (
+                                    bc_eff
+                                    + dt[6] * vals[dt[5]]
+                                    + dt[8] * vals[dt[7]]
+                                    + dt[10] * vals[dt[9]]
+                                )
+                            if q < best_q - tol:
+                                best_q = q
+                                best_pl = dt[4]
+                                tol = max(1e-7, 1e-8 * abs(best_q))
+                                cutoff = best_q - tol - min_v_lb - add_click
+
+                        if chaos_l:
+                            for ct in chaos_l:
+                                bc = ct[1]
+                                if bc >= cutoff:
+                                    break
+                                bc_eff = bc + add_click
+                                e_f = e_add[ct[5]]
+                                tag = ct[0]
+                                if tag == 2:
+                                    q = bc_eff + ct[7] * e_f[ct[6]] + ct[9] * e_f[ct[8]]
+                                elif tag == 1:
+                                    q = bc_eff + ct[7] * e_f[ct[6]]
+                                elif tag == 3:
+                                    q = (
+                                        bc_eff
+                                        + ct[7] * e_f[ct[6]]
+                                        + ct[9] * e_f[ct[8]]
+                                        + ct[11] * e_f[ct[10]]
+                                    )
+                                else:
+                                    q = bc_eff
+                                    for rid, pr in ct[6]:
+                                        q += pr * e_f[rid]
+                                if q < best_q - tol:
+                                    best_q = q
+                                    best_pl = ct[4]
+                                    tol = max(1e-7, 1e-8 * abs(best_q))
+                                    cutoff = best_q - tol - min_v_lb - add_click
+                    else:
+                        for dt in direct_l:
+                            bc = dt[1]
+                            if bc >= cutoff:
+                                break
+                            tag = dt[0]
+                            if tag == 0:
+                                q = bc
+                                for nid, pr in dt[5]:
+                                    q += pr * vals[nid]
+                            elif tag == 1:
+                                q = bc + dt[6] * vals[dt[5]]
+                            elif tag == 2:
+                                q = bc + dt[6] * vals[dt[5]] + dt[8] * vals[dt[7]]
+                            else:
+                                q = (
+                                    bc
+                                    + dt[6] * vals[dt[5]]
+                                    + dt[8] * vals[dt[7]]
+                                    + dt[10] * vals[dt[9]]
+                                )
+                            if q < best_q - tol:
+                                best_q = q
+                                best_pl = dt[4]
+                                tol = max(1e-7, 1e-8 * abs(best_q))
+                                cutoff = best_q - tol - min_v_lb
+
+                        if chaos_l:
+                            for ct in chaos_l:
+                                bc = ct[1]
+                                if bc >= cutoff:
+                                    break
+                                e_f = e_add[ct[5]]
+                                tag = ct[0]
+                                if tag == 2:
+                                    q = bc + ct[7] * e_f[ct[6]] + ct[9] * e_f[ct[8]]
+                                elif tag == 1:
+                                    q = bc + ct[7] * e_f[ct[6]]
+                                elif tag == 3:
+                                    q = (
+                                        bc
+                                        + ct[7] * e_f[ct[6]]
+                                        + ct[9] * e_f[ct[8]]
+                                        + ct[11] * e_f[ct[10]]
+                                    )
+                                else:
+                                    q = bc
+                                    for rid, pr in ct[6]:
+                                        q += pr * e_f[rid]
+                                if q < best_q - tol:
+                                    best_q = q
+                                    best_pl = ct[4]
+                                    tol = max(1e-7, 1e-8 * abs(best_q))
+                                    cutoff = best_q - tol - min_v_lb
+
+                    if best_pl != cur_pl:
+                        policy_local[s] = best_pl
+                        vals[s] = best_q
+                        next_changed.append(s)
+            else:
+                for s, jp_idx, direct_l, chaos_l in action_states:
+                    cur_pl = policy_local[s]
+                    best_pl = cur_pl
+                    best_q = vals[s]
+                    tol = 1e-7 if best_q >= inf else max(1e-7, 1e-8 * abs(best_q))
+
+                    if can_r and s != normal_id:
+                        if jp_idx >= 0:
+                            sq = sell_qs[jp_idx]
+                            if sq < best_q - tol:
+                                best_q = sq
+                                best_pl = _SELL_JACKPOT_ACTION
+                                tol = max(1e-7, 1e-8 * abs(best_q))
+                        elif r_val < best_q - tol:
+                            best_q = r_val
+                            best_pl = _RESTART_ACTION
+                            tol = max(1e-7, 1e-8 * abs(best_q))
+
+                    cutoff = inf if best_q >= inf else (best_q - tol - min_v_lb - add_click)
+                    for dt in direct_l:
+                        bc = dt[1]
+                        if bc >= cutoff:
+                            break
+                        bc_eff = bc + add_click if (add_click and dt[2]) else bc
+                        tag = dt[0]
+                        if tag == 0:
+                            q = bc_eff
+                            for nid, pr in dt[5]:
+                                vn = vals[nid]
+                                if vn >= inf:
+                                    q = inf
+                                    break
+                                q += pr * vn
+                        elif tag == 1:
+                            v0 = vals[dt[5]]
+                            q = inf if v0 >= inf else bc_eff + dt[6] * v0
+                        elif tag == 2:
+                            v0 = vals[dt[5]]
+                            v1 = vals[dt[7]]
+                            q = (
+                                inf
+                                if (v0 >= inf or v1 >= inf)
+                                else bc_eff + dt[6] * v0 + dt[8] * v1
+                            )
+                        else:
+                            v0 = vals[dt[5]]
+                            v1 = vals[dt[7]]
+                            v2 = vals[dt[9]]
+                            q = (
+                                inf
+                                if (v0 >= inf or v1 >= inf or v2 >= inf)
+                                else bc_eff + dt[6] * v0 + dt[8] * v1 + dt[10] * v2
+                            )
+                        if q < best_q - tol:
+                            best_q = q
+                            best_pl = dt[4]
+                            tol = max(1e-7, 1e-8 * abs(best_q))
+                            cutoff = best_q - tol - min_v_lb - add_click
+
+                    if chaos_l:
+                        for ct in chaos_l:
+                            bc = ct[1]
+                            if bc >= cutoff:
+                                break
+                            bc_eff = bc + add_click
+                            e_f = e_add[ct[5]]
+                            tag = ct[0]
+                            if tag == 2:
+                                v0 = e_f[ct[6]]
+                                v1 = e_f[ct[8]]
+                                q = (
+                                    inf
+                                    if (v0 >= inf or v1 >= inf)
+                                    else bc_eff + ct[7] * v0 + ct[9] * v1
+                                )
+                            elif tag == 1:
+                                v0 = e_f[ct[6]]
+                                q = inf if v0 >= inf else bc_eff + ct[7] * v0
+                            elif tag == 3:
+                                v0 = e_f[ct[6]]
+                                v1 = e_f[ct[8]]
+                                v2 = e_f[ct[10]]
+                                q = (
+                                    inf
+                                    if (v0 >= inf or v1 >= inf or v2 >= inf)
+                                    else bc_eff + ct[7] * v0 + ct[9] * v1 + ct[11] * v2
+                                )
+                            else:
+                                q = bc_eff
+                                for rid, pr in ct[6]:
+                                    ev_r = e_f[rid]
+                                    if ev_r >= inf:
+                                        q = inf
+                                        break
+                                    q += pr * ev_r
+                            if q < best_q - tol:
+                                best_q = q
+                                best_pl = ct[4]
+                                tol = max(1e-7, 1e-8 * abs(best_q))
+                                cutoff = best_q - tol - min_v_lb - add_click
+
+                    if best_pl != cur_pl:
+                        policy_local[s] = best_pl
+                        vals[s] = best_q
+                        next_changed.append(s)
+
+            if not next_changed:
                 break
+            changed_states = next_changed
 
         return policy_local
 
@@ -3041,9 +4600,50 @@ class HypergraphSspSolver:
         transitions: list[list[_HyperTransition]],
         normal_id: int | None,
     ) -> list[int]:
+        # Fast-path when restartable: find one short positive-prob path normal_id -> _TERM_ID
+        # and initialize all other states to _RESTART_ACTION (~4 active nodes on PI iter 0).
+        if self.can_restart and normal_id is not None:
+            parent: dict[int, tuple[int, int]] = {}
+            visited_f = [False] * n_states
+            visited_f[normal_id] = True
+            fq: deque[int] = deque([normal_id])
+            found_term = False
+            while fq and not found_term:
+                u = fq.popleft()
+                for local_i, tr in enumerate(transitions[u]):
+                    if tr.chaos_floor_idx >= 0:
+                        continue
+                    for nid, pr in tr.outcomes:
+                        if pr <= 0.0:
+                            continue
+                        if nid == _TERM_ID:
+                            parent[_TERM_ID] = (u, local_i)
+                            found_term = True
+                            break
+                        if not visited_f[nid]:
+                            visited_f[nid] = True
+                            parent[nid] = (u, local_i)
+                            fq.append(nid)
+                    if found_term:
+                        break
+            if found_term:
+                policy_local = [_RESTART_ACTION] * n_states
+                policy_local[0] = _UNREACHABLE_ACTION
+                cur = _TERM_ID
+                while cur != normal_id:
+                    prev_u, local_i = parent[cur]
+                    policy_local[prev_u] = local_i
+                    cur = prev_u
+                return policy_local
+
+        # General reverse BFS over non-Chaos transitions (non-restartable or Chaos-only path)
         rev_edges: list[list[tuple[int, int]]] = [[] for _ in range(n_states)]
+        has_chaos = False
         for s in range(1, n_states):
             for local_i, tr in enumerate(transitions[s]):
+                if tr.chaos_floor_idx >= 0:
+                    has_chaos = True
+                    continue
                 for nid, _ in tr.outcomes:
                     rev_edges[nid].append((s, local_i))
 
@@ -3059,6 +4659,47 @@ class HypergraphSspSolver:
                     dist_to_term[prev_s] = du + 1
                     policy_local[prev_s] = local_i
                     bfs_q.append(prev_s)
+
+        # If any required state still lacks a path to goal (e.g. non-restartable full-slot rare),
+        # also propagate through factored Chaos transitions via rem_id -> add_outs.
+        need_chaos_fallback = has_chaos and (
+            (normal_id is not None and dist_to_term[normal_id] == -1)
+            or (not self.can_restart and any(dist_to_term[s] == -1 for s in range(1, n_states)))
+        )
+        if need_chaos_fallback:
+            chaos_add_outs = self._chaos_add_outs
+            n_floors = len(chaos_add_outs)
+            for _ in range(n_states):
+                progressed = False
+                rem_ok: list[list[bool]] = [
+                    [
+                        (sub is not None and any(dist_to_term[nid] != -1 for nid, _ in sub))
+                        for sub in chaos_add_outs[f_i]
+                    ]
+                    for f_i in range(n_floors)
+                ]
+                for s in range(1, n_states):
+                    if dist_to_term[s] != -1:
+                        continue
+                    for local_i, tr in enumerate(transitions[s]):
+                        if tr.chaos_floor_idx >= 0:
+                            ok_f = rem_ok[tr.chaos_floor_idx]
+                            if any(ok_f[rid] for rid, _ in tr.chaos_rem_outcomes):
+                                dist_to_term[s] = 1
+                                policy_local[s] = local_i
+                                bfs_q.append(s)
+                                progressed = True
+                                break
+                while bfs_q:
+                    u = bfs_q.popleft()
+                    du = dist_to_term[u]
+                    for prev_s, local_i in rev_edges[u]:
+                        if dist_to_term[prev_s] == -1:
+                            dist_to_term[prev_s] = du + 1
+                            policy_local[prev_s] = local_i
+                            bfs_q.append(prev_s)
+                if not progressed:
+                    break
 
         if self.can_restart:
             for s in range(1, n_states):
@@ -3227,32 +4868,44 @@ class HypergraphSspSolver:
         need_prefix_attempt = start_id != norm_id
 
         completed: list[float] = []
+        append_c = completed.append
+        rand = rng.random
+        choice = rng.choice
+        gauss = rng.gauss
+        log_fn = math.log
+        sqrt_fn = math.sqrt
+        floor_fn = math.floor
+        n_adj = len(adj_fails)
         for _ in range(n_sims):
             prefix_cost = 0.0
             if need_prefix_attempt:
                 ok0, c0 = _sample_single_attempt(start_id, init_base)
                 if ok0:
-                    completed.append(c0)
+                    append_c(c0)
                     continue
                 prefix_cost = c0
 
             if beta_norm <= 1e-15:
                 k_fails = 0
             else:
-                u = max(1e-15, rng.random())
-                k_fails = int(math.floor(math.log(u) / log_q))
-            c_succ = rng.choice(succ_norm)
+                u = rand()
+                if u < 1e-15:
+                    u = 1e-15
+                k_fails = int(floor_fn(log_fn(u) / log_q))
+            c_succ = choice(succ_norm)
             if k_fails == 0:
                 c_fail_sum = 0.0
-            elif adj_fails and k_fails <= 24:
-                c_fail_sum = sum(rng.choice(adj_fails) for _ in range(k_fails))
+            elif n_adj and k_fails <= 24:
+                c_fail_sum = 0.0
+                for _ in range(k_fails):
+                    c_fail_sum += choice(adj_fails)
             elif std_fail > 0.0:
-                c_fail_sum = k_fails * exact_mean_fail + math.sqrt(k_fails) * std_fail * rng.gauss(
+                c_fail_sum = k_fails * exact_mean_fail + sqrt_fn(k_fails) * std_fail * gauss(
                     0.0, 1.0
                 )
             else:
                 c_fail_sum = k_fails * exact_mean_fail
-            completed.append(prefix_cost + c_fail_sum + c_succ)
+            append_c(prefix_cost + c_fail_sum + c_succ)
 
         completed.sort()
         return (
@@ -3387,8 +5040,12 @@ class HypergraphSspSolver:
         seed: int = 42,
     ) -> tuple[HypergraphPlanSolution, dict[str, CraftProfilePlan]]:
         """Build hypergraph once and synthesize `optimal_ev`, `safe_steady`, and `low_click`."""
+        defer_frac = bool(
+            self.can_restart and not self.init_state.has_fractured and self._actions_rare_frac
+        )
         states, state_to_id, transitions, normal_id, init_id = self.build_graph(
-            include_normal_anchor=include_normal_anchor
+            include_normal_anchor=include_normal_anchor,
+            allow_fracture=not defer_frac,
         )
         self._normal_id_ref = normal_id
         n_states = len(states)
@@ -3397,6 +5054,20 @@ class HypergraphSspSolver:
         # 1. Exact optimal EV policy
         opt_pol = self._solve_policy_iteration(states, transitions, normal_id, base_policy)
         opt_met = self.evaluate_policy_exact(states, transitions, normal_id, opt_pol)
+
+        # Verify mathematically whether Fracturing Orb could improve any state; expand if so
+        if defer_frac and self._may_fracture_improve(
+            states, opt_met.values_net, opt_met.restart_net_ex
+        ):
+            states, state_to_id, transitions, normal_id, init_id = self.build_graph(
+                include_normal_anchor=include_normal_anchor,
+                allow_fracture=True,
+            )
+            self._normal_id_ref = normal_id
+            n_states = len(states)
+            base_policy = self._build_proper_initial_policy(n_states, transitions, normal_id)
+            opt_pol = self._solve_policy_iteration(states, transitions, normal_id, base_policy)
+            opt_met = self.evaluate_policy_exact(states, transitions, normal_id, opt_pol)
 
         start_is_normal = self.can_restart and normal_id is not None and init_id == normal_id
         ref_cost = (
@@ -3410,34 +5081,39 @@ class HypergraphSspSolver:
 
         # 2. Warm-started homotopy sweep on the SAME pre-built hypergraph (~6 fast solves)
         step_scale = max(0.5, self.base_cost_ex)
-        sweep_params: list[tuple[float, float, float]] = [
-            # (click_penalty_ex, restart_penalty_ex, collateral_penalty_ex)
-            (0.0, 0.0, 0.0),
-            # Steady / tail-compression frontier (gentle restart aversion, zero distortion)
-            (0.0, 1.0 * step_scale, 0.0),
-            (0.0, 2.5 * step_scale, 0.05 * ref_cost),
-            # Low-click ergonomics frontier (penalize orb clicks + base restarts)
-            (0.5, 1.5 * step_scale, 0.0),
-            (2.5, 8.0 * step_scale, 0.0),
-            (12.0, 35.0 * step_scale, 0.0),
+        eval_roots: tuple[int, ...] = (
+            (normal_id,)
+            if (normal_id is not None and normal_id == init_id)
+            else ((normal_id, init_id) if normal_id is not None else (init_id,))
+        )
+        sweep_params: list[tuple[float, float, float, bool]] = [
+            # (click_penalty_ex, restart_penalty_ex, collateral_penalty_ex, warm_from_chain)
+            (0.0, 1.0 * step_scale, 0.0, True),
+            (0.0, 2.5 * step_scale, 0.05 * ref_cost, False),
+            (0.5, 1.5 * step_scale, 0.0, True),
+            (2.5, 8.0 * step_scale, 0.0, True),
+            (12.0, 35.0 * step_scale, 0.0, True),
         ]
 
         seen_policies: dict[tuple[int, ...], _PolicyEvalMetrics] = {tuple(opt_pol): opt_met}
-        warm_pol = opt_pol
-        for c_pen, r_pen, col_pen in sweep_params[1:]:
+        chain_pol = opt_pol
+        for c_pen, r_pen, col_pen, advance_chain in sweep_params:
             pol = self._solve_policy_iteration(
                 states,
                 transitions,
                 normal_id,
-                warm_pol,
+                chain_pol,
                 click_penalty_ex=c_pen,
                 restart_penalty_ex=r_pen,
                 collateral_penalty_ex=col_pen,
             )
-            warm_pol = pol
+            if advance_chain:
+                chain_pol = pol
             key = tuple(pol)
             if key not in seen_policies:
-                met = self.evaluate_policy_exact(states, transitions, normal_id, pol)
+                met = self.evaluate_policy_exact(
+                    states, transitions, normal_id, pol, roots=eval_roots
+                )
                 if math.isfinite(met.values_net[init_id]) and (
                     not self.can_restart or met.p_goal_normal > 1e-12
                 ):

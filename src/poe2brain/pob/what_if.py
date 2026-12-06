@@ -19,6 +19,7 @@ from poe2brain.models.builds import (
 )
 from poe2brain.models.common import Poe2Model
 from poe2brain.pob.bridge import Pob2BridgeError
+from poe2brain.pob.stats import _to_build_stats
 
 if TYPE_CHECKING:
     from poe2brain.pob.service import BuildService
@@ -208,6 +209,211 @@ def _edit_pob_item_text(
     return "\n".join(lines)
 
 
+def _try_simulate_what_if_fast(
+    service: BuildService,
+    *,
+    slot: str,
+    equip_items: Mapping[str, str] | None,
+    edit_slot: str | None,
+    add_mod_lines: Sequence[str] | None,
+    remove_mod_substrings: Sequence[str] | None,
+    set_quality: int | None,
+    alloc_node_ids: Sequence[int] | None,
+    dealloc_node_ids: Sequence[int] | None,
+    eff_config: Mapping[str, Any],
+    eff_level: int | None,
+) -> WhatIfSimulationReport | None:
+    """Fast single-RPC in-Lua CoW simulation for non-destructive `what-if` / `verify`.
+
+    Returns `None` to fall back cleanly to `_scratch_slot` when the bridge is a test double,
+    an older bridge without `simulate_what_if_fast`, or an item/keystone requires `MAIN` mode.
+    """
+    if edit_slot and equip_items and edit_slot in equip_items:
+        return None
+
+    edited_item_text: str | None = None
+    if edit_slot:
+        before_raw = service.inspect_build(slot, include_item_raw=True)
+        orig_item = next(
+            (it for it in (before_raw.get("items") or ()) if it.get("slot") == edit_slot),
+            None,
+        )
+        if orig_item is None or not isinstance(orig_item.get("raw"), str):
+            raise Pob2BridgeError(f"Slot {slot!r} has no equipped item in {edit_slot!r} to edit")
+        edited_item_text = _edit_pob_item_text(
+            orig_item["raw"],
+            add_mod_lines=add_mod_lines,
+            remove_mod_substrings=remove_mod_substrings,
+            set_quality=set_quality,
+        )
+
+    params: dict[str, Any] = {"slot": slot, "computeAttributions": True}
+    if eff_level is not None:
+        params["level"] = eff_level
+    if eff_config:
+        params["setConfig"] = dict(eff_config)
+    if alloc_node_ids:
+        params["allocNodeIds"] = [int(n) for n in alloc_node_ids]
+    if dealloc_node_ids:
+        params["deallocNodeIds"] = [int(n) for n in dealloc_node_ids]
+    if equip_items:
+        params["equipItems"] = {
+            str(k): _normalize_equip_item_text(str(v)) for k, v in equip_items.items()
+        }
+    if edit_slot and edited_item_text is not None:
+        params["editSlot"] = edit_slot
+        params["editItemText"] = edited_item_text
+
+    try:
+        res = service.bridge.call("simulate_what_if_fast", params)
+    except Pob2BridgeError as exc:
+        if "Method not found" in str(exc):
+            return None
+        raise
+
+    if not isinstance(res, Mapping) or res.get("fastCoW") is not True:
+        return None
+
+    skills_blk = res.get("skills")
+    before_tree = res.get("beforeTree")
+    after_tree = res.get("afterTree") or before_tree
+    before_cfg = res.get("beforeConfig")
+    after_cfg = res.get("afterConfig") or before_cfg
+    before_items = res.get("beforeItems")
+    after_items = res.get("afterItems") or before_items
+
+    baseline_stats = _to_build_stats(
+        res.get("beforeStats") or {},
+        character=res.get("beforeCharacter"),
+        skills=skills_blk,
+        tree=before_tree,
+        config=before_cfg,
+        items=before_items,
+    )
+    after_stats = _to_build_stats(
+        res.get("afterStats") or {},
+        character=res.get("afterCharacter") or res.get("beforeCharacter"),
+        skills=skills_blk,
+        tree=after_tree,
+        config=after_cfg,
+        items=after_items,
+    )
+
+    warnings: list[str] = [str(w) for w in (res.get("warnings") or ())]
+    no_op_reasons: list[str] = [str(r) for r in (res.get("noOpReasons") or ())]
+    piece_rows = list(res.get("pieceResults") or ())
+
+    stats_unchanged = _stats_signature(baseline_stats) == _stats_signature(after_stats)
+    state_changed = bool(res.get("stateChanged"))
+    is_no_op = (
+        bool(res.get("noOp"))
+        or (not piece_rows)
+        or (not state_changed and stats_unchanged)
+    )
+    if is_no_op:
+        if not no_op_reasons:
+            no_op_reasons.append("Requested mutation produced zero state or stat change.")
+        warnings.append("NO-OP: " + " ".join(no_op_reasons))
+
+    after_alloc = {
+        int(n) for n in ((after_tree or {}).get("allocatedNodeIds") or ())
+    }
+    jewel_nodes = {int(n) for n in (res.get("jewelNodeIds") or ())}
+    for node in sorted(jewel_nodes.difference(after_alloc)):
+        warnings.append(
+            f"Jewel {node} is unallocated on the target tree. Its jewel is inactive."
+        )
+
+    base_dps = baseline_stats.effective_dps
+    base_ehp = baseline_stats.total_ehp
+    attributions: list[WhatIfPieceAttribution] = []
+    interaction_dps = after_stats.effective_dps - base_dps
+    interaction_ehp = after_stats.total_ehp - base_ehp
+
+    for row in piece_rows:
+        if not isinstance(row, Mapping):
+            continue
+        p_stats_raw = row.get("stats")
+        if len(piece_rows) == 1:
+            p_stats = after_stats
+        else:
+            p_stats = _to_build_stats(
+                p_stats_raw if isinstance(p_stats_raw, Mapping) else {},
+                character=res.get("beforeCharacter"),
+                skills=skills_blk,
+                tree=before_tree,
+                config=before_cfg,
+                items=before_items,
+            )
+        dps = p_stats.effective_dps - base_dps
+        ehp = p_stats.total_ehp - base_ehp
+        interaction_dps -= dps
+        interaction_ehp -= ehp
+        attributions.append(
+            WhatIfPieceAttribution(
+                label=str(row.get("label") or ""),
+                kind=row.get("kind") or "config",
+                effective_dps_delta=round(dps, 2),
+                effective_dps_pct=round(100 * dps / base_dps, 2) if base_dps else 0.0,
+                total_ehp_delta=round(ehp, 2),
+                total_ehp_pct=round(100 * ehp / base_ehp, 2) if base_ehp else 0.0,
+                spirit_unreserved_after=p_stats.spirit_unreserved,
+                mana_sustainable_after=p_stats.mana_sustainable,
+            )
+        )
+
+    if not after_stats.attributes_met:
+        warnings.append(
+            f"Unmet Attribute requirements after mutation "
+            f"(Str {after_stats.str_total}/{after_stats.req_str}, "
+            f"Dex {after_stats.dex_total}/{after_stats.req_dex}, "
+            f"Int {after_stats.int_total}/{after_stats.req_int})."
+        )
+    if after_stats.spirit_unreserved < 0:
+        warnings.append(
+            f"Spirit overflow after mutation ({after_stats.spirit_reserved}/"
+            f"{after_stats.spirit_total} reserved)."
+        )
+    if not after_stats.mana_payable:
+        warnings.append(
+            f"Main skill Mana cost ({after_stats.mana_cost:.0f}) exceeds "
+            f"unreserved Mana ({after_stats.mana_unreserved:.0f})."
+        )
+
+    attributions.sort(key=lambda a: a.effective_dps_pct, reverse=True)
+
+    dps_delta = after_stats.effective_dps - base_dps
+    dps_pct = (dps_delta / base_dps * 100.0) if base_dps > 0 else 0.0
+    ehp_delta = after_stats.total_ehp - base_ehp
+    ehp_pct = (ehp_delta / base_ehp * 100.0) if base_ehp > 0 else 0.0
+
+    return WhatIfSimulationReport(
+        slot=slot,
+        applied=False,
+        rolled_back=True,
+        no_op=is_no_op,
+        no_op_reasons=no_op_reasons,
+        level_before=baseline_stats.level,
+        level_after=after_stats.level,
+        baseline_stats=baseline_stats,
+        after_stats=after_stats,
+        effective_dps_delta=round(dps_delta, 2),
+        effective_dps_pct=round(dps_pct, 2),
+        total_ehp_delta=round(ehp_delta, 2),
+        total_ehp_pct=round(ehp_pct, 2),
+        edited_equipment_slot=edit_slot,
+        edited_item_text=edited_item_text,
+        borrowed_from_slot=None,
+        piece_attributions=attributions,
+        interaction_effective_dps_delta=round(interaction_dps, 2)
+        if len(piece_rows) > 1
+        else None,
+        interaction_total_ehp_delta=round(interaction_ehp, 2) if len(piece_rows) > 1 else None,
+        scenario_matrix=[],
+        warnings=warnings,
+    )
+
+
 def what_if(
     service: BuildService,
     *,
@@ -254,6 +460,23 @@ def what_if(
         if isinstance(eff_level, bool) or not (1 <= int(eff_level) <= 100):
             raise ValueError(f"Invalid character level {eff_level!r}; must be an integer 1..100.")
         eff_level = int(eff_level)
+
+    if not apply and not borrow_from_slot and not include_scenario_matrix:
+        fast_report = _try_simulate_what_if_fast(
+            service,
+            slot=slot,
+            equip_items=equip_items,
+            edit_slot=edit_slot,
+            add_mod_lines=add_mod_lines,
+            remove_mod_substrings=remove_mod_substrings,
+            set_quality=set_quality,
+            alloc_node_ids=alloc_node_ids,
+            dealloc_node_ids=dealloc_node_ids,
+            eff_config=eff_config,
+            eff_level=eff_level,
+        )
+        if fast_report is not None:
+            return fast_report
 
     with service._scratch_slot(slot, prefix="whatif", restore_slot=slot) as work_slot:
         before_build = service.inspect_build(work_slot, include_item_raw=bool(edit_slot))
@@ -1032,7 +1255,39 @@ def _export_dewatered_snapshot(
     service: BuildService,
     slot_name: str,
 ) -> tuple[dict[str, Any], str, BuildStats]:
-    """Dewater `slot_name` once in an isolated scratch slot and return `(inspected, xml, stats)`."""
+    """Dewater `slot_name` via fast in-Lua CoW (or scratch fallback)."""
+    try:
+        fast = service.bridge.call("dewater_export_snapshot", {"slot": slot_name})
+    except Exception:
+        fast = None
+    if (
+        isinstance(fast, Mapping)
+        and fast.get("fastCoW") is True
+        and isinstance(fast.get("xml"), str)
+        and isinstance(fast.get("summary"), Mapping)
+    ):
+        raw = fast["summary"]
+        typed_stats = _to_build_stats(
+            raw.get("stats") or {},
+            character=raw.get("character"),
+            skills=raw.get("skills"),
+            tree=raw.get("tree"),
+            config=raw.get("config"),
+            items=raw.get("items"),
+        )
+        insp = {
+            "slot": raw.get("slot", slot_name),
+            "rev": raw.get("rev", 1),
+            "character": raw.get("character") or {},
+            "stats": typed_stats,
+            "raw_pob_stats": raw.get("stats") or {},
+            "skills": raw.get("skills") or {},
+            "tree": raw.get("tree") or {},
+            "items": raw.get("items") or [],
+            "config": raw.get("config") or {},
+        }
+        return insp, str(fast["xml"]), typed_stats
+
     with service._scratch_slot(slot_name, prefix="dw_snap", restore_slot=slot_name) as dw_slot:
         applied_via_bridge = False
         try:
@@ -1064,7 +1319,61 @@ def attribute_compare_slots(
     once for Build B before running the 5 counterfactual swaps directly (avoiding repeated full
     dewatering passes on every swap).
     """
+    in_place_config_stats: BuildStats | None = None
     if dewater:
+        if precomputed_a is None and precomputed_b is None:
+            try:
+                pair_raw = service.bridge.call(
+                    "dewater_export_pair",
+                    {"slotA": slot_a, "slotB": slot_b, "evalConfigSwap": True},
+                )
+            except Exception:
+                pair_raw = None
+            if (
+                isinstance(pair_raw, Mapping)
+                and pair_raw.get("fastCoW") is True
+                and isinstance(pair_raw.get("slotA"), Mapping)
+                and isinstance(pair_raw.get("slotB"), Mapping)
+            ):
+
+                def _unpack_dw(
+                    blk: Mapping[str, Any], s_name: str
+                ) -> tuple[dict[str, Any], str, BuildStats]:
+                    raw = blk["summary"]
+                    typed_st = _to_build_stats(
+                        raw.get("stats") or {},
+                        character=raw.get("character"),
+                        skills=raw.get("skills"),
+                        tree=raw.get("tree"),
+                        config=raw.get("config"),
+                        items=raw.get("items"),
+                    )
+                    insp = {
+                        "slot": raw.get("slot", s_name),
+                        "rev": raw.get("rev", 1),
+                        "character": raw.get("character") or {},
+                        "stats": typed_st,
+                        "raw_pob_stats": raw.get("stats") or {},
+                        "skills": raw.get("skills") or {},
+                        "tree": raw.get("tree") or {},
+                        "items": raw.get("items") or [],
+                        "config": raw.get("config") or {},
+                    }
+                    return insp, str(blk["xml"]), typed_st
+
+                precomputed_a = _unpack_dw(pair_raw["slotA"], slot_a)
+                precomputed_b = _unpack_dw(pair_raw["slotB"], slot_b)
+                cfg_sm = pair_raw.get("configSwapSummary")
+                if isinstance(cfg_sm, Mapping) and isinstance(cfg_sm.get("stats"), Mapping):
+                    in_place_config_stats = _to_build_stats(
+                        cfg_sm.get("stats") or {},
+                        character=cfg_sm.get("character"),
+                        skills=cfg_sm.get("skills"),
+                        tree=cfg_sm.get("tree"),
+                        config=cfg_sm.get("config"),
+                        items=cfg_sm.get("items"),
+                    )
+
         insp_a, xml_a, stats_a = (
             precomputed_a
             if precomputed_a is not None
@@ -1109,76 +1418,160 @@ def attribute_compare_slots(
     results: list[CompareDomainAttribution] = []
     warnings: list[str] = []
 
-    with service._scratch_slot(slot_a, prefix="cmp_attr", restore_slot=slot_a) as tmp:
-        for domain_key, domain_label in domain_specs:
-            swapped_xml, changed, summary_txt = _build_domain_swapped_xml(
-                domain_key, xml_a, xml_b, insp_a, insp_b
+    prepared_domains: list[tuple[CompareDomainKey, str, str, bool, str]] = []
+    cfg_a_blk = insp_a.get("config") if isinstance(insp_a.get("config"), Mapping) else None
+    cfg_b_blk = insp_b.get("config") if isinstance(insp_b.get("config"), Mapping) else None
+    for domain_key, domain_label in domain_specs:
+        swapped_xml, changed, summary_txt = _build_domain_swapped_xml(
+            domain_key, xml_a, xml_b, insp_a, insp_b
+        )
+        if (
+            domain_key == "config"
+            and changed
+            and cfg_a_blk is not None
+            and cfg_b_blk is not None
+            and "input" in cfg_a_blk
+            and "input" in cfg_b_blk
+            and dict(cfg_a_blk.get("input") or {}) == dict(cfg_b_blk.get("input") or {})
+            and str(cfg_a_blk.get("customMods") or "") == str(cfg_b_blk.get("customMods") or "")
+        ):
+            changed = False
+        prepared_domains.append((domain_key, domain_label, swapped_xml, changed, summary_txt))
+
+    changed_snapshots = [
+        {"id": dk, "xml": s_xml}
+        for dk, _dl, s_xml, chg, _stxt in prepared_domains
+        if chg and not (dk == "config" and in_place_config_stats is not None)
+    ]
+
+    batch_eval: dict[str, tuple[BuildStats | None, str | None]] | None = None
+    if changed_snapshots:
+        try:
+            raw_batch = service.bridge.call(
+                "eval_xml_snapshots_batch",
+                {"restoreSlot": slot_a, "snapshots": changed_snapshots},
             )
+        except Exception:
+            raw_batch = None
+        if (
+            isinstance(raw_batch, Mapping)
+            and raw_batch.get("fastCoW") is True
+            and isinstance(raw_batch.get("results"), list)
+        ):
+            batch_eval = {}
+            for row in raw_batch["results"]:
+                if not isinstance(row, Mapping):
+                    continue
+                rid = str(row.get("id") or "")
+                if row.get("ok") is True and isinstance(row.get("summary"), Mapping):
+                    sm = row["summary"]
+                    st = _to_build_stats(
+                        sm.get("stats") or {},
+                        character=sm.get("character"),
+                        skills=sm.get("skills"),
+                        tree=sm.get("tree"),
+                        config=sm.get("config"),
+                        items=sm.get("items"),
+                    )
+                    batch_eval[rid] = (st, None)
+                else:
+                    batch_eval[rid] = (None, str(row.get("error") or "snapshot eval failed"))
+    if in_place_config_stats is not None and batch_eval is not None:
+        batch_eval["config"] = (in_place_config_stats, None)
+    elif in_place_config_stats is not None and not changed_snapshots:
+        batch_eval = {"config": (in_place_config_stats, None)}
+
+    def _append_unchanged(domain_key: CompareDomainKey, domain_label: str) -> None:
+        results.append(
+            CompareDomainAttribution(
+                domain=domain_key,
+                label=domain_label,
+                changed=False,
+                dps_before=round(base_dps, 2),
+                dps_after=round(base_dps, 2),
+                dps_delta=0.0,
+                dps_pct=0.0,
+                ehp_before=round(base_ehp, 2),
+                ehp_after=round(base_ehp, 2),
+                ehp_delta=0.0,
+                ehp_pct=0.0,
+                summary=f"No differences in {domain_label} between {slot_a} and {slot_b}.",
+            )
+        )
+
+    def _append_failed(domain_key: CompareDomainKey, domain_label: str, err_msg: str) -> None:
+        warnings.append(f"Counterfactual swap for {domain_label} failed: {err_msg}")
+        results.append(
+            CompareDomainAttribution(
+                domain=domain_key,
+                label=domain_label,
+                changed=True,
+                dps_before=round(base_dps, 2),
+                dps_after=round(base_dps, 2),
+                dps_delta=0.0,
+                dps_pct=0.0,
+                ehp_before=round(base_ehp, 2),
+                ehp_after=round(base_ehp, 2),
+                ehp_delta=0.0,
+                ehp_pct=0.0,
+                summary=f"Swap failed: {err_msg}",
+            )
+        )
+
+    def _append_changed(
+        domain_key: CompareDomainKey,
+        domain_label: str,
+        after_st: BuildStats,
+        summary_txt: str,
+    ) -> None:
+        after_dps = _eff_dps(after_st)
+        after_ehp = after_st.total_ehp
+        d_dps = round(after_dps - base_dps, 2)
+        d_ehp = round(after_ehp - base_ehp, 2)
+        results.append(
+            CompareDomainAttribution(
+                domain=domain_key,
+                label=domain_label,
+                changed=True,
+                dps_before=round(base_dps, 2),
+                dps_after=round(after_dps, 2),
+                dps_delta=d_dps,
+                dps_pct=_pct(base_dps, d_dps),
+                ehp_before=round(base_ehp, 2),
+                ehp_after=round(after_ehp, 2),
+                ehp_delta=d_ehp,
+                ehp_pct=_pct(base_ehp, d_ehp),
+                summary=summary_txt,
+            )
+        )
+
+    if batch_eval is not None or not changed_snapshots:
+        for domain_key, domain_label, _swapped_xml, changed, summary_txt in prepared_domains:
             if not changed:
-                results.append(
-                    CompareDomainAttribution(
-                        domain=domain_key,
-                        label=domain_label,
-                        changed=False,
-                        dps_before=round(base_dps, 2),
-                        dps_after=round(base_dps, 2),
-                        dps_delta=0.0,
-                        dps_pct=0.0,
-                        ehp_before=round(base_ehp, 2),
-                        ehp_after=round(base_ehp, 2),
-                        ehp_delta=0.0,
-                        ehp_pct=0.0,
-                        summary=f"No differences in {domain_label} between {slot_a} and {slot_b}.",
-                    )
-                )
+                _append_unchanged(domain_key, domain_label)
                 continue
-
-            try:
-                service.bridge.call(
-                    "load_build_xml",
-                    {"slot": tmp, "xml": swapped_xml, "name": tmp},
-                )
-                after_st = service.get_stats(slot=tmp)
-            except Exception as exc:
-                warnings.append(f"Counterfactual swap for {domain_label} failed: {exc}")
-                results.append(
-                    CompareDomainAttribution(
-                        domain=domain_key,
-                        label=domain_label,
-                        changed=True,
-                        dps_before=round(base_dps, 2),
-                        dps_after=round(base_dps, 2),
-                        dps_delta=0.0,
-                        dps_pct=0.0,
-                        ehp_before=round(base_ehp, 2),
-                        ehp_after=round(base_ehp, 2),
-                        ehp_delta=0.0,
-                        ehp_pct=0.0,
-                        summary=f"Swap failed: {exc}",
+            assert batch_eval is not None
+            after_st, err_msg = batch_eval.get(domain_key, (None, "missing batch result"))
+            if after_st is None:
+                _append_failed(domain_key, domain_label, err_msg or "snapshot eval failed")
+            else:
+                _append_changed(domain_key, domain_label, after_st, summary_txt)
+    else:
+        with service._scratch_slot(slot_a, prefix="cmp_attr", restore_slot=slot_a) as tmp:
+            for domain_key, domain_label, swapped_xml, changed, summary_txt in prepared_domains:
+                if not changed:
+                    _append_unchanged(domain_key, domain_label)
+                    continue
+                try:
+                    service.bridge.call(
+                        "load_build_xml",
+                        {"slot": tmp, "xml": swapped_xml, "name": tmp},
                     )
-                )
-                continue
-
-            after_dps = _eff_dps(after_st)
-            after_ehp = after_st.total_ehp
-            d_dps = round(after_dps - base_dps, 2)
-            d_ehp = round(after_ehp - base_ehp, 2)
-            results.append(
-                CompareDomainAttribution(
-                    domain=domain_key,
-                    label=domain_label,
-                    changed=True,
-                    dps_before=round(base_dps, 2),
-                    dps_after=round(after_dps, 2),
-                    dps_delta=d_dps,
-                    dps_pct=_pct(base_dps, d_dps),
-                    ehp_before=round(base_ehp, 2),
-                    ehp_after=round(after_ehp, 2),
-                    ehp_delta=d_ehp,
-                    ehp_pct=_pct(base_ehp, d_ehp),
-                    summary=summary_txt,
-                )
-            )
+                    after_st = service.get_stats(slot=tmp)
+                except Exception as exc:
+                    _append_failed(domain_key, domain_label, str(exc))
+                    continue
+                _append_changed(domain_key, domain_label, after_st, summary_txt)
 
     results.sort(
         key=lambda r: (

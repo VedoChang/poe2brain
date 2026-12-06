@@ -68,7 +68,11 @@ def run_doctor(
     home: Path | None = None,
 ) -> dict[str, Any]:
     """Diagnose local poe2brain paths, uv, PoB2 runtime, AI clients, and optional CN network."""
-    from poe2brain.pob.bootstrap import is_pob2_commit_current, read_pob2_manifest_commit
+    from poe2brain.pob.bootstrap import (
+        is_pob2_commit_current,
+        is_pob2_slim,
+        read_pob2_manifest_commit,
+    )
 
     root = (repo_dir or REPO_ROOT).resolve()
     cwd = Path.cwd().resolve()
@@ -77,6 +81,7 @@ def run_doctor(
     pob_paths = get_pob2_paths()
     pob_commit = read_pob2_manifest_commit(pob_paths)
     pob_commit_ok = is_pob2_commit_current(pob_paths)
+    pob_slim = is_pob2_slim(pob_paths)
     realm = get_game_realm()
     upgrade_cmd = format_upgrade_command(root, realm=realm)
     uv_exe = resolve_uv_executable()
@@ -185,6 +190,7 @@ def run_doctor(
         "pob2_runtime_ready": pob_paths.is_ready,
         "pob2_commit": pob_commit,
         "pob2_commit_matches_pinned": pob_commit_ok,
+        "pob2_slim": pob_slim,
         "cache_dir": str(cache_dir),
         "cache_size_mb": round(_dir_size_bytes(cache_dir) / (1024 * 1024), 2),
         "clients": detect_installed_clients(home=home),

@@ -506,10 +506,12 @@ def format_domain_error(
     exc: Exception, *, lang: BuildLanguage | None = None, open_browser: bool | None = None
 ) -> dict[str, Any]:
     from poe2brain.i18n.resolver import is_zh_language
+    from poe2brain.output_guard import classify_error_code
 
     eff_lang = lang if lang is not None else get_preferred_language()
+    payload: dict[str, Any]
     if isinstance(exc, BrowserVerificationRequired):
-        payload: dict[str, Any] = {
+        payload = {
             "ok": False,
             "error_type": "BrowserVerificationRequired",
             "error": str(exc),
@@ -518,25 +520,24 @@ def format_domain_error(
         }
         if should_auto_open_browser(open_browser):
             payload["browser_opened"] = open_browser_handoff(exc.browser_url)
-        return payload
-    if isinstance(exc, RealmUnavailableError):
-        return {
+    elif isinstance(exc, RealmUnavailableError):
+        payload = {
             "ok": False,
             "game_realm": "cn",
             "error_type": "RealmUnavailableError",
             "error": str(exc),
             "hint": exc.hint,
         }
-    if isinstance(exc, SocketedItemTextRequired):
-        return {
+    elif isinstance(exc, SocketedItemTextRequired):
+        payload = {
             "ok": False,
             "error_type": "SocketedItemTextRequired",
             "error": str(exc),
             "item_name": exc.item_name,
             "socket_count": exc.socket_count,
         }
-    if isinstance(exc, RemovedLeverError):
-        return {
+    elif isinstance(exc, RemovedLeverError):
+        payload = {
             "ok": False,
             "error": str(exc),
             "error_type": "RemovedLeverError",
@@ -549,8 +550,8 @@ def format_domain_error(
                 "Fracturing Orb, or Ancient Bone Desecration + Omen of Light."
             ),
         }
-    if isinstance(exc, Pob2BridgeError):
-        return {
+    elif isinstance(exc, Pob2BridgeError):
+        payload = {
             "ok": False,
             "error": str(exc),
             "error_type": "Pob2BridgeError",
@@ -559,7 +560,7 @@ def format_domain_error(
                 "or run './scripts/bootstrap_pob2.sh' if the PoB2 runtime is missing."
             ),
         }
-    if isinstance(exc, LookupError) and not isinstance(exc, KeyError):
+    elif isinstance(exc, LookupError) and not isinstance(exc, KeyError):
         msg_low = str(exc).lower()
         hint = (
             "Use 'poe2 ninja search' / poe2_ninja_search() or "
@@ -571,25 +572,35 @@ def format_domain_error(
                 "all 8 playable PoE2 Patch 0.5.5 classes and 23 Ascendancies."
             )
         )
-        return {
+        payload = {
             "ok": False,
             "error": str(exc),
             "error_type": type(exc).__name__,
             "hint": hint,
         }
-    if isinstance(exc, httpx.HTTPError):
-        return {
+    elif isinstance(exc, httpx.HTTPError):
+        payload = {
             "ok": False,
             "error": str(exc),
             "error_type": type(exc).__name__,
             "hint": "Upstream PoE2 trade/economy HTTP call failed or timed out; retry shortly.",
         }
-    return {
-        "ok": False,
-        "error": str(exc),
-        "error_type": type(exc).__name__,
-        "hint": "Verify input parameters against 'poe2 wiki' or SKILL.md.",
-    }
+    else:
+        payload = {
+            "ok": False,
+            "error": str(exc),
+            "error_type": type(exc).__name__,
+            "hint": "Verify input parameters against 'poe2 wiki' or SKILL.md.",
+        }
+    payload.setdefault(
+        "error_code",
+        classify_error_code(
+            exc,
+            error_type=str(payload.get("error_type") or ""),
+            message=str(payload.get("error") or ""),
+        ),
+    )
+    return payload
 
 
 def collect_runtime_notices() -> list[dict[str, Any]]:
