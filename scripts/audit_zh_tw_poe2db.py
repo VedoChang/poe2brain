@@ -81,7 +81,8 @@ def audit(out: Path, workers: int) -> None:
     result: dict[str, dict] = {}
     with httpx.Client(limits=httpx.Limits(max_connections=workers)) as client:
         with ThreadPoolExecutor(workers) as pool:
-            for i, (en, tw) in enumerate(zip(names, pool.map(lambda n: check(client, n), names))):
+            titles = pool.map(lambda n: check(client, n), names)
+            for i, (en, tw) in enumerate(zip(names, titles, strict=True)):
                 if i % 500 == 0:
                     print(f"  {i}/{len(names)}")
                 if tw is None:
@@ -96,7 +97,9 @@ def audit(out: Path, workers: int) -> None:
                     "categories": sorted({c for c, _ in by_en[en]}),
                 }
     out.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    counts = {s: sum(v["status"] == s for v in result.values()) for s in ("ok", "diff", "unverified")}
+    counts = {
+        s: sum(v["status"] == s for v in result.values()) for s in ("ok", "diff", "unverified")
+    }
     print(counts, "->", out)
 
 
@@ -131,9 +134,7 @@ def apply(report: Path) -> None:
                 "INSERT OR REPLACE INTO entity_names VALUES (?,?,?,?)",
                 [(cat, en, "zh-TW", tw), (cat, en, "zh-TW-s", t2s.convert(tw))],
             )
-        aliases[:] = [
-            r for r in aliases if not (r[1] == en and r[2] in ("zh-TW", "zh-TW-s"))
-        ]
+        aliases[:] = [r for r in aliases if not (r[1] == en and r[2] in ("zh-TW", "zh-TW-s"))]
         for cat in v["categories"]:
             aliases.append([cat, en, "zh-TW", tw])
             aliases.append([cat, en, "zh-TW-s", t2s.convert(tw)])

@@ -1,17 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 lifan-builds. poe2brain; Section 7 attribution terms in ATTRIBUTION.md.
-"""Fill Traditional Chinese (zh-TW) localization gaps from the Taiwan realm and PoE2DB TW.
+"""Fill missing Traditional Chinese (zh-TW) skill / passive / gem names from PoE2DB TW.
 
-Sources (all public, same entities as the international realm):
-  * `https://pathofexile.tw/api/trade2/data/static` -> currency names (paired with the
-    international catalog by stable `id`).
-  * `https://pathofexile.tw/api/trade2/data/stats`  -> item modifier templates (paired by stat id).
-  * `https://poe2db.tw/tw/<Slug>` page titles        -> skill / passive / gem names that the
-    catalog-page pairing in `sync_build_names_zh.py` could not reach.
+Source: `https://poe2db.tw/tw/<Slug>` page titles, for names that the catalog-page pairing in
+`sync_build_names_zh.py` could not reach. Companion scripts:
+  * `audit_zh_tw_poe2db.py`  compares every bundled zh-TW name against poe2db.tw/tw.
+  * `sync_zh_tw_mods.py`     verifies / extends zh-TW modifier templates against poe2db.tw.
 
 Run: `uv run --with opencc-python-reimplemented scripts/sync_zh_tw.py`
 The script is idempotent. It merges rows into `data/zh_localization_<patch>.json.gz` and into the
-bundled SQLite (`entity_names`, `zh_item_modifiers`). `--dry-run` only prints a summary.
+bundled SQLite (`entity_names`). `--dry-run` only prints a summary.
 """
 
 from __future__ import annotations
@@ -21,7 +19,6 @@ import gzip
 import json
 import re
 import sqlite3
-from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
@@ -30,49 +27,11 @@ from poe2brain.config import BUNDLED_DATA_DIR, POE2_PATCH, get_gamedata_db_path
 from poe2brain.http import Poe2HttpClient
 
 _CJK_RE = re.compile(r"[㐀-鿿]")
-_TW_TRADE = "https://pathofexile.tw/api/trade2/data"
-_INTL_TRADE = "https://www.pathofexile.com/api/trade2/data"
 _TITLE_RE = re.compile(r"<title>([^<]+?)\s*-\s*流亡2編年史")
 
 
 def _norm_roman(txt: str) -> str:
     return re.sub(r"(?<=[㐀-鿿])([IVX]+)$", r" \1", txt)
-
-
-def tw_currency(http: Poe2HttpClient) -> dict[str, str]:
-    """Pair international and Taiwan `data/static` entries by id -> {en_name: zh_tw_name}."""
-
-    def _by_id(url: str) -> dict[str, str]:
-        return {
-            e["id"]: e["text"].strip()
-            for g in http.get_json(url)["result"]
-            for e in g.get("entries", [])
-            if e.get("id") and e.get("text")
-        }
-
-    en, tw = _by_id(f"{_INTL_TRADE}/static"), _by_id(f"{_TW_TRADE}/static")
-    return {en[k]: tw[k] for k in en.keys() & tw.keys() if _CJK_RE.search(tw[k])}
-
-
-def tw_modifier_templates(http: Poe2HttpClient) -> dict[str, str]:
-    """Return {zh_tw_template: en_template} for unambiguous, placeholder-compatible stats."""
-
-    def _stats(url: str) -> dict[str, str]:
-        return {
-            row["id"]: row["text"]
-            for group in http.get_json(url)["result"]
-            if group["id"] != "pseudo"
-            for row in group["entries"]
-        }
-
-    en, tw = _stats(f"{_INTL_TRADE}/stats"), _stats(f"{_TW_TRADE}/stats")
-    candidates: dict[str, set[str]] = defaultdict(set)
-    for stat in en.keys() & tw.keys():
-        e, t = en[stat], tw[stat]
-        if e.count("#") != t.count("#") or (e.count("#") > 1 and "\n" in t):
-            continue
-        candidates[t].add(e)
-    return {t: next(iter(e)) for t, e in candidates.items() if len(e) == 1}
 
 
 def poe2db_tw_title(http: Poe2HttpClient, en_name: str) -> str | None:
@@ -127,10 +86,6 @@ def run(*, dry_run: bool = False) -> int:
         alias_rows.append([cat, en, "zh-TW-s", _norm_roman(t2s.convert(tw))])
 
     with closing(Poe2HttpClient()) as http, closing(sqlite3.connect(db_path)) as conn:
-        currency = tw_currency(http)
-        for en, tw in sorted(currency.items()):
-            add("currency", en, tw)
-        templates = tw_modifier_templates(http)
         missing = missing_tw_names(conn)
         found = 0
         for cat, names in missing.items():
@@ -139,10 +94,7 @@ def run(*, dry_run: bool = False) -> int:
                 if tw:
                     add(cat, en, tw)
                     found += 1
-        print(
-            f"currency={len(currency)} modifier_templates={len(templates)} "
-            f"poe2db_filled={found}/{sum(map(len, missing.values()))}"
-        )
+        print(f"poe2db_filled={found}/{sum(map(len, missing.values()))}")
         if dry_run:
             return 0
 
@@ -151,14 +103,10 @@ def run(*, dry_run: bool = False) -> int:
         merged = {tuple(r) for r in seed.get("entity_aliases", [])}
         merged.update(tuple(r) for r in alias_rows)
         seed["entity_aliases"] = sorted([list(r) for r in merged])
-        seed["item_modifiers"] = {**seed.get("item_modifiers", {}), **templates}
         with gzip.open(seed_path, "wt", encoding="utf-8") as gz:
             json.dump(seed, gz, sort_keys=True, ensure_ascii=False)
 
         conn.executemany("INSERT OR REPLACE INTO entity_names VALUES (?, ?, ?, ?)", alias_rows)
-        conn.executemany(
-            "INSERT OR REPLACE INTO zh_item_modifiers VALUES (?, ?)", sorted(templates.items())
-        )
         conn.commit()
     return 0
 

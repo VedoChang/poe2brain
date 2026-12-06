@@ -210,10 +210,12 @@ uv run poe2 translate "Divine Orb" --from en --to zh-TW   # → 神聖石
 ```
 
 - **繁體中文 `Ctrl+C` 物品文字：** 可直接貼給 AI 或餵給 `poe2 trade parse/check/triage`，標頭（`稀有度`、`物品等級`、`需求`…）與詞綴（例如 `+35%冰冷抗性`、`命定: …`、`範圍內核心天賦也會賦予 …`）會自動轉成標準英文詞綴，再進行解析與估價。
-- **名稱涵蓋：** 昇華職業、職業、被動天賦、技能與輔助寶石、傳奇、基底、增幅物、通貨（含 `崇高石`、`神聖石`、`混沌石`…）皆有繁中對照；詞綴範本約 3,600 條官方繁中範本。
-- **資料更新：** 遊戲改版後，可執行下列指令重新從 PoE2DB 繁中站補齊缺漏，並以 `--check-gaps` 檢視各類別覆蓋率：
+- **名稱涵蓋：** 昇華職業、職業、被動天賦、技能與輔助寶石、傳奇、基底、增幅物、通貨（含 `崇高石`、`神聖石`、`混沌石`…）皆有繁中對照；詞綴範本近 4,900 條，其中 PoE2DB 繁中站有列出的都已逐條比對（既有的 968 條零差異，另補入 1,235 條）。
+- **資料更新：** 遊戲改版後，可執行下列指令，以 PoE2DB 繁中站補齊缺漏、逐筆比對譯名與詞綴範本，並以 `--check-gaps` 檢視各類別覆蓋率：
   ```bash
   uv run --with opencc-python-reimplemented python scripts/sync_zh_tw.py
+  uv run --with opencc-python-reimplemented python scripts/audit_zh_tw_poe2db.py --out zh_tw_audit.json
+  uv run python scripts/sync_zh_tw_mods.py --apply
   uv run python scripts/sync_build_names_zh.py --check-gaps
   ```
 - **目前限制：** 即時市集與 `poe.ninja` 榜單使用國際服公開唯讀介面；本機 PoB2 算傷、去水審計、做裝精算與過濾器則不受影響。
