@@ -333,6 +333,18 @@ REQUIRES_RE = re.compile(
     r"(?:.*?\b(?P<dex>\d+)\s*(?:\([^)]+\)\s*)?(?:Dexterity|Dex)\b)?"
     r"(?:.*?\b(?P<int>\d+)\s*(?:\([^)]+\)\s*)?(?:Intelligence|Int)\b)?",
 )
+REQUIREMENT_LINE_RE = re.compile(
+    r"^(?P<key>Level|Strength|Str|Dexterity|Dex|Intelligence|Int)\s*:\s*(?P<val>\d+)\b"
+)
+_REQUIREMENT_KEYS = {
+    "level": "level",
+    "strength": "strength",
+    "str": "strength",
+    "dexterity": "dexterity",
+    "dex": "dexterity",
+    "intelligence": "intelligence",
+    "int": "intelligence",
+}
 UNIDENTIFIED_RE = re.compile(r"^Unidentified(?:\s*\(Tier\s*(?P<tier>\d+)\))?$")
 UNCUT_LEVEL_RE = re.compile(r"\(Level\s+(?P<lvl>\d+)\)")
 WAYSTONE_TIER_NAME_RE = re.compile(r"Waystone\s*\(Tier\s*(?P<tier>\d+)\)")
@@ -964,6 +976,15 @@ def parse_clipboard_item(raw_text: str, bundle: EE2Bundle | None = None) -> Pars
                     dexterity=int(rm.group("dex") or 0),
                     intelligence=int(rm.group("int") or 0),
                 )
+            continue
+
+        if first.rstrip(":").strip() == "Requirements":
+            # Multi-line form: "Requirements:" then "Level: 20", "Str: 30", "Dex: 30", "Int: 30".
+            req = {"level": 0, "strength": 0, "dexterity": 0, "intelligence": 0}
+            for line in sec[1:]:
+                if rm_line := REQUIREMENT_LINE_RE.match(line):
+                    req[_REQUIREMENT_KEYS[rm_line.group("key").lower()]] = int(rm_line.group("val"))
+            requirements = ItemRequirements(**req)
             continue
 
         if is_gem_like:

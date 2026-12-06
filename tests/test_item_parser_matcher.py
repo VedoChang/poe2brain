@@ -954,3 +954,20 @@ def test_parse_traditional_chinese_item_maps_names_and_mods() -> None:
     # Untranslatable Chinese lines are kept as-is and never reported as English-unrecognized.
     assert texts["這是一條不存在的詞綴99"].trade_stat_ids == []
     assert item.unrecognized_mods == []
+
+
+def test_parse_multiline_requirements_english_and_traditional_chinese() -> None:
+    from poe2brain.trade.item_parser import parse_clipboard_item
+
+    english = (
+        "Item Class: Rings\nRarity: Rare\nDoom Loop\nRuby Ring\n--------\n"
+        "Requirements:\nLevel: 20\nStr: 30\nDex: 25\n--------\nItem Level: 80\n--------\n"
+        "+35% to Cold Resistance\n"
+    )
+    chinese = (
+        "稀有度: 稀有\n物品類別: 戒指\n末日 之環\n紅玉戒指\n--------\n"
+        "需求:\n等級: 20\n力量: 30\n敏捷: 25\n--------\n物品等級: 80\n--------\n+35%冰冷抗性\n"
+    )
+    for text in (english, chinese):
+        req = parse_clipboard_item(text).requirements
+        assert (req.level, req.strength, req.dexterity, req.intelligence) == (20, 30, 25, 0)
