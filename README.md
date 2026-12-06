@@ -20,6 +20,7 @@
 <p>
   <a href="README.md"><strong>English</strong></a> ·
   <a href="README_ZH.md"><strong>简体中文</strong></a> ·
+  <a href="README_ZH-Hant-TW.md"><strong>繁體中文（台灣）</strong></a> ·
   <a href="docs/zh/QUICKSTART_WINDOWS.md">Windows 保姆安装</a> ·
   <a href="docs/zh/AGENT_SETUP.md">AI 助手接入与提示词</a> ·
   <a href="docs/zh/PLAYBOOKS.md">六大实战工作流</a>

@@ -346,3 +346,27 @@ def test_sqlite_dds_file_and_art_leaf_resolution_without_slang_hotfix() -> None:
     assert unique_radii["Heroic Tragedy"] == "Very Large"
     assert unique_radii["Undying Hate"] == "Very Large"
     assert base_radii["Time-Lost Diamond"] == "Small"
+
+
+def test_zh_tw_currency_names_from_taiwan_realm() -> None:
+    assert resolve_entity("Divine Orb", category="currency", target_locale="zh-TW") == "神聖石"
+    assert resolve_entity("Exalted Orb", category="currency", target_locale="zh-TW") == "崇高石"
+
+
+def test_zh_tw_gem_names_from_poe2db_tw() -> None:
+    assert resolve_entity("Cast on Melee Kill", category="skill", target_locale="zh-TW") == (
+        "近戰擊殺時施放"
+    )
+
+
+def test_zh_tw_item_modifier_lines_normalize_to_english() -> None:
+    from poe2brain.i18n.modifiers import canonical_item_modifier
+
+    assert canonical_item_modifier("+35%冰冷抗性") == "+35% to Cold Resistance"
+    assert canonical_item_modifier("命定: 35%冰冷抗性") == "Bonded: 35% to Cold Resistance"
+    assert canonical_item_modifier("對你的擊中減少15%暴擊傷害加成") == (
+        "Hits against you have 15% reduced Critical Damage Bonus"
+    )
+    assert canonical_item_modifier("範圍內核心天賦也會賦予 20%最大冰冷抗性") == (
+        "Notable Passive Skills in Radius also grant 20% to Maximum Cold Resistance"
+    )

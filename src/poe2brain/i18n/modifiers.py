@@ -147,6 +147,8 @@ _CN_CLIENT_MOD_PATTERNS: tuple[tuple[re.Pattern[str], Any], ...] = (
 _ZH_INVERSE_POLARITY_SWAPS: tuple[tuple[str, str, str, str], ...] = (
     ("降低", "提高", "increased", "reduced"),
     ("总降", "总增", "more", "less"),
+    # Traditional Chinese (Taiwan client) wording.
+    ("減少", "增加", "increased", "reduced"),
 )
 
 
@@ -230,6 +232,10 @@ def canonical_item_modifier(line: str) -> str:
     for zh_prefix, en_prefix in (
         ("羁绊：", "Bonded: "),
         ("羁绊:", "Bonded: "),
+        ("命定：", "Bonded: "),
+        ("命定:", "Bonded: "),
+        ("範圍內核心天賦也會賦予 ", "Notable Passive Skills in Radius also grant "),
+        ("範圍內小型天賦也會賦予 ", "Small Passive Skills in Radius also grant "),
         ("范围内的核心天赋同时提供 ", "Notable Passive Skills in Radius also grant "),
         ("范围内的小型天赋同时提供 ", "Small Passive Skills in Radius also grant "),
     ):
