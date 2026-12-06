@@ -164,7 +164,7 @@ uv sync
 # 初始化無頭 PoB2 引擎
 # • Windows：不需要安裝 Visual Studio / C 編譯器！自動重用本機 PoB2 或下載 MIT x64 lua51.dll
 # • macOS / Linux：自動編譯 LuaJIT 2.1 + luautf8
-uv run poe2 init international   # 國際服與台灣服請選 international；中國服（騰訊）才選 cn
+uv run poe2 init international   # 國際服請選 international；中國服（騰訊）才選 cn
 uv run poe2 bootstrap pob2
 
 # 將預設輸出語言設為繁體中文（CLI 與 MCP 共用，也可用 --lang zh-TW 單次指定）
@@ -198,7 +198,7 @@ uv run poe2 version --json
 
 ## 繁體中文（台灣）支援
 
-`poe2brain` 的物品、詞綴與名稱引擎原生支援 `en`、`zh-CN`、`zh-TW` 三種語系，繁體中文名稱以 PoE2DB 繁中站 (`poe2db.tw/tw`) 為準，並已逐筆比對修正；通貨名稱與詞綴範本另取自台灣服交易站 (`pathofexile.tw`) 的靜態資料，僅作名稱來源。
+`poe2brain` 的物品、詞綴與名稱引擎原生支援 `en`、`zh-CN`、`zh-TW` 三種語系，繁體中文名稱以 PoE2DB 繁中站 (`poe2db.tw/tw`) 為準，並已逐筆比對修正。
 
 ```bash
 # 切換預設輸出語言（en / zh-CN / zh-TW）
@@ -209,14 +209,14 @@ uv run poe2 translate "鹰隼雕像" --to en,zh-TW
 uv run poe2 translate "Divine Orb" --from en --to zh-TW   # → 神聖石
 ```
 
-- **台灣服 `Ctrl+C` 物品文字：** 可直接貼給 AI 或餵給 `poe2 trade parse/check/triage`，標頭（`稀有度`、`物品等級`、`需求`…）與詞綴（例如 `+35%冰冷抗性`、`命定: …`、`範圍內核心天賦也會賦予 …`）會自動轉成標準英文詞綴，再進行解析與估價。
+- **繁體中文 `Ctrl+C` 物品文字：** 可直接貼給 AI 或餵給 `poe2 trade parse/check/triage`，標頭（`稀有度`、`物品等級`、`需求`…）與詞綴（例如 `+35%冰冷抗性`、`命定: …`、`範圍內核心天賦也會賦予 …`）會自動轉成標準英文詞綴，再進行解析與估價。
 - **名稱涵蓋：** 昇華職業、職業、被動天賦、技能與輔助寶石、傳奇、基底、增幅物、通貨（含 `崇高石`、`神聖石`、`混沌石`…）皆有繁中對照；詞綴範本約 3,600 條官方繁中範本。
-- **資料更新：** 遊戲改版後，可執行下列指令重新從 PoE2DB 繁中站與台灣服交易站靜態資料補齊缺漏，並以 `--check-gaps` 檢視各類別覆蓋率：
+- **資料更新：** 遊戲改版後，可執行下列指令重新從 PoE2DB 繁中站補齊缺漏，並以 `--check-gaps` 檢視各類別覆蓋率：
   ```bash
   uv run --with opencc-python-reimplemented python scripts/sync_zh_tw.py
   uv run python scripts/sync_build_names_zh.py --check-gaps
   ```
-- **目前限制：** 即時市集與 `poe.ninja` 榜單使用國際服公開唯讀介面，`pathofexile.tw` 的即時物價尚未接入；本機 PoB2 算傷、去水審計、做裝精算與過濾器則不受影響。
+- **目前限制：** 即時市集與 `poe.ninja` 榜單使用國際服公開唯讀介面；本機 PoB2 算傷、去水審計、做裝精算與過濾器則不受影響。
 
 ---
 
@@ -308,14 +308,14 @@ uv run poe2 filter restyle my_build.filter --base-only --look "暗黑金色" --o
 
 ## 伺服器支援 & 1.0 更新計畫
 
-| 功能模組 | 國際服 | 台灣服 | 中國服（騰訊） | 說明 |
-| :--- | :---: | :---: | :---: | :--- |
-| **本機 PoB2 算傷 / 去水審計 / 切換武器檢查 / 符文選配** | ✅ | ✅ | ✅ | 純本機離線計算，直接讀取電腦裡的 PoB2 存檔 |
-| **0.5.5 中英文機制真值庫 & 換界石／聖物／碑牌正規表示式** | ✅ | ✅ | ✅ | 內建繁中、簡中檢索，≤50 字元搜尋正規表示式可直接貼進倉庫 |
-| **繁中 / 簡中剪貼簿解析** | ✅ | ✅ | ✅ | 可直接 `Ctrl+C` 複製台灣服或中國服的裝備來解析與詞綴評估 |
-| **0.5.5 物品過濾器** | ✅ | ✅ | 本機檔案 | 以現用過濾器或 NeverSink 為底稿，另存並校驗；在遊戲的過濾器資料夾選擇副本，檢查載入結果與音效 |
-| **精確做裝詞池機率 & 防砸詞規劃 (`craft odds/plan`)** | ✅ | ✅ | ✅ | 離線計算機率與步驟；成本顯示為版本參考價，實際價格請玩家在各自服務的市集核對 |
-| **即時市集依 PoB2 搜提升 & `poe.ninja` 榜單** | ✅ | ⏳ 未接入 | ⏳ 評估中 | 目前只接入國際服公開唯讀介面；台灣服 (`pathofexile.tw`)、中國服的即時物價待評估零 Cookie 的合規介面 |
+| 功能模組 | 國際服 | 中國服（騰訊） | 說明 |
+| :--- | :---: | :---: | :--- |
+| **本機 PoB2 算傷 / 去水審計 / 切換武器檢查 / 符文選配** | ✅ | ✅ | 純本機離線計算，直接讀取電腦裡的 PoB2 存檔 |
+| **0.5.5 中英文機制真值庫 & 換界石／聖物／碑牌正規表示式** | ✅ | ✅ | 內建繁中、簡中檢索，≤50 字元搜尋正規表示式可直接貼進倉庫 |
+| **繁中 / 簡中剪貼簿解析** | ✅ | ✅ | 可直接 `Ctrl+C` 複製繁體中文或簡體中文客戶端的裝備來解析與詞綴評估 |
+| **0.5.5 物品過濾器** | ✅ | 本機檔案 | 以現用過濾器或 NeverSink 為底稿，另存並校驗；在遊戲的過濾器資料夾選擇副本，檢查載入結果與音效 |
+| **精確做裝詞池機率 & 防砸詞規劃 (`craft odds/plan`)** | ✅ | ✅ | 離線計算機率與步驟；成本顯示為版本參考價，實際價格請玩家在各自服務的市集核對 |
+| **即時市集依 PoB2 搜提升 & `poe.ninja` 榜單** | ✅ | ⏳ 評估中 | 目前只接入國際服公開唯讀介面；中國服的即時物價待評估零 Cookie 的合規介面 |
 
 - **1.0 正式版跟進計畫：** 離線資料庫建置管線與無頭 PoB2 引擎皆為自動化更新架構；1.0 解包資料與 PoB2 天賦樹釋出後會第一時間同步升級。
 - **近期路線圖：** 多點天賦樹路徑自動最佳化（目前支援單點／短路徑推薦與可控蛻變／妄想症選孔）、依賽季即時物價自動重新整理過濾器分級。
@@ -327,5 +327,5 @@ uv run poe2 filter restyle my_build.filter --base-only --look "暗黑金色" --o
 - **嚴格遵守 GGG 服務條款（絕不觸碰停權紅線）：** 本專案僅以**局外離線計算、剪貼簿解析與公開 API 顧問**的方式運作。絕不讀取或儲存 `POESESSID` / 登入 Cookie，絕不讀取遊戲記憶體或螢幕截圖 OCR，絕不向遊戲用戶端注入任何鍵鼠點擊或自動密語交易，所有公開市集請求皆經過動態限流器 (`GGGRateLimiter`)。
 - **完全免費開源 (`GPL-3.0-only` + 第 7 條署名條款)：** 程式碼依據 [LICENSE](LICENSE) 與 [ATTRIBUTION.md](ATTRIBUTION.md) 開源；歡迎與其他 `GPL-3.0` 開源專案重用或整合，衍生版本須維持 `GPL-3.0` 開源、不得使用 `poe2brain` 名稱，並於 README / 致謝文件（獨立分支另須於 `--version` / 關於輸出）中保留署名：
   > Based on poe2brain by lifan-builds (https://github.com/lifan-builds/poe2brain)
-- **合規上游致謝：** `data/` 離線查表資料與無頭計算核心皆源自寬鬆 MIT 開源專案（`PathOfBuildingCommunity/PathOfBuilding-PoE2`、`Exiled-Exchange-2`、`ackness/pobr`、`repoe-fork/poe2`、`NeverSink-Filter-for-PoE2`），並完整保留原 MIT 授權聲明。繁體中文名稱資料另參考 PoE2DB 繁中站與台灣服交易站靜態資料。
+- **合規上游致謝：** `data/` 離線查表資料與無頭計算核心皆源自寬鬆 MIT 開源專案（`PathOfBuildingCommunity/PathOfBuilding-PoE2`、`Exiled-Exchange-2`、`ackness/pobr`、`repoe-fork/poe2`、`NeverSink-Filter-for-PoE2`），並完整保留原 MIT 授權聲明。繁體中文名稱資料另參考 PoE2DB 繁中站。
 - 歡迎透過 [CONTRIBUTING.md](CONTRIBUTING.md) 提交 PR（首次提交需簽署一次性 [CLA](CLA.md)）；商業／非 GPL 授權請聯絡 `lifan-builds` 開 Issue 洽詢。
