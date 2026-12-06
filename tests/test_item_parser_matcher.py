@@ -936,3 +936,21 @@ def test_shopping_stat_thresholds_and_panel_defences() -> None:
     assert query["filters"]["equipment_filters"]["filters"] == {"ev": {"max": 600}}
     with pytest.raises(ValueError, match="positive"):
         build_natural_trade_query(category="Boots", max_price_exalted=0)
+
+
+def test_parse_traditional_chinese_item_maps_names_and_mods() -> None:
+    from poe2brain.trade.item_parser import parse_clipboard_item
+
+    item = parse_clipboard_item(
+        "稀有度: 稀有\n物品類別: 戒指\n末日 之環\n紅玉戒指\n--------\n物品等級: 80\n--------\n"
+        "+35%冰冷抗性\n+28 最大生命\n這是一條不存在的詞綴99\n"
+    )
+    assert item.item_class == "Rings"
+    assert item.base_type == "Ruby Ring"
+    assert item.item_level == 80
+    texts = {m.raw_text: m for m in item.mods}
+    assert texts["+35% to Cold Resistance"].trade_stat_ids
+    assert texts["+28 to maximum Life"].trade_stat_ids
+    # Untranslatable Chinese lines are kept as-is and never reported as English-unrecognized.
+    assert texts["這是一條不存在的詞綴99"].trade_stat_ids == []
+    assert item.unrecognized_mods == []

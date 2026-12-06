@@ -387,6 +387,22 @@ HELP_TEXT_PREFIXES = (
 STALE_01_BASE_PREFIX_RE = re.compile(r"^(Expert|Advanced)\s+(.+)$", re.I)
 _CJK_CHAR_RE = re.compile(r"[\u3400-\u9fff]")
 
+
+def _english_item_name(name: str) -> str:
+    """Map a Chinese item name (Traditional or Simplified) to English; unknown names pass."""
+    if not name or not _CJK_CHAR_RE.search(name):
+        return name
+    from poe2brain.i18n.catalog import get_locale_catalog
+
+    cat = get_locale_catalog()
+    key = " ".join(name.split())
+    for table in (cat.zh_to_base, cat.zh_to_unique, cat.zh_to_augment, cat.canonical_zh_to_en):
+        hit = table.get(key)
+        if hit:
+            return hit
+    return name
+
+
 _EQUIPMENT_CATEGORIES = frozenset(
     {
         "Amulet",
@@ -713,6 +729,7 @@ def parse_clipboard_item(raw_text: str, bundle: EE2Bundle | None = None) -> Pars
     if bundle is None:
         bundle = get_default_bundle()
     # Local import avoids circular module import at load time
+    from poe2brain.i18n.modifiers import canonical_item_modifier
     from poe2brain.knowledge.zh_aliases import normalize_zh_item_clipboard
     from poe2brain.trade.stat_matcher import match_mod_line
 
@@ -729,12 +746,15 @@ def parse_clipboard_item(raw_text: str, bundle: EE2Bundle | None = None) -> Pars
 
     sec0 = list(sections[0])
     item_class: str | None = None
-    if sec0 and sec0[0].startswith("Item Class:"):
-        item_class = sec0.pop(0).split(":", 1)[1].strip()
-
     rarity = ItemRarity.NORMAL
-    if sec0 and sec0[0].startswith("Rarity:"):
-        rarity = _parse_rarity(sec0.pop(0).split(":", 1)[1])
+    rarity_seen = False
+    # The game prints `Item Class` before `Rarity`, but accept either order.
+    for _ in range(2):
+        if item_class is None and sec0 and sec0[0].startswith("Item Class:"):
+            item_class = sec0.pop(0).split(":", 1)[1].strip()
+        elif not rarity_seen and sec0 and sec0[0].startswith("Rarity:"):
+            rarity = _parse_rarity(sec0.pop(0).split(":", 1)[1])
+            rarity_seen = True
 
     if not sec0:
         raise ValueError("Missing item name/base type in nameplate section")
@@ -778,6 +798,11 @@ def parse_clipboard_item(raw_text: str, bundle: EE2Bundle | None = None) -> Pars
         else:
             base_type = cleaned_single
             name = cleaned_single if (rarity == ItemRarity.UNIQUE and identified) else None
+
+    # Traditional / Simplified Chinese clients: resolve known item names to their English names.
+    base_type = _english_item_name(base_type)
+    if name and rarity != ItemRarity.RARE:
+        name = _english_item_name(name)
 
     category: str | None = None
     if item_class and item_class in ITEM_CLASS_TO_CATEGORY:
@@ -844,6 +869,8 @@ def parse_clipboard_item(raw_text: str, bundle: EE2Bundle | None = None) -> Pars
     ) -> None:
         nonlocal fractured
         clean_text, vals, ranges = _extract_inline_rolls(raw_line)
+        if _CJK_CHAR_RE.search(clean_text):
+            clean_text = canonical_item_modifier(clean_text)
         if eff_domain == ModDomain.FRACTURED:
             fractured = True
         if clean_text.startswith("Grants Skill:"):

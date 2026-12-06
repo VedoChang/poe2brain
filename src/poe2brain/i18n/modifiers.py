@@ -18,6 +18,21 @@ _INLINE_MARKUP_RE = re.compile(r"\[(?:[^|\]]+\|)?([^\]]+)\]")
 _GENDER_PREFIX_RE = re.compile(r"<<[^>]+>>")
 
 
+def _nospace_templates(templates: dict[str, str]) -> dict[str, str]:
+    """Index templates by their whitespace-free text (clients differ on spaces around numbers)."""
+    out: dict[str, str] = {}
+    clash: set[str] = set()
+    for zh, en in templates.items():
+        k = re.sub(r"\s+", "", zh)
+        if k in out and out[k] != en:
+            clash.add(k)
+        out.setdefault(k, en)
+    return {k: v for k, v in out.items() if k not in clash}
+
+
+_NOSPACE_CACHE: dict[int, dict[str, str]] = {}
+
+
 def contains_cjk(text: str) -> bool:
     return bool(_CJK_RE.search(text))
 
@@ -248,6 +263,9 @@ def canonical_item_modifier(line: str) -> str:
     templates = get_locale_catalog().item_modifier_templates
     if text in templates:
         return tags + templates[text]
+    nospace = _NOSPACE_CACHE.get(id(templates))
+    if nospace is None:
+        nospace = _NOSPACE_CACHE[id(templates)] = _nospace_templates(templates)
 
     span_variants: list[list[tuple[int, int]]] = []
     for roll in _NUMBER_RE.finditer(text):
@@ -273,7 +291,10 @@ def canonical_item_modifier(line: str) -> str:
                         values.append(text[start:end])
                         cursor = end
                     parts.append(text[cursor:])
-                    template = templates.get("".join(parts))
+                    candidate = "".join(parts)
+                    template = templates.get(candidate) or nospace.get(
+                        re.sub(r"\s+", "", candidate)
+                    )
                     if template and template.count("#") == arity:
                         matches.add(_substitute_placeholders(template, tuple(values)))
         if len(matches) == 1:
